@@ -9,8 +9,17 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/config"
 )
 
+// CodexProxyHomeDir is the captain's proxy Codex home under the user's home
+// directory: the CODEX_HOME of their `codexp`, a Codex whose model provider
+// is the local proxy. When it exists, mate runs every Codex agent there, so
+// a plain `codex` (~/.codex) stays on the captain's subscription
+// (2026-12-16). Its provider reads the proxy key with its own auth command,
+// so a pane needs no key in its environment.
+const CodexProxyHomeDir = ".codex-cliproxy"
+
 // EffectiveCodexHome resolves the provider home once so the launch can pin
-// the value into the Herdr-owned pane environment.
+// the value into the Herdr-owned pane environment: an explicit value, then
+// CODEX_HOME, then ~/.codex-cliproxy when it is a directory, then ~/.codex.
 func EffectiveCodexHome(codexHome string) (string, error) {
 	home := strings.TrimSpace(codexHome)
 	if home == "" {
@@ -22,6 +31,9 @@ func EffectiveCodexHome(codexHome string) (string, error) {
 			return "", fmt.Errorf("codex home: %w", err)
 		}
 		home = filepath.Join(userHome, ".codex")
+		if info, err := os.Stat(filepath.Join(userHome, CodexProxyHomeDir)); err == nil && info.IsDir() {
+			home = filepath.Join(userHome, CodexProxyHomeDir)
+		}
 	}
 	if !filepath.IsAbs(home) {
 		return "", fmt.Errorf("CODEX_HOME must be absolute when set")

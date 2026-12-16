@@ -282,8 +282,18 @@ func jsonEqual(a, b json.RawMessage) bool {
 	return string(ja) == string(jb)
 }
 
-// captainSettings reads settings.json of the config dir a launch uses, nil
-// when it does not exist.
+// ClaudeProxySettingsFile is the captain's proxy profile beside
+// settings.json in the config dir: what `claude --settings
+// ~/.claude/proxy-settings.json` (the captain's `claudeproxy`) adds to a
+// plain `claude`. The captain keeps apiKeyHelper and env there so a plain
+// `claude` runs on their subscription, while every Mate and Crew mate
+// launches goes through the proxy (2026-12-16).
+const ClaudeProxySettingsFile = "proxy-settings.json"
+
+// captainSettings reads settings.json of the config dir a launch uses, with
+// the top-level keys of proxy-settings.json beside it laid over it, as
+// --settings lays that file over the user settings; nil when neither
+// exists. The path returned names the file a parse error came from.
 func captainSettings(configDir string) ([]byte, string, error) {
 	dir, err := EffectiveClaudeConfigDir(configDir)
 	if err != nil {
@@ -292,9 +302,40 @@ func captainSettings(configDir string) ([]byte, string, error) {
 	path := filepath.Join(dir, ClaudeSettingsFile)
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return nil, path, nil
+		data, err = nil, nil
 	}
-	return data, path, err
+	if err != nil {
+		return nil, path, err
+	}
+	proxyPath := filepath.Join(dir, ClaudeProxySettingsFile)
+	proxy, err := os.ReadFile(proxyPath)
+	if os.IsNotExist(err) {
+		return data, path, nil
+	}
+	if err != nil {
+		return nil, proxyPath, err
+	}
+	merged := map[string]json.RawMessage{}
+	if len(data) > 0 {
+		if err := json.Unmarshal(data, &merged); err != nil {
+			return nil, path, fmt.Errorf("%s: claude settings are not a JSON object: %w", path, err)
+		}
+		if merged == nil {
+			merged = map[string]json.RawMessage{}
+		}
+	}
+	var over map[string]json.RawMessage
+	if err := json.Unmarshal(proxy, &over); err != nil {
+		return nil, proxyPath, fmt.Errorf("%s: claude settings are not a JSON object: %w", proxyPath, err)
+	}
+	for k, v := range over {
+		merged[k] = v
+	}
+	out, err := json.Marshal(merged)
+	if err != nil {
+		return nil, proxyPath, err
+	}
+	return out, proxyPath, nil
 }
 
 // EnsureAutoMemoryOff adds `"autoMemoryEnabled": false` to an existing

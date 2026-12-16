@@ -32,10 +32,8 @@ func TestCodexSessionsDirPrecedenceAndAbsoluteValidation(t *testing.T) {
 
 func TestCodexSessionsDirUsesDefaultWhenUnset(t *testing.T) {
 	t.Setenv("CODEX_HOME", "")
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Fatal(err)
-	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
 	got, err := CodexSessionsDir("")
 	if err != nil {
 		t.Fatal(err)
@@ -43,6 +41,26 @@ func TestCodexSessionsDirUsesDefaultWhenUnset(t *testing.T) {
 	want := filepath.Join(home, ".codex", "sessions")
 	if got != want {
 		t.Fatalf("default sessions dir = %q, want %q", got, want)
+	}
+}
+
+// The captain's proxy home (~/.codex-cliproxy, their `codexp`) is the
+// default when it exists; CODEX_HOME still wins over it.
+func TestEffectiveCodexHomePrefersTheProxyHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CODEX_HOME", "")
+	proxy := filepath.Join(home, CodexProxyHomeDir)
+	if err := os.Mkdir(proxy, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := EffectiveCodexHome(""); err != nil || got != proxy {
+		t.Fatalf("EffectiveCodexHome() = %q, %v; want the proxy home %q", got, err, proxy)
+	}
+	other := t.TempDir()
+	t.Setenv("CODEX_HOME", other)
+	if got, err := EffectiveCodexHome(""); err != nil || got != other {
+		t.Fatalf("EffectiveCodexHome() with CODEX_HOME = %q, %v; want %q", got, err, other)
 	}
 }
 
@@ -55,6 +73,9 @@ func TestLaunchCodexHomeRefusesTheOperatorsHomeInALiveRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	operator := filepath.Join(userHome, ".codex")
+	if info, err := os.Stat(filepath.Join(userHome, CodexProxyHomeDir)); err == nil && info.IsDir() {
+		operator = filepath.Join(userHome, CodexProxyHomeDir)
+	}
 	lab := t.TempDir()
 
 	t.Setenv("MATE_LIVE", "")

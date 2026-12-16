@@ -220,3 +220,35 @@ func TestClaudePrepareMateKeepsTheCaptainsAuthPath(t *testing.T) {
 		t.Fatal("a second start with the same captain settings rewrote the file")
 	}
 }
+
+// The captain keeps the proxy's apiKeyHelper and env in proxy-settings.json
+// (their `claudeproxy`), so a plain `claude` runs on the subscription. A
+// Crew still takes them, laid over settings.json, with the Bypass
+// Permissions acceptance from settings.json kept.
+func TestClaudePrepareCrewTakesTheProxySettings(t *testing.T) {
+	configDir := t.TempDir()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv(ClaudeConfigDirEnv, configDir)
+	if err := os.WriteFile(filepath.Join(configDir, ClaudeSettingsFile), []byte(`{"skipDangerousModePermissionPrompt":true,"env":{"FOO":"plain"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(configDir, ClaudeProxySettingsFile), []byte(`{"apiKeyHelper":"echo k","env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:8317"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	user, _, err := captainSettings("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, err := CrewClaudeSettings(user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := settingsKeys(t, settings)
+	var env map[string]string
+	if err := json.Unmarshal(keys["env"], &env); err != nil || env["ANTHROPIC_BASE_URL"] != "http://127.0.0.1:8317" || env["FOO"] != "" {
+		t.Fatalf("crew env is not the proxy's: %s", settings)
+	}
+	if string(keys["apiKeyHelper"]) != `"echo k"` || string(keys["skipDangerousModePermissionPrompt"]) != "true" {
+		t.Fatalf("crew settings lost the proxy key helper or the bypass acceptance: %s", settings)
+	}
+}
