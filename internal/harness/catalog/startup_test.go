@@ -49,6 +49,9 @@ func TestClassifyStartupScreenOnCapturedScreens(t *testing.T) {
 		{codex.KindCodex, "codex-0.156.1-trust-dialog.txt", harness.StartupScreenTrustDialog},
 		{codex.KindCodex, "codex-0.156.1-trust-dialog-quit-selected.txt", harness.StartupScreenTrustDialog},
 		{codex.KindCodex, "codex-0.156.1-ready.txt", harness.StartupScreenReady},
+		// codex-cli 0.178.0: option 2 goes back to the Agent Command Center.
+		{codex.KindCodex, "codex-0.178.0-trust-dialog.txt", harness.StartupScreenTrustDialog},
+		{codex.KindCodex, "codex-0.178.0-trust-dialog-back-selected.txt", harness.StartupScreenTrustDialog},
 		{claude.KindClaude, "claude-2.1.270-trust-dialog.txt", harness.StartupScreenTrustDialog},
 		{claude.KindClaude, "claude-2.1.270-trust-dialog-accept-selected.txt", harness.StartupScreenTrustDialog},
 		{claude.KindClaude, "claude-2.1.270-ready.txt", harness.StartupScreenReady},
@@ -158,6 +161,8 @@ func TestTrustDialogAcceptSelectedReadsTheHighlightMarker(t *testing.T) {
 		{codex.KindCodex, "codex-0.154.0-trust-dialog-quit-selected.txt", false},
 		{codex.KindCodex, "codex-0.156.1-trust-dialog.txt", true},
 		{codex.KindCodex, "codex-0.156.1-trust-dialog-quit-selected.txt", false},
+		{codex.KindCodex, "codex-0.178.0-trust-dialog.txt", true},
+		{codex.KindCodex, "codex-0.178.0-trust-dialog-back-selected.txt", false},
 		{codex.KindCodex, "codex-0.156.1-ready.txt", false},
 		// The ready screen has no dialog, so nothing is "selected" on it.
 		{claude.KindClaude, "claude-2.1.270-ready.txt", false},
