@@ -187,6 +187,13 @@ const (
 	codexTrustAcceptV156   = "1. Trust and continue"
 	codexTrustQuitV156     = "2. Quit"
 	codexDialogFooterV156  = "enter continue · esc quit"
+	// codex-cli 0.178.0 draws the same dialog from its Agent Command Center
+	// (captured 2026-12-17 by the settle, .mate/screens): option 2 goes back
+	// there instead of quitting and the footer names three keys. Measured the
+	// same day in a pty: the highlight opens on option 1, `1` leaves it
+	// there without confirming and `down` moves it to option 2.
+	codexTrustBackV178    = "2. Back to Agent Command Center"
+	codexDialogFooterV178 = "enter continue · esc back · ⌃c quit"
 	// CodexComposerPlaceholder is the empty composer's placeholder text; its
 	// presence is what classifies a Codex pane as ready.
 	CodexComposerPlaceholder = "Ask Codex to do anything"
@@ -246,6 +253,23 @@ func codexStartup() harness.StartupProfile {
 				Marker: codexHighlightMarker,
 				// The question opens a paragraph that wraps to three
 				// lines at 93 columns; a narrower pane wraps it to more.
+				QuestionWindow: 6,
+				SelectKeys:     []string{"1"},
+				TargetLabel:    codexTrustAcceptV156,
+			},
+			{
+				Screen:   harness.StartupScreenTrustDialog,
+				Question: codexTrustQuestionV156,
+				Options: []harness.DialogOption{
+					{Label: codexTrustAcceptV156},
+					{Label: codexTrustBackV178},
+				},
+				Target: 0,
+				Footer: codexDialogFooterV178,
+				Marker: codexHighlightMarker,
+				// In a linked worktree a two-line note about the repository
+				// root sits above the paragraph, not between it and the
+				// options, so the 0.156.1 window still holds.
 				QuestionWindow: 6,
 				SelectKeys:     []string{"1"},
 				TargetLabel:    codexTrustAcceptV156,

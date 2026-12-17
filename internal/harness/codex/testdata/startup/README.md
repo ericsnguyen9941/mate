@@ -150,3 +150,21 @@ indent was trimmed:
   **1. Try new model** (highlighted) / **2. Use existing model**, footer
   `enter/esc confirm · ⌃c quit`. Recognised as `model_prompt` so the settle refuses
   it by name; mate never picks a model.
+
+codex-cli 0.178.0 starts in its Agent Command Center, and the trust dialog changed
+with it. Every Codex review from 2026-12-16 died on it: the proxy `CODEX_HOME` mate
+launches Codex with from that day trusts almost no directory, so the dialog came back
+on every launch. Not a lab capture: the settle saved the screen it refused
+(`.mate/screens/codex`, 2026-12-16, a linked worktree), with the two paths replaced:
+
+- `codex-0.178.0-trust-dialog.txt` - as 0.156.1, plus a two-line note naming the
+  repository root above the paragraph, option 2 now **2. Back to Agent Command
+  Center**, footer `enter continue · esc back · ⌃c quit`. Measured 2026-12-17 in a pty
+  with a scratch `CODEX_HOME`: the highlight opens on option 1 and `1` redraws
+  nothing, so the answer (`1`, re-read, `enter`) is unchanged.
+- `codex-0.178.0-trust-dialog-back-selected.txt` - synthesized: the marker moved to
+  option 2, which is what `down` drew in the same measurement.
+
+An earlier release drew this dialog with the footer `enter continue · esc back`
+(saved 2026-11-27). It is not installed any more and was never measured, so no
+layout names it.
