@@ -59,6 +59,11 @@ func TestClassifyStartupScreenOnCapturedScreens(t *testing.T) {
 		{claude.KindClaude, "claude-2.1.282-ready.txt", harness.StartupScreenReady},
 		// --dangerously-skip-permissions' one-time acceptance (2.1.285).
 		{claude.KindClaude, "claude-2.1.285-bypass-dialog.txt", harness.StartupScreenBypassDialog},
+		// 2.1.358 reworded the trust dialog and lower-cased every footer.
+		{claude.KindClaude, "claude-2.1.358-trust-repository.txt", harness.StartupScreenTrustDialog},
+		{claude.KindClaude, "claude-2.1.358-trust-repository-accept-selected.txt", harness.StartupScreenTrustDialog},
+		{claude.KindClaude, "claude-2.1.358-trust-folder.txt", harness.StartupScreenTrustDialog},
+		{claude.KindClaude, "claude-2.1.358-bypass-dialog.txt", harness.StartupScreenBypassDialog},
 		{codex.KindCodex, "claude-2.1.285-bypass-dialog.txt", harness.StartupScreenUnrecognized},
 		// `codex resume <id>` (task 35): the old conversation is replayed
 		// above the composer, prompt lines and all.
@@ -157,6 +162,9 @@ func TestTrustDialogAcceptSelectedReadsTheHighlightMarker(t *testing.T) {
 	}{
 		{claude.KindClaude, "claude-2.1.270-trust-dialog.txt", false},
 		{claude.KindClaude, "claude-2.1.270-trust-dialog-accept-selected.txt", true},
+		{claude.KindClaude, "claude-2.1.358-trust-repository.txt", false},
+		{claude.KindClaude, "claude-2.1.358-trust-repository-accept-selected.txt", true},
+		{claude.KindClaude, "claude-2.1.358-trust-folder.txt", false},
 		{codex.KindCodex, "codex-0.154.0-trust-dialog.txt", true},
 		{codex.KindCodex, "codex-0.154.0-trust-dialog-quit-selected.txt", false},
 		{codex.KindCodex, "codex-0.156.1-trust-dialog.txt", true},

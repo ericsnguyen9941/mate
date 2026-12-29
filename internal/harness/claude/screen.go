@@ -311,47 +311,67 @@ const (
 	// (testdata/startup/claude-2.1.285-bypass-dialog.txt).
 	claudeBypassQuestion = "WARNING: Claude Code running in Bypass Permissions mode"
 	claudeBypassAccept   = "Yes, I accept"
+	// Measured 2026-12-30 against 2.1.358
+	// (testdata/startup/claude-2.1.358-*.txt): one wording inside a git
+	// repository, one outside, and a lower-case footer on every dialog.
+	claudeTrustRepoQuestion   = "Trust this repository?"
+	claudeTrustRepoAccept     = "Yes, I trust this repository"
+	claudeTrustFolderQuestion = "Trust this folder?"
+	claudeLowerFooter         = "enter to confirm · esc to cancel"
 	// ClaudeComposerMarker is the glyph Claude draws for both its highlight
 	// and its composer; alone on a line it is the empty composer.
 	ClaudeComposerMarker = "❯"
 )
+
+// claudeTrustDialog is one wording of the directory-trust dialog. Every
+// measured one opens on "No, exit", so one `down` selects the accept.
+func claudeTrustDialog(question, accept, footer string) harness.StartupDialog {
+	return harness.StartupDialog{
+		Screen:   harness.StartupScreenTrustDialog,
+		Question: question,
+		Options: []harness.DialogOption{
+			{Label: claudeTrustQuit},
+			{Label: accept},
+		},
+		Target:         1,
+		Footer:         footer,
+		Marker:         ClaudeComposerMarker,
+		QuestionWindow: 6,
+		SelectKeys:     []string{"down"},
+		TargetLabel:    accept,
+	}
+}
+
+// claudeBypassDialog is named, never answered: the settle refuses on it with
+// no key pressed. Its explanation runs seven lines between the warning and
+// the options.
+func claudeBypassDialog(footer string) harness.StartupDialog {
+	return harness.StartupDialog{
+		Screen:   harness.StartupScreenBypassDialog,
+		Question: claudeBypassQuestion,
+		Options: []harness.DialogOption{
+			{Label: claudeTrustQuit},
+			{Label: claudeBypassAccept},
+		},
+		Target:         1,
+		Footer:         footer,
+		Marker:         ClaudeComposerMarker,
+		QuestionWindow: 10,
+		SelectKeys:     []string{"down"},
+		TargetLabel:    claudeBypassAccept,
+	}
+}
 
 // claudeStartup is Claude Code's measured startup screens.
 func claudeStartup() harness.StartupProfile {
 	return harness.StartupProfile{
 		Kind: KindClaude,
 		Dialogs: []harness.StartupDialog{
-			{
-				Screen:   harness.StartupScreenTrustDialog,
-				Question: claudeTrustQuestion,
-				Options: []harness.DialogOption{
-					{Label: claudeTrustQuit},
-					{Label: claudeTrustAccept},
-				},
-				Target:         1,
-				Footer:         claudeTrustFooter,
-				Marker:         ClaudeComposerMarker,
-				QuestionWindow: 6,
-				SelectKeys:     []string{"down"},
-				TargetLabel:    claudeTrustAccept,
-			},
-			{
-				// Named, never answered: the settle refuses on it with
-				// no key pressed. Its explanation runs seven lines
-				// between the warning and the options.
-				Screen:   harness.StartupScreenBypassDialog,
-				Question: claudeBypassQuestion,
-				Options: []harness.DialogOption{
-					{Label: claudeTrustQuit},
-					{Label: claudeBypassAccept},
-				},
-				Target:         1,
-				Footer:         claudeTrustFooter,
-				Marker:         ClaudeComposerMarker,
-				QuestionWindow: 10,
-				SelectKeys:     []string{"down"},
-				TargetLabel:    claudeBypassAccept,
-			},
+			claudeTrustDialog(claudeTrustQuestion, claudeTrustAccept, claudeTrustFooter),
+			claudeTrustDialog(claudeTrustRepoQuestion, claudeTrustRepoAccept, claudeLowerFooter),
+			claudeTrustDialog(claudeTrustFolderQuestion, claudeTrustAccept, claudeLowerFooter),
+			claudeBypassDialog(claudeTrustFooter),
+			claudeBypassDialog(claudeLowerFooter),
 		},
 		// The empty composer is the marker alone on its line. A shell
 		// prompt ending in the same glyph ("… main ❯ claude") and a
