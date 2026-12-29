@@ -44,7 +44,7 @@ func (c cli) cmdCrewSpawn(args []string, stdin io.Reader, stdout, stderr io.Writ
 	fs := flag.NewFlagSet("crew spawn", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, `usage: mate crew spawn <project> <id> --brief <file|-> [--repo <name>] [--scout] [--deliver local|pr] [--size small|medium|large] [--workspace <dir>] [--harness `+harnessChoices(harness.RoleCrew, "|")+`] [--model <name>] [--effort low|medium|high|xhigh|max] [--budget <tokens>] [--skip <harness>]... [--task "<one line>"]`)
+		fmt.Fprintln(stderr, `usage: mate crew spawn <project> <id> --brief <file|-> [--repo <name>] [--scout] [--deliver local|pr] [--size small|medium|large] [--workspace <dir>] [--harness `+harnessChoices(harness.RoleCrew, "|")+`] [--model <name>] [--effort low|medium|high|xhigh|max] [--budget <tokens>] [--skip <harness>]... [--node <name>] [--task "<one line>"]`)
 	}
 	workspaceFlag := fs.String("workspace", "", "workspace directory")
 	scoutFlag := fs.Bool("scout", false, "a scout: the brief has ## Deliverable and the crew writes a report instead of committing")
@@ -62,6 +62,7 @@ func (c cli) cmdCrewSpawn(args []string, stdin io.Reader, stdout, stderr io.Writ
 	sizeFlag := fs.String("size", "", "how big the task is: small, medium (the default) or large; picks the hand-back shape and evidence level the brief asks of a ship")
 	taskFlag := fs.String("task", "", "one line recorded as task= (default: the brief's first line)")
 	laneFlag := fs.String("lane", "", "the lane the crew holds while it works (default: its repo's; none for a task that never touches the lane's resource, such as a backend change in an iOS repo)")
+	nodeFlag := fs.String("node", "", "the machine the crew runs on, one of `mate node list` (default: this one)")
 	if err := fs.Parse(reorderArgs(fs, args)); err != nil {
 		return &usageError{err}
 	}
@@ -76,7 +77,7 @@ func (c cli) cmdCrewSpawn(args []string, stdin io.Reader, stdout, stderr io.Writ
 	if *budgetFlag < 0 {
 		return newUsageError("mate crew spawn: --budget wants a positive number of tokens")
 	}
-	req := spawn.SpawnCrewRequest{Project: fs.Arg(0), Crew: fs.Arg(1), Task: *taskFlag, Scout: *scoutFlag, Repo: *repoFlag, Delivery: *deliverFlag, Budget: *budgetFlag, Size: *sizeFlag, Lane: *laneFlag}
+	req := spawn.SpawnCrewRequest{Project: fs.Arg(0), Crew: fs.Arg(1), Task: *taskFlag, Scout: *scoutFlag, Repo: *repoFlag, Delivery: *deliverFlag, Budget: *budgetFlag, Size: *sizeFlag, Lane: *laneFlag, Node: *nodeFlag}
 	if *briefFlag == "-" {
 		text, err := spawn.ReadBriefStdin(stdin)
 		if err != nil {
@@ -161,8 +162,15 @@ func writeCrewSpawnReport(stdout, stderr io.Writer, w *store.Workspace, res spaw
 	if res.EffortOmitted {
 		fmt.Fprintf(stderr, "note: %s does not take effort %s; it was recorded and left out of the launch\n", res.Harness, res.Effort)
 	}
-	fmt.Fprintf(stdout, "spawned %s/%s: agent %s in pane %s (harness %s%s%s, repo %s, branch %s%s, worktree %s)\n",
-		res.Project, res.Crew, res.Agent, res.Pane, res.Harness, profileNote(res), budgetNote(res.Budget), res.Repo, res.Branch, deliveryNote(res.Delivery), res.Worktree)
+	if res.Note != "" {
+		fmt.Fprintf(stderr, "warning: %s\n", res.Note)
+	}
+	where := fmt.Sprintf("agent %s in pane %s", res.Agent, res.Pane)
+	if res.Node != "" {
+		where = "on node " + res.Node
+	}
+	fmt.Fprintf(stdout, "spawned %s/%s: %s (harness %s%s%s, repo %s, branch %s%s, worktree %s)\n",
+		res.Project, res.Crew, where, res.Harness, profileNote(res), budgetNote(res.Budget), res.Repo, res.Branch, deliveryNote(res.Delivery), res.Worktree)
 	fmt.Fprintf(stdout, "brief %s\nstatus %s\n", res.BriefPath, res.StatusPath)
 	printTurnEnd(stdout, turnSpawnLine(res.Crew))
 }
@@ -186,6 +194,9 @@ func cmdCrewList(args []string, stdout, stderr io.Writer) error {
 	w, err := resolveWorkspace(*workspaceFlag)
 	if err != nil {
 		return err
+	}
+	for _, note := range freshenProject(w, fs.Arg(0)) {
+		fmt.Fprintln(stdout, note)
 	}
 	all, err := spawn.ListCrews(w, fs.Arg(0))
 	if err != nil {
@@ -229,7 +240,7 @@ func cmdCrewList(args []string, stdout, stderr io.Writer) error {
 	fmt.Fprintln(tw, "ID\tHARNESS\tBRANCH\tSTATE\tNOTE\tPANE")
 	for _, c := range crews {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n",
-			c.Crew, harnessCell(c), c.Branch, dashIfEmpty(c.State), dashIfEmpty(c.Note), dashIfEmpty(c.Pane))
+			c.Crew, harnessCell(c), c.Branch, dashIfEmpty(c.State), dashIfEmpty(c.Note), paneCell(c))
 	}
 	if err := tw.Flush(); err != nil {
 		return err
@@ -241,6 +252,14 @@ func cmdCrewList(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintf(stdout, "(%d wait-mate crew(s) not shown; --all lists them)\n", waitMate)
 	}
 	return nil
+}
+
+// paneCell is the PANE column: the pane, or the node the crew runs on.
+func paneCell(c spawn.CrewSummary) string {
+	if c.Node != "" {
+		return "node " + c.Node
+	}
+	return dashIfEmpty(c.Pane)
 }
 
 // dashIfEmpty keeps a table cell from reading as a missing column.

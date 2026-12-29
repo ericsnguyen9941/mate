@@ -43,6 +43,7 @@
 //     lock.go.
 //   - Migrating layout 1 to 2: migrate.go (the Migration view, which only
 //     `mate migrate` uses).
+//   - The cluster (nodes, and the hub's copy of their Crews): node.go.
 //   - The boundary and the file writers: boundary.go, fsio.go; what each
 //     write tells the core (the change feed, CON-260): change.go.
 //

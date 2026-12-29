@@ -206,7 +206,10 @@ func engineAutoPilot(ws *store.Workspace, deps spawn.Deps, stats *loopstat.Recor
 		},
 		Sweep: func(ctx context.Context) {
 			defer sweep.End(sweep.Begin())
-			prwatch.Sweep(ws, prwatch.ExecStarter{})
+			// A node's pull requests are its hub's to watch.
+			if ws.NodeOf() == "" {
+				prwatch.Sweep(ws, prwatch.ExecStarter{})
+			}
 			gc.Tick(ctx)
 		},
 		Budget: consoleBudgetActions(ws, deps),

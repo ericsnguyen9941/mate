@@ -315,6 +315,43 @@ func (g Git) Fetch(ctx context.Context, repo, remote string) error {
 	return err
 }
 
+// PushBranch is `git -C repo push --force <url> <branch>`: branch of url
+// becomes repo's. Only a clone mate owns may be pushed to this way. env
+// carries how git reaches url.
+func (g Git) PushBranch(ctx context.Context, repo, url, branch string, env []string) error {
+	ref := "refs/heads/" + branch
+	_, err := g.runEnv(ctx, repo, env, "push", "--quiet", "--force", url, ref+":"+ref)
+	return err
+}
+
+// FetchBranch is `git -C repo fetch <url> <branch>`: branch of repo becomes
+// url's, rewritten history included. git refuses a branch checked out here.
+func (g Git) FetchBranch(ctx context.Context, repo, url, branch string, env []string) error {
+	ref := "refs/heads/" + branch
+	_, err := g.runEnv(ctx, repo, env, "fetch", "--quiet", "--no-tags", url, "+"+ref+":"+ref)
+	return err
+}
+
+// InitClone makes dir a repository a hub pushes branch to: its working tree
+// follows the push (receive.denyCurrentBranch=updateInstead) as long as it
+// is clean. origin is set when a URL is given. Running it again is harmless.
+func (g Git) InitClone(ctx context.Context, dir, branch, origin string) error {
+	if _, err := g.run(ctx, "", "init", "--quiet", "--initial-branch="+branch, dir); err != nil {
+		return err
+	}
+	if _, err := g.run(ctx, dir, "config", "receive.denyCurrentBranch", "updateInstead"); err != nil {
+		return err
+	}
+	if origin == "" {
+		return nil
+	}
+	_, err := g.run(ctx, dir, "config", "remote.origin.url", origin)
+	if err == nil {
+		_, err = g.run(ctx, dir, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+	}
+	return err
+}
+
 // GitPath resolves one of git's own files for a working tree, absolutely:
 // `git -C dir rev-parse --path-format=absolute --git-path <name>`. The crew
 // saga uses it for info/exclude, which git shares across a repo's worktrees.

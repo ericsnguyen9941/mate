@@ -49,7 +49,11 @@ func crewLane(cfg store.ProjectConfig, meta map[string]string) string {
 
 // laneRows reads every project's repos and crews and returns the lanes
 // some repo declares, in name order; none when no repo declares one.
-func laneRows(w *store.Workspace) ([]laneRow, error) {
+func laneRows(w *store.Workspace) ([]laneRow, error) { return laneRowsOn(w, "") }
+
+// laneRowsOn is laneRows for the crews on one node, "" for this machine: a
+// lane is a resource of a machine, so each has its own, under the same cap.
+func laneRowsOn(w *store.Workspace, on string) ([]laneRow, error) {
 	caps := map[string]int{}
 	holders := map[string][]string{}
 	for _, ref := range w.Projects() {
@@ -72,7 +76,7 @@ func laneRows(w *store.Workspace) ([]laneRow, error) {
 			return nil, err
 		}
 		for _, c := range crews {
-			if c.Closed || !laneHeld(c.State) {
+			if c.Closed || c.Node != on || !laneHeld(c.State) {
 				continue
 			}
 			meta, err := w.ReadCrewMeta(ref.Name, c.Crew)
@@ -138,7 +142,7 @@ func laneGuard(w *store.Workspace, req spawn.SpawnCrewRequest) error {
 		// to make, with its own exit code; the guard only knows lanes.
 		return nil
 	}
-	rows, err := laneRows(w)
+	rows, err := laneRowsOn(w, req.Node)
 	if err != nil {
 		return err
 	}
@@ -148,6 +152,39 @@ func laneGuard(w *store.Workspace, req spawn.SpawnCrewRequest) error {
 		}
 		return newUsageErrorf("mate crew spawn: lane %s is full (%d/%d: %s); queue the task with `blocked-by: lane %s` and dispatch work outside the lane, or pass --lane none only when this crew will never use the lane's resource",
 			lane, len(r.Holders), r.Cap, strings.Join(r.Holders, ", "), lane)
+	}
+	return nil
+}
+
+// writeNodes prints the machines `--node` takes: how many open crews each
+// runs, the lanes held there, and whether it answers. Nothing without one.
+func writeNodes(out io.Writer, w *store.Workspace) error {
+	nodes := w.Nodes()
+	if len(nodes) == 0 {
+		return nil
+	}
+	fmt.Fprintln(out, "\nnodes (crew spawn --node <name>; each has its own lanes, under the same caps):")
+	for _, n := range nodes {
+		crews, err := nodeCrews(w, n.Name)
+		if err != nil {
+			return err
+		}
+		rows, err := laneRowsOn(w, n.Name)
+		if err != nil {
+			return err
+		}
+		line := fmt.Sprintf("  %s: %d open crew(s)", n.Name, len(crews))
+		for _, r := range rows {
+			line += fmt.Sprintf("; lane %s %d/%d", r.Name, len(r.Holders), r.Cap)
+		}
+		st, err := w.ReadNodeState(n.Name)
+		if err != nil {
+			return err
+		}
+		if st.Unreachable() {
+			line += "; unreachable since " + nodeTime(st.Since) + ": do not spawn there"
+		}
+		fmt.Fprintln(out, line)
 	}
 	return nil
 }

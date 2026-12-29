@@ -137,6 +137,9 @@ func StopCrew(ctx context.Context, w *store.Workspace, deps Deps, project, crew 
 		out.Teardown, out.State = meta[MetaTeardown], state
 		return out, nil
 	}
+	if on := meta[store.MetaNode]; on != "" {
+		return stopOnNode(ctx, w, deps, project, crew, on, discard, out)
+	}
 
 	// 1. The teardown decision, from git facts, before anything is touched.
 	cfg, err := w.LoadProject(project)
@@ -388,7 +391,7 @@ func orphanedWorktreeChanges(ctx context.Context, git gitx.Git, repo, worktree, 
 // request the crew opened and how it ended.
 func clearCrewRunMeta(meta map[string]string) map[string]string {
 	next := map[string]string{}
-	for _, key := range []string{MetaTask, MetaHarness, MetaSession, MetaSessionID, MetaTranscript, MetaWorktree, MetaBranch, MetaSize, MetaLane, MetaRotationSlot, store.MetaRepo, MetaStartedAt, MetaLaunchedAt,
+	for _, key := range []string{MetaTask, MetaHarness, MetaSession, MetaSessionID, MetaTranscript, MetaWorktree, MetaBranch, MetaSize, MetaLane, MetaRotationSlot, store.MetaRepo, store.MetaNode, store.MetaHubSpawn, MetaStartedAt, MetaLaunchedAt,
 		MetaModel, MetaEffort, store.MetaReviews, crewstate.MetaVerdict,
 		crewstate.MetaPRURL, crewstate.MetaPRState, crewstate.MetaMergeCommit, crewstate.MetaPRSync} {
 		if v, ok := meta[key]; ok {
@@ -437,6 +440,8 @@ type CrewSummary struct {
 	Note string
 	Pane string
 	Task string
+	// Node is the machine the crew runs on, empty for this one.
+	Node string
 	// Closed is whether State is terminal (`finished` or `failed`).
 	// `crew list` hides closed crews unless asked for them; the console
 	// never shows them.
@@ -508,6 +513,7 @@ func ListCrews(w CrewReader, project string) ([]CrewSummary, error) {
 			State:   string(state),
 			Note:    note,
 			Pane:    meta[MetaPane],
+			Node:    meta[store.MetaNode],
 			Task:    meta[MetaTask],
 			Closed:  state.Closed(),
 		})

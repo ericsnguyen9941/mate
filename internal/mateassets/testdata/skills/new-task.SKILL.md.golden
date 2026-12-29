@@ -155,6 +155,8 @@ Pass the flags exactly as printed, `--harness` always; never mix two profiles.
 /usr/local/bin/mate crew spawn shop <id> --repo <repo> --brief /ws/.mate/projects/shop/mate/briefs/<id>.md --scout <profile flags> --task "<one line>"
 ```
 
+When `crew dispatch` lists nodes, `--node <name>` runs the Crew on that machine. Use it when the captain asks for it, or when this machine's lane is full and the node's is free. Every other command about the Crew stays the same. Never spawn the same task elsewhere because a node is unreachable: its Crew may still be running, and the copy here catches up when the node answers.
+
 `--repo` is required with two or more repos; pass it anyway. With no repo, add it when the captain named one, else ask, and keep the task queued.
 `--size small|medium|large` is the matched rule's size; it sets the hand-back and evidence the Crew owes, so a small task gets no baseline run and a short hand-back.
 For a split request, spawn the task the other depends on and queue the other with `blocked-by: <id>`; otherwise spawn both now.

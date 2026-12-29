@@ -5,7 +5,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"strconv"
 
+	"github.com/nguyenngocanh94/mate/internal/node"
 	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
@@ -40,6 +42,11 @@ func cmdPeek(args []string, stdout, stderr io.Writer) error {
 	lines := clampPeekLines(*linesFlag)
 	w, err := resolveWorkspace(*workspaceFlag)
 	if err != nil {
+		return err
+	}
+	if ran, err := onNode(w, fs.Arg(0), fs.Arg(1), node.CLIRequest{
+		Args: []string{"peek", "--lines", strconv.Itoa(lines), "--", fs.Arg(0), fs.Arg(1)},
+	}, stdout, stderr); ran || err != nil {
 		return err
 	}
 	return peekCrew(context.Background(), w, liveDeps(w, stderr), fs.Arg(0), fs.Arg(1), lines, stdout)

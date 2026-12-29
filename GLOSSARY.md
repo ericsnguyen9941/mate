@@ -100,6 +100,15 @@ Lúc session của một Mate headless được mở trong TUI gốc của harne
 _Avoid_: dùng "TUI" cho console hay REPL của mate
 _Trong code_: `store.TUIHolder` (`.mate/tui.lock`); `query.TUIStatus`; `matehost.RunTUI`; `coreapi.ErrTUI`
 
+**Hub**:
+Máy giữ workspace chính của một cụm: Mate, core, review và merge đều ở đây. Hub gọi sang node qua SSH, node không gọi ngược.
+_Trong code_: `store.WorkspaceConfig.Cluster`; `internal/node`
+
+**Node**:
+Máy khác chạy Crew hộ hub, bằng một workspace và một core riêng, không có Mate. Hub giữ bản sao hồ sơ và nhánh của từng Crew trên node.
+_Avoid_: remote, worker
+_Trong code_: `store.NodeConfig`; `node=` trong meta của Crew (`store.MetaNode`); lệnh `mate node`
+
 ### Công cụ
 
 **Tool**:

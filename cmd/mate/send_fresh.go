@@ -86,6 +86,13 @@ func latestReviewedCommit(w *store.Workspace, project, crew string) (string, boo
 			newest, head = at, rec["head"]
 		}
 	}
+	if head == "" {
+		// On a node the reviews are the hub's, which sent the commit along
+		// (node_serve.go).
+		if meta, err := w.ReadCrewMeta(project, crew); err == nil {
+			head = meta[store.MetaHubReviewed]
+		}
+	}
 	return head, head != ""
 }
 

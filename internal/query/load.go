@@ -510,6 +510,8 @@ func loadCrew(ws Workspace, project, id string, repos Field[[]RepoValue], view b
 		c.AgentName = AbsentField[string]("crews/" + id + ".meta records no agent name")
 	}
 	switch {
+	case meta[store.MetaNode] != "":
+		c.Binding = AbsentField[BindingValue](nodeBinding(ws, meta[store.MetaNode]))
 	case pane == "":
 		c.Binding = AbsentField[BindingValue]("crews/" + id + ".meta records no pane")
 	case live.Asked && !live.Alive(meta["agent"]):
@@ -640,4 +642,18 @@ func lastActivityOf(entries []box.Entry, keep func(box.Entry) bool, whyAbsent st
 		return AbsentField[EventValue](whyAbsent)
 	}
 	return KnownField(EventValue{EventType: string(entries[last].Kind), OccurredAt: entries[last].At})
+}
+
+// nodeBinding says where a crew on a node runs, and how old what is shown of
+// it is when the node cannot be heard.
+func nodeBinding(ws Workspace, on string) string {
+	st, err := ws.ReadNodeState(on)
+	if err != nil || !st.Unreachable() {
+		return "runs on node " + on
+	}
+	if st.Seen.IsZero() {
+		return "runs on node " + on + ", which has never answered: " + st.Error
+	}
+	return "runs on node " + on + ", unreachable since " + st.Since.Local().Format("15:04 02/01") +
+		"; this is the crew as of " + st.Seen.Local().Format("15:04 02/01") + ": " + st.Error
 }

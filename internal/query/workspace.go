@@ -33,6 +33,7 @@ type Workspace interface {
 	MateMeta(project string) string
 	Projects() []store.ProjectRef
 	ReadMateMeta(project string) (map[string]string, error)
+	ReadNodeState(node string) (store.NodeState, error)
 	Root() string
 }
 

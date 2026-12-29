@@ -93,6 +93,11 @@ func (p *Pilot) enforceBudgets(ctx context.Context, project string, now time.Tim
 		if err != nil || len(meta) == 0 || crewstate.Declare(crewstate.Declaration{Meta: meta}).Closed() {
 			continue
 		}
+		if meta[store.MetaNode] != "" {
+			// The core of the crew's own machine enforces its budget: it
+			// holds the pane.
+			continue
+		}
 		stamp := now.UTC().Format(time.RFC3339)
 		if reached[crew] >= 200 {
 			if meta[store.MetaBudgetStop] != "" || actions.Stop == nil {

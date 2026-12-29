@@ -44,6 +44,13 @@ func cmdReview(args []string, stdout, stderr io.Writer) error {
 	}
 	project, crew := fs.Arg(0), fs.Arg(1)
 	ctx := context.Background()
+	rec, err := freshenCrew(ctx, w, project, crew)
+	if err != nil {
+		return err
+	}
+	if rec.Dirty > 0 {
+		return fmt.Errorf("review: %s has uncommitted changes on its node", crew)
+	}
 	if *check != "" {
 		fingerprint, summary, err := checkReview(ctx, w, gitx.New(), project, crew, *check)
 		if err != nil {

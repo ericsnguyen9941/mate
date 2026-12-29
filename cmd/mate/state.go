@@ -9,6 +9,7 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/box"
 	"github.com/nguyenngocanh94/mate/internal/crewstate"
 	"github.com/nguyenngocanh94/mate/internal/db"
+	"github.com/nguyenngocanh94/mate/internal/node"
 	"github.com/nguyenngocanh94/mate/internal/observability"
 	"github.com/nguyenngocanh94/mate/internal/query"
 	"github.com/nguyenngocanh94/mate/internal/runtime"
@@ -47,6 +48,11 @@ func cmdState(args []string, stdout, stderr io.Writer) error {
 	}
 	w, err := resolveWorkspace(*workspaceFlag)
 	if err != nil {
+		return err
+	}
+	if ran, err := onNode(w, fs.Arg(0), fs.Arg(1), node.CLIRequest{
+		Args: []string{"state", "--", fs.Arg(0), fs.Arg(1)},
+	}, stdout, stderr); ran || err != nil {
 		return err
 	}
 	result, err := stateOfCrew(context.Background(), w, liveDeps(w, stderr), fs.Arg(0), fs.Arg(1))

@@ -99,3 +99,9 @@ func (p Paths) CrewSessionInput(project, crew string, n int) string {
 func (p Paths) WorktreeDir(project, crew string) string {
 	return filepath.Join(p.WorktreesDir(), project+"-"+crew)
 }
+
+// CrewNodeCursor is `projects/<project>/crews/<crew>.node.json`: how far the
+// hub's copy of a Crew on a node has come (NodeCursor).
+func (p Paths) CrewNodeCursor(project, crew string) string {
+	return filepath.Join(p.CrewsDir(project), crew+".node.json")
+}

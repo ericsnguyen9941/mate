@@ -50,6 +50,10 @@ func CrewHandle(ctx context.Context, w *store.Workspace, deps Deps, project, cre
 	if err != nil {
 		return runtime.AgentHandle{}, "", err
 	}
+	if on := meta[store.MetaNode]; on != "" {
+		return runtime.AgentHandle{}, "", observability.NewError(observability.CodeStateConflict,
+			fmt.Sprintf("crew %s of %s runs on node %s; it has no pane on this machine", crew, project, on))
+	}
 	return agentHandle(ctx, w, deps, meta, crew, CrewTabLabelPrefix+crew,
 		fmt.Sprintf("crew %s of %s is not running; %s names no agent", crew, project, w.CrewMeta(project, crew)))
 }

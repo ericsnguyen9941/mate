@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nguyenngocanh94/mate/internal/brief"
+	"github.com/nguyenngocanh94/mate/internal/node"
 	"github.com/nguyenngocanh94/mate/internal/observability"
 	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
@@ -110,6 +111,15 @@ func cmdBriefAppend(args []string, stdin io.Reader, stdout, stderr io.Writer) er
 	}
 	source, err := resolveSendSource("", os.Getenv)
 	if err != nil {
+		return err
+	}
+	req := node.CLIRequest{Args: []string{"brief", "append", fmt.Sprintf("--fresh=%t", *fresh)}, Stdin: words}
+	if revision != "" {
+		req.Args = append(req.Args, "--revision", "")
+		req.Files = map[int]string{len(req.Args) - 1: revision}
+	}
+	req.Args = append(req.Args, "--", fs.Arg(0), fs.Arg(1))
+	if ran, err := tellOnNode(w, fs.Arg(0), fs.Arg(1), source, strings.TrimSpace(words), req, stdout, stderr); ran || err != nil {
 		return err
 	}
 	res, err := briefUpdate(context.Background(), w, liveDeps(w, stderr), fs.Arg(0), fs.Arg(1), words, revision, source, time.Now(), *fresh)
@@ -283,6 +293,11 @@ func cmdBriefRevise(args []string, stdout, stderr io.Writer) error {
 	}
 	source, err := resolveSendSource("", os.Getenv)
 	if err != nil {
+		return err
+	}
+	req := node.CLIRequest{Args: []string{"brief", "revise", fmt.Sprintf("--fresh=%t", *fresh), "--", fs.Arg(0), fs.Arg(1), ""}}
+	req.Files = map[int]string{len(req.Args) - 1: revision}
+	if ran, err := tellOnNode(w, fs.Arg(0), fs.Arg(1), source, "The task specification was revised; reread the whole # Task.", req, stdout, stderr); ran || err != nil {
 		return err
 	}
 	res, err := briefUpdate(context.Background(), w, liveDeps(w, stderr), fs.Arg(0), fs.Arg(1), "", revision, source, time.Now(), *fresh)

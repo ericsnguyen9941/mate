@@ -41,6 +41,9 @@ func cmdDiff(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	for _, note := range freshenProject(w, fs.Arg(0)) {
+		fmt.Fprintln(stderr, note)
+	}
 	text, err := spawn.CrewDiff(context.Background(), w, gitx.New(), fs.Arg(0), fs.Arg(1), *statFlag && !*fullFlag)
 	if err != nil {
 		return err

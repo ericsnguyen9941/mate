@@ -146,6 +146,9 @@ func RelaunchCrew(ctx context.Context, w *store.Workspace, deps Deps, project, c
 			fmt.Sprintf("crew %s of %s is %s; a closed crew is not relaunched - spawn a new one if the task is not over",
 				crew, project, state))
 	}
+	if on := meta[store.MetaNode]; on != "" {
+		return relaunchOnNode(ctx, w, deps, project, crew, on, note, opt, meta)
+	}
 	cfg, err := w.LoadProject(project)
 	if err != nil {
 		return RelaunchResult{}, err

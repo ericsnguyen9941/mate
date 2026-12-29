@@ -13,7 +13,9 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/autopilot"
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
+	"github.com/nguyenngocanh94/mate/internal/gitx"
 	"github.com/nguyenngocanh94/mate/internal/loopstat"
+	"github.com/nguyenngocanh94/mate/internal/node"
 	"github.com/nguyenngocanh94/mate/internal/notifications"
 	"github.com/nguyenngocanh94/mate/internal/query"
 	"github.com/nguyenngocanh94/mate/internal/recovery"
@@ -196,7 +198,9 @@ type Engine struct {
 	recovery *recoveryRun
 	// hosts watches each headless Mate's host of its own (CON-226); nil
 	// without a workspace or a Herdr runtime to start a Mate through.
-	hosts  *hostWatch
+	hosts *hostWatch
+	// nodes keeps the copy of the crews on other machines current.
+	nodes  *node.Loop
 	reload *configReloader
 	// files watches what writes past the change feed (CON-266); nil
 	// without a workspace or with Options.NoFileWatch.
@@ -301,6 +305,11 @@ func New(o Options) *Engine {
 			e.hosts = e.newHostWatch()
 			e.hosts.stat = e.stats.Loop(LoopHostWatch)
 		}
+		if o.Spawn.Runtime != nil {
+			e.nodes = &node.Loop{WS: o.Workspace, Git: gitx.New(), Changed: func(project, crew string) {
+				e.Changed(coreapi.Change{Project: project, Crew: crew, Kind: string(store.ChangeCrew)})
+			}}
+		}
 		if o.Dashboard != nil {
 			e.dashboard = &dashboardPart{ws: o.Workspace, o: *o.Dashboard, deps: e.dashboardDeps}
 		}
@@ -390,6 +399,9 @@ func (e *Engine) parts() []part {
 	}
 	if e.hosts != nil {
 		out = append(out, part{"host watch", e.hosts})
+	}
+	if e.nodes != nil {
+		out = append(out, part{"nodes", e.nodes})
 	}
 	if e.dashboard != nil {
 		out = append(out, part{"Office/City server", e.dashboard})
