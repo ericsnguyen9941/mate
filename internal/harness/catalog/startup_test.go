@@ -64,6 +64,17 @@ func TestClassifyStartupScreenOnCapturedScreens(t *testing.T) {
 		{claude.KindClaude, "claude-2.1.358-trust-repository-accept-selected.txt", harness.StartupScreenTrustDialog},
 		{claude.KindClaude, "claude-2.1.358-trust-folder.txt", harness.StartupScreenTrustDialog},
 		{claude.KindClaude, "claude-2.1.358-bypass-dialog.txt", harness.StartupScreenBypassDialog},
+		// 2.1.352: the old question over the lower-case footer, a longer
+		// accept where a yes also trusts the repository, and between the
+		// question and the options a list of what the folder configures.
+		{claude.KindClaude, "claude-2.1.352-trust-folder.txt", harness.StartupScreenTrustDialog},
+		{claude.KindClaude, "claude-2.1.352-trust-folder-accept-selected.txt", harness.StartupScreenTrustDialog},
+		{claude.KindClaude, "claude-2.1.352-trust-folder-and-repository.txt", harness.StartupScreenTrustDialog},
+		{claude.KindClaude, "claude-2.1.352-trust-folder-and-repository-accept-selected.txt", harness.StartupScreenTrustDialog},
+		{claude.KindClaude, "claude-2.1.352-trust-folder-mate.txt", harness.StartupScreenTrustDialog},
+		{claude.KindClaude, "claude-2.1.352-trust-folder-and-repository-configured.txt", harness.StartupScreenTrustDialog},
+		{claude.KindClaude, "claude-2.1.352-trust-folder-and-repository-configured-80-columns.txt", harness.StartupScreenTrustDialog},
+		{codex.KindCodex, "claude-2.1.352-trust-folder-and-repository.txt", harness.StartupScreenUnrecognized},
 		{codex.KindCodex, "claude-2.1.285-bypass-dialog.txt", harness.StartupScreenUnrecognized},
 		// `codex resume <id>` (task 35): the old conversation is replayed
 		// above the composer, prompt lines and all.
@@ -133,6 +144,48 @@ func TestClassifyStartupScreenRefusesRewordedDialogs(t *testing.T) {
 	}
 }
 
+// 2.1.352's longer accept, "Yes, I trust this folder and its repository",
+// begins with the older "Yes, I trust this folder". Labels match whole, so
+// neither dialog is read as the other or as any other longer label, and the
+// shape rules hold for the longer dialog as they do for the older ones.
+func TestClassifyStartupScreenRefusesEditedFolderAndRepositoryDialogs(t *testing.T) {
+	t.Parallel()
+	const accept = "Yes, I trust this folder and its repository"
+	both := startupFixture(t, "claude-2.1.352-trust-folder-and-repository.txt")
+	selected := startupFixture(t, "claude-2.1.352-trust-folder-and-repository-accept-selected.txt")
+	folder := startupFixture(t, "claude-2.1.352-trust-folder.txt")
+	cases := []struct {
+		name, screen, old, new string
+	}{
+		{"both highlighted", both, "   " + accept, " ❯ " + accept},
+		{"both highlighted after down", selected, "   No, exit", " ❯ No, exit"},
+		{"no highlight", both, " ❯ No, exit", "   No, exit"},
+		{"accept cut short", both, accept, "Yes, I trust this folder and its"},
+		{"accept goes on", both, accept, accept + " and its submodules"},
+		{"folder accept goes on", folder, "Yes, I trust this folder", "Yes, I trust this folder and its parent"},
+		{"question reworded", both, "Is this a project you created or one you trust?", "Do you trust this project?"},
+		{"footer of 2.1.270", both, "enter to confirm · esc to cancel", "Enter to confirm · Esc to cancel"},
+		{"footer missing", both, "enter to confirm · esc to cancel", ""},
+		{"options separated", both, " ❯ No, exit\n", " ❯ No, exit\n\n"},
+		{"both accepts offered", both, "   " + accept, "   Yes, I trust this folder\n   " + accept},
+		{"drawn twice", both, both, both + "\n" + both},
+		{"then a shell prompt", both, both, both + "\nlab % \n"},
+	}
+	for _, tc := range cases {
+		if strings.Count(tc.screen, tc.old) != 1 {
+			t.Fatalf("%s: the fixture carries %q %d times, want once", tc.name, tc.old, strings.Count(tc.screen, tc.old))
+		}
+		edited := strings.Replace(tc.screen, tc.old, tc.new, 1)
+		screens := screenOf(claude.KindClaude)
+		if got := screens.ClassifyStartup(edited); got != harness.StartupScreenUnrecognized {
+			t.Errorf("%s = %s, want unrecognized", tc.name, got)
+		}
+		if screens.StartupTargetSelected(harness.StartupScreenTrustDialog, edited) {
+			t.Errorf("%s: accept reported selected on a screen that is not the dialog", tc.name)
+		}
+	}
+}
+
 // Claude puts the cursor on "No, exit"; Codex puts it on "1. Yes, continue".
 // The answer therefore differs per harness, and neither is a bare Enter.
 func TestTrustDialogAnswersSelectBeforeConfirming(t *testing.T) {
@@ -165,6 +218,13 @@ func TestTrustDialogAcceptSelectedReadsTheHighlightMarker(t *testing.T) {
 		{claude.KindClaude, "claude-2.1.358-trust-repository.txt", false},
 		{claude.KindClaude, "claude-2.1.358-trust-repository-accept-selected.txt", true},
 		{claude.KindClaude, "claude-2.1.358-trust-folder.txt", false},
+		{claude.KindClaude, "claude-2.1.352-trust-folder.txt", false},
+		{claude.KindClaude, "claude-2.1.352-trust-folder-accept-selected.txt", true},
+		{claude.KindClaude, "claude-2.1.352-trust-folder-and-repository.txt", false},
+		{claude.KindClaude, "claude-2.1.352-trust-folder-and-repository-accept-selected.txt", true},
+		{claude.KindClaude, "claude-2.1.352-trust-folder-mate.txt", false},
+		{claude.KindClaude, "claude-2.1.352-trust-folder-and-repository-configured.txt", false},
+		{claude.KindClaude, "claude-2.1.352-trust-folder-and-repository-configured-80-columns.txt", false},
 		{codex.KindCodex, "codex-0.154.0-trust-dialog.txt", true},
 		{codex.KindCodex, "codex-0.154.0-trust-dialog-quit-selected.txt", false},
 		{codex.KindCodex, "codex-0.156.1-trust-dialog.txt", true},

@@ -35,9 +35,10 @@ import (
 // forever cannot turn this into a keypress loop.
 
 const (
-	// startupScreenLines bounds each pane read. The dialogs are under 20
-	// lines and the Claude banner plus dialog under 25, and the composer is
-	// at the bottom, so a tail this long always contains what is classified.
+	// startupScreenLines bounds each pane read. The longest measured dialog
+	// is Claude 2.1.352's trust dialog in a repository with its own settings,
+	// 32 lines, and the composer is at the bottom, so a tail this long always
+	// contains what is classified.
 	startupScreenLines = 40
 	// startupPollInterval is how often an unrecognised screen is re-read
 	// while the harness is still drawing.
