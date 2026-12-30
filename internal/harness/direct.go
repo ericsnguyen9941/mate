@@ -15,8 +15,10 @@ type DirectAgent interface {
 	// Direct is how to run, over pipes, the launch Launcher.Build made for
 	// a Crew: a fresh session, or the resumed one the launch names. It
 	// starts nothing and writes nothing, and refuses a launch it cannot
-	// carry: spawn asks it before it touches the old agent, and the host
-	// again when it starts the new one.
+	// carry. spawn asks it before it touches the old agent, for that
+	// refusal alone; the host asks again once the old agent has ended, and
+	// uses that Conn. So it may read what the harness keeps of the session
+	// a launch resumes.
 	Direct(spec DirectSpec) (DirectLaunch, error)
 }
 

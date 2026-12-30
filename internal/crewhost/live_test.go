@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/platform"
 )
 
@@ -118,6 +119,42 @@ func TestAHostEndsTheAgentADeadOneLeft(t *testing.T) {
 	p.kill(t)
 	c.run("next")
 	wantGone(t, "the agent of the killed host", agent)
+}
+
+// askedFor is a harness that says when it is asked for its channel.
+type askedFor struct {
+	fakeDirect
+	asked func()
+}
+
+func (a askedFor) Direct(spec harness.DirectSpec) (harness.DirectLaunch, error) {
+	a.asked()
+	return a.fakeDirect.Direct(spec)
+}
+
+// A harness may read what the earlier agent wrote of the session until its
+// end (agy's mailbox), so it is asked after that end.
+func TestTheHarnessIsAskedOnceTheEarlierAgentHasEnded(t *testing.T) {
+	t.Parallel()
+	c := newCrew(t)
+	p := c.run("work", "stay")
+	s, err := c.state()
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := c.process(s.AgentPID)
+	p.kill(t)
+	var asked []bool
+	h, err := Start(Options{CrewDir: c.dir, Launch: c.launch("next"), Env: os.Environ(),
+		Agent: askedFor{asked: func() { asked = append(asked, running(t, agent)) }}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Stop(patience)
+	h.release()
+	if !slices.Equal(asked, []bool{false}) {
+		t.Errorf("asked with the earlier agent running: %v, want once, false", asked)
+	}
 }
 
 // An agent that ended after its host leaves commands only the record knows.
