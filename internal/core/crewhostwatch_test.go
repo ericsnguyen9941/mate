@@ -62,6 +62,45 @@ func TestCrewHostWatchGivesUpAfterTheLimit(t *testing.T) {
 	}
 }
 
+// Each restart costs a turn, so a crew that dies a few minutes after every one
+// is given up too, though never often enough for the shorter limit.
+func TestCrewHostWatchGivesUpOnASlowLoop(t *testing.T) {
+	w := shopWorkspace(t)
+	recordCrewHost(t, w, "k3", 100, nil)
+	f, h := newFakeHosts(t, w)
+	h.of, h.limits = crewHosts{w}, crewHostLimits
+	clock := time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)
+	h.now = func() time.Time { return clock }
+	var log bytes.Buffer
+	h.log = &log
+	h.restart = func(_ context.Context, owner, pid string) (recovery.Item, bool) {
+		f.restarts = append(f.restarts, owner+" "+pid)
+		n, _ := strconv.Atoi(pid)
+		recordCrewHost(t, w, "k3", n+1, nil)
+		return recovery.Item{Project: "shop", Crew: "k3", Resumed: true}, true
+	}
+	run := func(deaths int, every time.Duration) {
+		for range deaths {
+			h.check(context.Background())
+			h.check(context.Background())
+			clock = clock.Add(every)
+		}
+	}
+	run(20, 25*time.Minute)
+	if len(f.restarts) != 20 || f.told != nil {
+		t.Fatalf("a death every 25 minutes: %d restarts, told %q, want all 20 and nothing told", len(f.restarts), f.told)
+	}
+	if !strings.Contains(log.String(), "(1 of 3 in 10m)") || strings.Contains(log.String(), "(2 of 3") {
+		t.Errorf("log:\n%s", log.String())
+	}
+	clock, f.restarts = clock.Add(2*time.Hour), nil
+	run(360, 4*time.Minute)
+	line := "Crew shop/k3: host died 7 times in 120m; not restarting"
+	if len(f.restarts) != 6 || len(f.told) != 1 || !strings.HasPrefix(f.told[0], line) || h.read()["shop/k3"] != line {
+		t.Errorf("a death every 4 minutes: %d restarts, told %q, notices %v", len(f.restarts), f.told, h.read())
+	}
+}
+
 // The core starts a killed host again on its session, and touches none that
 // it finds alive.
 func TestTheCoreRestartsAKilledCrewHostAndLeavesALiveOne(t *testing.T) {

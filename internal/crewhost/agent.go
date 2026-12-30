@@ -169,6 +169,11 @@ func (h *Host) reap() {
 	h.reaped = true
 	running := h.running
 	h.looking.Unlock()
+	if !stopping {
+		if t, err := listProcs(); err == nil {
+			running = t.kept(h.agent, running)
+		}
+	}
 	_, left := endFamily(running, h.agent.PID, syscall.SIGTERM, killWait)
 	h.drain()
 	_ = h.stdin.Close()

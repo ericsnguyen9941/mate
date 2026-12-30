@@ -504,7 +504,7 @@ left, so a nil error proves both gone.
 
 **When the host dies**, the engine's watch finds it dead in two looks in a row
 under the same `pid` and starts it again on its session through
-`recovery.RestartCrewHost`, at most 3 times in 10 minutes per Crew; after that
+`recovery.RestartCrewHost`, at most 3 times in 10 minutes and 6 in 2 hours per Crew; after that
 `mate core status`, the Crew's row and a notification say so, and it waits for
 a relaunch by hand. A start of the engine brings back a direct Crew whose host
 is gone also when Herdr cannot be asked. Stopping the core sends the hosts

@@ -43,7 +43,7 @@ Its agent runs in a background process, its host. It has no composer and no dial
 - `needs (...)` in `state` is the sign-in or usage limit of rung 1. A line does not help until that is settled; after it, try one.
 - A busy one takes your line as it is; `--queue` changes nothing. `the agent has it` and `its host keeps it` both mean sent: a kept line reaches the agent at its next step, or after a relaunch. Never send it a second time.
 - `refused by the agent: "<line>" (<why>)`, under `state` or in a `stale` item, is a kept line the agent then turned down. Settle the reason and send the same line, word for word: it is offered again.
-- `agent-gone` is a dead host. The app starts it again by itself, on the same session, at most three times in ten minutes. Leave it, unless `/usr/local/bin/mate core status` says `not running` or `host died ... not restarting`: then `peek` for what it did last, rung 3 once, and rung 4 if it dies again.
+- `agent-gone` is a dead host. The app starts it again by itself, on the same session, at most three times in ten minutes and six in two hours. Leave it, unless `/usr/local/bin/mate core status` says `not running` or `host died ... not restarting`: then `peek` for what it did last, rung 3 once, and rung 4 if it dies again.
 
 ## When `mate send` refuses
 

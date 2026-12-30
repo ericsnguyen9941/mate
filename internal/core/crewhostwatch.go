@@ -43,16 +43,22 @@ func (c crewHosts) pid(owner string) (string, bool, error) {
 
 func (crewHosts) name(owner string) string { return "Crew " + owner }
 
+// crewHostLimits are a direct Crew's. Every restart gives its agent a turn
+// that is paid for, so one that dies a few minutes after each, too rarely for
+// the first limit, is given up as well.
+var crewHostLimits = []hostLimit{mateHostLimits[0], {6, 2 * time.Hour}}
+
 // newCrewHostWatch is hostWatch over the direct Crews' hosts. A Crew that is
 // being stopped, or started again, by anybody is not looked at: whoever does
 // it holds the Crew's stop lock until its meta is right.
 func (e *Engine) newCrewHostWatch() *hostWatch {
 	ws, deps := e.o.Workspace, e.o.Spawn
 	return &hostWatch{
-		ws:    ws,
-		of:    crewHosts{ws},
-		every: HostWatchEvery,
-		now:   time.Now,
+		ws:     ws,
+		of:     crewHosts{ws},
+		limits: crewHostLimits,
+		every:  HostWatchEvery,
+		now:    time.Now,
 		alive: func(ctx context.Context, owner string) (alive, asked bool) {
 			project, crew, _ := strings.Cut(owner, "/")
 			if stopping, err := ws.CrewStopping(project, crew); err != nil || stopping {
