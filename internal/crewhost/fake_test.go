@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/nguyenngocanh94/mate/internal/harness"
+	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 	"github.com/nguyenngocanh94/mate/internal/platform"
 )
 
@@ -230,15 +231,24 @@ func startSleeper(manner string, stdout, stderr *os.File) error {
 	return platform.StartNewSession(cmd)
 }
 
-// fakeHostProcess is `mate crew host` with the fake harness.
+// fakeHostProcess is `mate crew host`, with the fake harness or, for a live
+// test, the real one and the login shell's environment.
 func fakeHostProcess(crewDir string) int {
 	_ = os.Unsetenv(roleEnv)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	l, err := ReadLaunch(crewDir)
 	if err == nil {
+		var agent harness.DirectAgent = fakeDirect{}
+		env := os.Environ()
+		if l.Harness == string(claude.KindClaude) {
+			agent = claude.Claude{}.Capabilities().Direct.Impl
+			if env, err = LoginEnv(ctx, env); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+			}
+		}
 		var h *Host
-		if h, err = Start(Options{CrewDir: crewDir, Launch: l, Agent: fakeDirect{}, Env: os.Environ(), Stderr: os.Stderr}); err == nil {
+		if h, err = Start(Options{CrewDir: crewDir, Launch: l, Agent: agent, Env: env, Stderr: os.Stderr}); err == nil {
 			err = h.Run(ctx)
 		}
 	}

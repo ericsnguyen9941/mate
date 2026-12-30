@@ -442,6 +442,22 @@ func TestAHostAnswersAClientOfAnotherVersion(t *testing.T) {
 	<-h.ended
 }
 
+// Somebody connects and says nothing: that keeps no ended host alive.
+func TestASilentConnectionDoesNotHoldTheCrew(t *testing.T) {
+	t.Parallel()
+	c := newCrew(t)
+	h := c.hold(nil, "hello")
+	conn, err := net.Dial("unix", SocketPath(c.dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	eventually(t, "the agent runs", func() bool { return h.State().Briefed })
+	if got, err := End(context.Background(), c.dir, patience); err != nil || got.Forced != "" {
+		t.Errorf("End = %+v, %v", got, err)
+	}
+}
+
 func TestTheSocketIsItsOwnersAlone(t *testing.T) {
 	t.Parallel()
 	c := newCrew(t)

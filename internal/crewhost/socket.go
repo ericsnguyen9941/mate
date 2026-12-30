@@ -62,9 +62,8 @@ type response struct {
 	Forced string `json:"forced,omitempty"`
 }
 
-// serve answers ln until it is closed. The caller has counted it in answers.
+// serve answers ln until it is closed.
 func (h *Host) serve(ln net.Listener) {
-	defer h.answers.Done()
 	for {
 		conn, err := ln.Accept()
 		if errors.Is(err, net.ErrClosed) {
@@ -77,17 +76,20 @@ func (h *Host) serve(ln net.Listener) {
 			time.Sleep(100 * time.Millisecond)
 			continue
 		}
-		h.answers.Add(1)
+		h.count(1, 0)
 		go func() {
-			defer h.answers.Done()
 			defer conn.Close()
 			var req request
 			_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
-			if err := json.NewDecoder(bufio.NewReader(conn)).Decode(&req); err != nil {
-				_ = json.NewEncoder(conn).Encode(response{Error: err.Error()})
-				return
+			err := json.NewDecoder(bufio.NewReader(conn)).Decode(&req)
+			h.count(-1, 1)
+			defer h.count(0, -1)
+			var resp response
+			if err != nil {
+				resp.Error = err.Error()
+			} else {
+				resp = h.answer(req)
 			}
-			resp := h.answer(req)
 			_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 			_ = json.NewEncoder(conn).Encode(resp)
 			if req.Op == opStop {
@@ -95,6 +97,13 @@ func (h *Host) serve(ln net.Listener) {
 			}
 		}()
 	}
+}
+
+func (h *Host) count(reading, answering int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.reading += reading
+	h.answering += answering
 }
 
 func (h *Host) answer(req request) response {

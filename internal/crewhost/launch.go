@@ -21,7 +21,8 @@ import (
 
 // Files of a held Crew, all in its directory (store.Paths.CrewDir).
 const (
-	// LaunchName is what spawn prepared for the host to run.
+	// LaunchName is what spawn prepared for the host to run. A stop removes
+	// it (End), and a host runs only the launch that is there.
 	LaunchName = "host.launch.json"
 	// SocketName is the host's control socket.
 	SocketName = "host.sock"

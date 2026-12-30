@@ -57,11 +57,17 @@ func takeLock(crewDir string, holder lockHolder) (unlock func(), err error) {
 	if err == nil {
 		_, err = f.WriteAt(append(data, '\n'), 0)
 	}
+	unlock = func() {
+		// Closing alone would leave the lock with a child this process is
+		// starting at that moment, until the child runs its program.
+		_ = platform.Unlock(f)
+		_ = f.Close()
+	}
 	if err != nil {
-		f.Close()
+		unlock()
 		return nil, err
 	}
-	return func() { _ = f.Close() }, nil
+	return unlock, nil
 }
 
 // held is the host that holds the Crew's lock, and whether one does.
@@ -76,6 +82,9 @@ func held(crewDir string) (lockHolder, bool, error) {
 	}
 	defer f.Close()
 	free, err := platform.TryRLock(f)
+	if free {
+		_ = platform.Unlock(f)
+	}
 	if err != nil || free {
 		return holder, false, err
 	}

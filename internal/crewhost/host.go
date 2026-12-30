@@ -137,8 +137,6 @@ type Host struct {
 	died, exited, readAll chan struct{}
 	// looks asks lookLoop for a look at what runs below the agent.
 	looks chan struct{}
-	// answers counts the requests being answered.
-	answers sync.WaitGroup
 
 	// looking is held through a look and guards reaped, after which there is
 	// no agent to look below, and running, which is written under mu too. It
@@ -147,7 +145,11 @@ type Host struct {
 	reaped  bool
 	running []proc
 
-	mu         sync.Mutex
+	mu sync.Mutex
+	// reading and answering count the connections whose request is not read
+	// yet, and those owed an answer.
+	reading, answering int
+
 	state      State
 	opened     bool
 	turning    bool
@@ -295,15 +297,19 @@ func launchStands(crewDir string, l Launch) error {
 	return nil
 }
 
-// answerWait is how long a host that ends waits for the answers it still
-// owes: every stop is told how it went.
-const answerWait = 5 * time.Second
+const (
+	// answerWait is how long a host that ends waits for the answers it still
+	// owes: every stop is told how it went.
+	answerWait = 5 * time.Second
+	// readWait is how long it waits for a request on its way. A connection
+	// that says nothing must not hold the lock.
+	readWait = 500 * time.Millisecond
+)
 
 // Run serves the socket until the agent ends or a stop ended it, then lets
 // the Crew's host lock go.
 func (h *Host) Run(ctx context.Context) error {
 	defer h.release()
-	h.answers.Add(1)
 	go h.serve(h.ln)
 	why := ""
 	select {
@@ -314,12 +320,14 @@ func (h *Host) Run(ctx context.Context) error {
 		h.Stop(killWait)
 	}
 	_ = h.ln.Close()
-	answered := make(chan struct{})
-	go func() {
-		h.answers.Wait()
-		close(answered)
-	}()
-	closed(answered, answerWait)
+	owed := func(reading bool) bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return h.answering > 0 || reading && h.reading > 0
+	}
+	for began := time.Now(); owed(time.Since(began) < readWait) && time.Since(began) < answerWait; {
+		time.Sleep(5 * time.Millisecond)
+	}
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -436,10 +444,9 @@ func (h *Host) Stop(wait time.Duration) (forced string) {
 		h.send(h.conn.Interrupt())
 	}
 	h.mu.Unlock()
-	// A message given but not taken yet starts a turn even after stdin has
-	// closed, so it is waited for as the turn is, and interrupted (apply).
 	// The last quarter is the agent's to exit in.
-	for quiet := time.Now().Add(wait * 3 / 4); h.busy() && time.Now().Before(quiet); {
+	began := time.Now()
+	for quiet := began.Add(wait * 3 / 4); h.busy(began) && time.Now().Before(quiet); {
 		if h.dead(20 * time.Millisecond) {
 			break
 		}
@@ -473,11 +480,14 @@ func (h *Host) Stop(wait time.Duration) (forced string) {
 	return h.forced
 }
 
-// busy is whether a turn runs or a message is on its way to start one.
-func (h *Host) busy() bool {
+// busy is whether a stop that began at began still has a turn to wait for.
+// A message given and not taken starts one even after stdin has closed, so
+// it is waited for too, and its turn interrupted (apply); but an agent that
+// has long opened its session and does not take it is not going to.
+func (h *Host) busy(began time.Time) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.turning || len(h.unsent) > 0
+	return h.turning || len(h.unsent) > 0 && (!h.opened || time.Since(began) < killWait)
 }
 
 // give queues m for the agent; the caller holds mu.
