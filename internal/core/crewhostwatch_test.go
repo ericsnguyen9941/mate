@@ -1,0 +1,186 @@
+package core
+
+import (
+	"bytes"
+	"context"
+	"slices"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/nguyenngocanh94/mate/internal/crewhost"
+	"github.com/nguyenngocanh94/mate/internal/query"
+	"github.com/nguyenngocanh94/mate/internal/recovery"
+	"github.com/nguyenngocanh94/mate/internal/spawn"
+	"github.com/nguyenngocanh94/mate/internal/spawn/crewtest"
+	"github.com/nguyenngocanh94/mate/internal/store"
+)
+
+func recordCrewHost(t *testing.T, w *store.Workspace, crew string, pid int, more map[string]string) {
+	t.Helper()
+	meta := map[string]string{"runner": "direct", spawn.MetaAgent: "crew-" + crew, "pid": strconv.Itoa(pid), spawn.MetaState: spawn.CrewStateSpawned}
+	for k, v := range more {
+		meta[k] = v
+	}
+	if err := w.WriteCrewMeta("shop", crew, meta); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A direct crew's host that goes on dying is started again three times, then
+// the captain is told once. A crew that is over, stopped, or in a pane has no
+// host to look at.
+func TestCrewHostWatchGivesUpAfterTheLimit(t *testing.T) {
+	w := shopWorkspace(t)
+	recordCrewHost(t, w, "k3", 100, nil)
+	recordCrewHost(t, w, "over", 1, map[string]string{spawn.MetaState: spawn.CrewStateFinished})
+	recordCrewHost(t, w, "stopped", 1, map[string]string{spawn.MetaAgent: ""})
+	recordCrewHost(t, w, "pane", 1, map[string]string{"runner": "", spawn.MetaPane: "p1"})
+	f, h := newFakeHosts(t, w)
+	h.of = crewHosts{w}
+	h.restart = func(_ context.Context, owner, pid string) (recovery.Item, bool) {
+		f.restarts = append(f.restarts, owner+" "+pid)
+		n, _ := strconv.Atoi(pid)
+		recordCrewHost(t, w, "k3", n+1, nil)
+		return recovery.Item{Project: "shop", Crew: "k3", Resumed: true}, true
+	}
+	for range 12 {
+		h.check(context.Background())
+	}
+	if want := []string{"shop/k3 100", "shop/k3 101", "shop/k3 102"}; !slices.Equal(f.restarts, want) {
+		t.Fatalf("restarts = %q, want %q", f.restarts, want)
+	}
+	line := "Crew shop/k3: host died 4 times in 10m; not restarting"
+	if len(f.told) != 1 || !strings.HasPrefix(f.told[0], line) || h.read()["shop/k3"] != line {
+		t.Errorf("told = %q, notices = %v", f.told, h.read())
+	}
+	snap := withCrewHostWatch(query.Snapshot{Projects: []query.ProjectNode{{ProjectID: "shop", Crews: []query.CrewNode{{CrewID: "k2"}, {CrewID: "k3"}}}}}, h.read())
+	if crews := snap.Projects[0].Crews; crews[0].Error.IsKnown() || crews[1].Error.Value != query.ErrorReason(line) || snap.Runtime.Notice != line {
+		t.Errorf("snapshot = %+v", snap)
+	}
+}
+
+// The core starts a killed host again on its session, and touches none that
+// it finds alive.
+func TestTheCoreRestartsAKilledCrewHostAndLeavesALiveOne(t *testing.T) {
+	w, deps, hosts, _ := directCrew(t)
+	dir := w.CrewDir("shop", "k3")
+	crewtest.AwaitStatus(t, dir, crewhost.StatusIdle)
+	var asked atomic.Int64
+	engine := func() *Engine {
+		t.Helper()
+		e := New(Options{Workspace: w, Spawn: deps, Harnesses: testHarnesses, Stderr: &bytes.Buffer{}})
+		e.crewHosts.every = 10 * time.Millisecond
+		alive := e.crewHosts.alive
+		e.crewHosts.alive = func(ctx context.Context, owner string) (bool, bool) {
+			asked.Add(1)
+			return alive(ctx, owner)
+		}
+		if err := e.Start(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	agent := func() int {
+		s, err := crewhost.Dial(dir).State(context.Background())
+		if err != nil {
+			return 0
+		}
+		return s.AgentPID
+	}
+	first := agent()
+	// As a start leaves it that did not see the agent open its session.
+	meta, err := w.ReadCrewMeta("shop", "k3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := meta[spawn.MetaSessionID]
+	if err := w.UpdateCrewMeta("shop", "k3", map[string]string{spawn.MetaSessionID: ""}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // a core, and the one after it
+		asked.Store(0)
+		e := engine()
+		crewtest.Eventually(t, "the core has looked at the host", func() bool { return asked.Load() >= 3 })
+		e.Stop()
+	}
+	if agent() != first || len(hosts.Starts()) != 1 {
+		t.Fatalf("agent pid %d became %d, %d hosts", first, agent(), len(hosts.Starts()))
+	}
+
+	if meta, err = w.ReadCrewMeta("shop", "k3"); err != nil || session == "" || meta[spawn.MetaSessionID] != session {
+		t.Fatalf("session = %q, %v; want %q kept", meta[spawn.MetaSessionID], err, session)
+	}
+
+	e := engine()
+	defer e.Stop()
+	hosts.Kill(dir)
+	crewtest.Eventually(t, "the crew runs again", func() bool { pid := agent(); return pid != 0 && pid != first })
+	crewtest.Eventually(t, "the second agent has said that it runs", func() bool { return len(hosts.Ran()) == 2 })
+	ran := hosts.Ran()
+	if ran[1] != ran[0]+" resumed" {
+		t.Errorf("agents = %q, want the second on the first's session", ran)
+	}
+}
+
+// A core that stops while it starts a crew again leaves no half of it: no
+// host, and a meta by which the next core does the same work.
+func TestACoreStoppedInARestartLeavesTheCrewToTheNext(t *testing.T) {
+	w, deps, hosts, _ := directCrew(t)
+	dir := w.CrewDir("shop", "k3")
+	engine := func() *Engine {
+		t.Helper()
+		e := New(Options{Workspace: w, Spawn: deps, Harnesses: testHarnesses, Stderr: &bytes.Buffer{}})
+		e.crewHosts.every = 10 * time.Millisecond
+		if err := e.Start(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	hosts.Kill(dir)
+	hosts.Set(crewtest.Deaf)
+	e := engine()
+	crewtest.Eventually(t, "the restart waits for its agent", func() bool { return len(hosts.Ran()) == 2 })
+	e.Stop()
+	if alive, asked := crewhost.Alive(context.Background(), dir); alive || !asked {
+		t.Fatalf("alive = %v, asked = %v after the core stopped", alive, asked)
+	}
+
+	hosts.Unset(crewtest.Deaf)
+	e = engine()
+	defer e.Stop()
+	crewtest.Eventually(t, "the next core brings the crew back", func() bool {
+		s, err := crewhost.Dial(dir).State(context.Background())
+		return err == nil && s.Briefed
+	})
+	if ran := hosts.Ran(); len(ran) != 3 || ran[2] != ran[0]+" resumed" {
+		t.Errorf("agents = %q, want the third on the first's session", ran)
+	}
+}
+
+// Whoever stops a crew, or starts it again, holds its lock with the host
+// gone: that is no death.
+func TestCrewHostWatchLeavesACrewThatIsBeingStopped(t *testing.T) {
+	w, deps, hosts, _ := directCrew(t)
+	e := New(Options{Workspace: w, Spawn: deps, Harnesses: testHarnesses, Stderr: &bytes.Buffer{}})
+	defer e.Stop()
+	unlock, err := w.LockCrewStop(context.Background(), "shop", "k3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hosts.Kill(w.CrewDir("shop", "k3"))
+	for range 4 {
+		e.crewHosts.check(context.Background())
+	}
+	if len(hosts.Starts()) != 1 {
+		t.Fatalf("%d hosts were started", len(hosts.Starts()))
+	}
+	unlock()
+	e.crewHosts.check(context.Background())
+	e.crewHosts.check(context.Background())
+	if len(hosts.Starts()) != 2 {
+		t.Fatalf("%d hosts were started, want the dead one started again", len(hosts.Starts()))
+	}
+}

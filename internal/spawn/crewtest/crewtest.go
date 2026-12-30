@@ -213,7 +213,7 @@ func (h *Hosts) start(spec spawn.HostSpec) (int, <-chan struct{}, error) {
 	if onStart != nil {
 		onStart(spec.Dir)
 	}
-	log, err := os.OpenFile(spec.Log, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	log, err := os.OpenFile(spec.Log, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644) // as ExecHosts does
 	if err != nil {
 		return 0, nil, err
 	}

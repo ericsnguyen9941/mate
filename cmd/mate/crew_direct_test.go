@@ -15,6 +15,7 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/spawn/crewtest"
 	"github.com/nguyenngocanh94/mate/internal/store"
+	"github.com/nguyenngocanh94/mate/internal/ui/console"
 )
 
 func TestReportsOfADirectCrewNameItsHostAndNoPane(t *testing.T) {
@@ -174,4 +175,21 @@ func TestStateAndPeekOfADirectCrew(t *testing.T) {
 		t.Errorf("peek of a dead host = %q", got)
 	}
 	noHerdrCalls(t, rt)
+}
+
+func TestTheConsoleCannotAttachToADirectCrewAndSaysHowToReadIt(t *testing.T) {
+	t.Parallel()
+	w := liveCrewWorkspace(t, "shop")
+	target := console.StageTarget{Kind: console.StageCrew, ProjectID: "shop", ID: "k3"}
+	for want, meta := range map[string]map[string]string{
+		"read it with mate peek shop k3": {"runner": "direct", spawn.MetaAgent: "crew-k3", "pid": "4242"},
+		"is stopped":                     {"runner": "direct"},
+	} {
+		if err := w.WriteCrewMeta("shop", "k3", meta); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := stageRef(w, target); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, want %q", err, want)
+		}
+	}
 }

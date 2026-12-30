@@ -161,6 +161,9 @@ func TestSpawnDirectCrewRunsInAHostOfItsOwnAndRecordsIt(t *testing.T) {
 	if slices.ContainsFunc(starts[0].Env, func(kv string) bool { return strings.HasPrefix(kv, "MATE_CALLER=") }) {
 		t.Error("the host has its starter's MATE_CALLER")
 	}
+	if info, err := os.Stat(crewhost.OutputPath(d.dir)); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("host.log: %v, %v; want it 0600", info, err)
+	}
 	launch, err := crewhost.ReadLaunch(d.dir)
 	if err != nil {
 		t.Fatal(err)
@@ -271,6 +274,29 @@ func TestRelaunchDirectCrewResumesItsSessionOrStartsAFreshOne(t *testing.T) {
 		t.Errorf("meta = %v", meta)
 	}
 	noHerdr(t, d.rt, 0)
+}
+
+// A start that did not see its agent open a session leaves none in the meta.
+// The next one asks the host, or its log when the host is gone, and goes on
+// with that conversation, not with another one.
+func TestRelaunchDirectCrewFindsASessionTheMetaLacks(t *testing.T) {
+	d := newDirectCrews(t)
+	d.spawn(t)
+	for _, killed := range []bool{false, true} {
+		if err := d.w.UpdateCrewMeta("shop", "k3", map[string]string{spawn.MetaSessionID: ""}); err != nil {
+			t.Fatal(err)
+		}
+		if killed {
+			d.Kill(d.dir)
+		}
+		res := d.relaunch(t, spawn.RelaunchOptions{Resume: true})
+		if !res.Resumed || res.SessionID != session(1) || d.meta(t)[spawn.MetaSessionID] != session(1) {
+			t.Errorf("host killed %v: %+v", killed, res)
+		}
+	}
+	if want := []string{session(1), session(1) + " resumed", session(1) + " resumed"}; !slices.Equal(d.Ran(), want) {
+		t.Errorf("agents ran as %q, want %q", d.Ran(), want)
+	}
 }
 
 // A conversation that is gone shows as a host that ends. The crew gets one

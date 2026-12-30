@@ -343,6 +343,9 @@ func stageRef(ws *store.Workspace, target console.StageTarget) (runtime.AgentSes
 		if on := meta[store.MetaNode]; on != "" && err == nil {
 			stopped = errCrewOnNode(ws, target.ProjectID, target.ID, on)
 		}
+		if err == nil && store.CrewDirect(meta) && store.CrewRecorded(meta) {
+			stopped = errCrewNoPane(target.ProjectID, target.ID)
+		}
 	default:
 		return runtime.AgentSessionRef{}, nil, observability.NewError(observability.CodeUsage,
 			fmt.Sprintf("there is no stage target of kind %q", target.Kind))
@@ -372,6 +375,13 @@ func stageRef(ws *store.Workspace, target console.StageTarget) (runtime.AgentSes
 func errMateStopped(project string) error {
 	return observability.NewError(observability.CodeStateConflict,
 		fmt.Sprintf("the Mate of %s is stopped; press s to start it", project))
+}
+
+// errCrewNoPane is a crew that runs without a terminal: there is nothing to
+// attach to, and its log is read another way.
+func errCrewNoPane(project, crew string) error {
+	return observability.NewError(observability.CodeStateConflict,
+		fmt.Sprintf("crew %s runs without a terminal; read it with mate peek %s %s", crew, project, crew))
 }
 
 // errCrewStopped is the crew counterpart. A stopped crew is not restarted

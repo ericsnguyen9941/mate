@@ -99,6 +99,9 @@ func (r hostRunner) start(ctx context.Context, s crewStart) (crewStarted, error)
 	if err := crewhost.WriteLaunch(crewDir, launch); err != nil {
 		return crewStarted{}, &noPlaceError{err}
 	}
+	if err := privateHostLog(crewhost.OutputPath(crewDir)); err != nil {
+		return crewStarted{}, &noPlaceError{err}
+	}
 	launchedAt := r.deps.now()
 	undo := func(ctx context.Context) { _, _ = crewhost.End(ctx, crewDir, crewStopWait) }
 	pid, exited, err := r.deps.hosts().StartHost(HostSpec{
@@ -142,6 +145,20 @@ func (r hostRunner) start(ctx context.Context, s crewStart) (crewStarted, error)
 		out.tail = crewTail(crewDir)
 	}
 	return out, nil
+}
+
+// privateHostLog makes the log a crew's host is started on readable by its
+// user alone, like the crew's other host files: the agent's stderr is in it.
+// A full one is rotated here, so the start does not make a new one.
+func privateHostLog(path string) error {
+	if err := rotateHostLog(path, HostLogMax); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	return errors.Join(f.Chmod(0o600), f.Close())
 }
 
 // launch is what the host runs: the launch a pane would get, with the crew's
@@ -255,6 +272,37 @@ func CrewHostSession(ctx context.Context, w *store.Workspace, project, crew stri
 		}
 	}
 	return ""
+}
+
+// KeepCrewSession records the session a direct crew's agent opened after its
+// start had stopped waiting for one. The host names it only while it lives,
+// and its log is read from the end, so a crew that dies without this in its
+// meta may not find its conversation again.
+func KeepCrewSession(ctx context.Context, w *store.Workspace, project, crew string) error {
+	unnamed := func() (map[string]string, bool) {
+		meta, err := w.ReadCrewMeta(project, crew)
+		return meta, err == nil && store.CrewDirect(meta) && store.CrewRecorded(meta) && strings.TrimSpace(meta[MetaSessionID]) == ""
+	}
+	if _, ok := unnamed(); !ok {
+		return nil
+	}
+	client := crewhost.Dial(w.CrewDir(project, crew))
+	client.Timeout = hostPingTimeout
+	s, err := client.State(ctx)
+	if err != nil || s.SessionID == "" {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, hostPingTimeout)
+	defer cancel()
+	unlock, err := w.LockCrewStop(ctx, project, crew)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if meta, ok := unnamed(); !ok || meta[store.MetaCrewPID] != strconv.Itoa(s.PID) {
+		return nil
+	}
+	return w.UpdateCrewMeta(project, crew, map[string]string{MetaSessionID: s.SessionID})
 }
 
 // crewTail is what a direct crew's agent and its host last said, for a start

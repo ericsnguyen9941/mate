@@ -22,7 +22,8 @@ import (
 // The core watches the host of every headless Mate that runs as a process
 // of its own (CON-226): no Herdr is there to say it died (CON-225). A host
 // found dead is started again on its session through recovery, a few times
-// at most; then the captain is told and the core leaves it.
+// at most; then the captain is told and the core leaves it. The host of every
+// direct Crew is watched the same way, by a loop of its own (newCrewHostWatch).
 
 // HostWatchEvery is how often the core asks each host whether it is alive.
 const HostWatchEvery = 5 * time.Second
@@ -41,7 +42,9 @@ const (
 // host gone, its meta not yet rewritten - is why a host must be found dead
 // twice in a row, under the same pid, before anything is started.
 type hostWatch struct {
-	ws    *store.Workspace
+	ws *store.Workspace
+	// of is whose hosts they are; nil is the headless Mates', by project.
+	of    hostOwners
 	every time.Duration
 	now   func() time.Time
 	// alive asks the host of project (spawn.HostAlive): asked is false
@@ -73,6 +76,36 @@ type hostWatch struct {
 	mu      sync.Mutex
 	notices map[string]string
 }
+
+// hostOwners are the agents whose hosts a hostWatch looks at. An owner is
+// the word every func of the watch names it by.
+type hostOwners interface {
+	// owners are all there may be, watched or not.
+	owners() []string
+	// pid is the host owner's meta records; ok is false when it records
+	// none, or one that is not to be watched.
+	pid(owner string) (pid string, ok bool, err error)
+	// name is owner in a sentence.
+	name(owner string) string
+}
+
+// mateHosts are the headless Mates whose host is a process of its own.
+type mateHosts struct{ ws *store.Workspace }
+
+func (m mateHosts) owners() []string {
+	var out []string
+	for _, ref := range m.ws.Projects() {
+		out = append(out, ref.Name)
+	}
+	return out
+}
+
+func (m mateHosts) pid(project string) (string, bool, error) {
+	meta, err := m.ws.ReadMateMeta(project)
+	return meta[store.MetaMatePID], store.MateHostDetached(meta), err
+}
+
+func (mateHosts) name(project string) string { return "Mate " + project }
 
 // watchedHost is what the loop keeps of one Mate's host.
 type watchedHost struct {
@@ -135,27 +168,30 @@ func (h *hostWatch) Stop() {
 	<-h.done
 }
 
-// check looks at every project's Mate once.
+// check looks at every host once.
 func (h *hostWatch) check(ctx context.Context) {
 	if h.mates == nil {
 		h.mates = map[string]*watchedHost{}
 	}
+	if h.of == nil {
+		h.of = mateHosts{h.ws}
+	}
 	watched := map[string]bool{}
-	for _, ref := range h.ws.Projects() {
+	for _, owner := range h.of.owners() {
 		if ctx.Err() != nil {
 			return
 		}
-		meta, err := h.ws.ReadMateMeta(ref.Name)
+		pid, ok, err := h.of.pid(owner)
 		if err != nil {
 			// Unread is not stopped: what the loop kept stays.
-			watched[ref.Name] = h.mates[ref.Name] != nil
+			watched[owner] = h.mates[owner] != nil
 			continue
 		}
-		if !store.MateHostDetached(meta) {
+		if !ok {
 			continue
 		}
-		watched[ref.Name] = true
-		h.checkOne(ctx, ref.Name, meta[store.MetaMatePID])
+		watched[owner] = true
+		h.checkOne(ctx, owner, pid)
 	}
 	dirty := false
 	for project, m := range h.mates {
@@ -210,7 +246,7 @@ func (h *hostWatch) checkOne(ctx context.Context, project, pid string) {
 	m.restarts = slices.DeleteFunc(m.restarts, func(at time.Time) bool { return now.Sub(at) >= hostRestartWindow })
 	if len(m.restarts) >= hostRestartLimit {
 		m.gaveUp, m.dirty = true, true
-		m.notice = fmt.Sprintf("Mate %s: host died %d times in %dm; not restarting", project, len(m.restarts)+1, int(hostRestartWindow/time.Minute))
+		m.notice = fmt.Sprintf("%s: host died %d times in %dm; not restarting", h.of.name(project), len(m.restarts)+1, int(hostRestartWindow/time.Minute))
 		h.say(m.notice + "; start it again by hand")
 		h.tell(ctx, project, m.notice+"; start it again by hand")
 		return
@@ -220,11 +256,11 @@ func (h *hostWatch) checkOne(ctx context.Context, project, pid string) {
 		return
 	}
 	m.restarts, m.dirty = append(m.restarts, now), true
-	if meta, err := h.ws.ReadMateMeta(project); err == nil {
-		m.started = meta[store.MetaMatePID]
+	if started, _, err := h.of.pid(project); err == nil {
+		m.started = started
 	}
 	if item.Err != nil {
-		m.notice = fmt.Sprintf("Mate %s: host pid %s died; restart failed: %s", project, pid, firstLine(item.Err.Error()))
+		m.notice = fmt.Sprintf("%s: host pid %s died; restart failed: %s", h.of.name(project), pid, firstLine(item.Err.Error()))
 		h.say(m.notice)
 		return
 	}
@@ -236,7 +272,7 @@ func (h *hostWatch) checkOne(ctx context.Context, project, pid string) {
 	case !item.Resumed:
 		resumed = "started a fresh session"
 	}
-	h.say(fmt.Sprintf("Mate %s: host pid %s died; started again (%d of %d in %dm), %s", project, pid,
+	h.say(fmt.Sprintf("%s: host pid %s died; started again (%d of %d in %dm), %s", h.of.name(project), pid,
 		len(m.restarts), hostRestartLimit, int(hostRestartWindow/time.Minute), resumed))
 }
 
@@ -249,9 +285,9 @@ func (h *hostWatch) say(line string) {
 // publish hands the notices to the readers.
 func (h *hostWatch) publish() {
 	notices := map[string]string{}
-	for project, m := range h.mates {
+	for owner, m := range h.mates {
 		if m.notice != "" {
-			notices[project] = m.notice
+			notices[owner] = m.notice
 		}
 	}
 	h.mu.Lock()
@@ -259,7 +295,7 @@ func (h *hostWatch) publish() {
 	h.mu.Unlock()
 }
 
-// read is the notice of each Mate that has one, by project.
+// read is the notice of each owner that has one.
 func (h *hostWatch) read() map[string]string {
 	if h == nil {
 		return nil
@@ -303,18 +339,21 @@ func (e *Engine) newHostWatch() *hostWatch {
 // host is no longer started again, unless the workspace turned
 // notifications off. A click opens the captain's desk in the Office.
 func (e *Engine) tellHostGivenUp(ctx context.Context, project, line string) {
+	e.notifyGivenUp(ctx, notifications.Message{ID: "mate-host/" + project, Title: "Mate " + project, Body: line})
+}
+
+func (e *Engine) notifyGivenUp(ctx context.Context, msg notifications.Message) {
 	if e.o.Notifier == nil {
 		return
 	}
 	if on, err := notificationsOn(e.o.Workspace); err != nil || !on {
 		return
 	}
-	msg := notifications.Message{ID: "mate-host/" + project, Title: "Mate " + project, Body: line}
 	if fields := strings.Fields(e.dashboardURL()); len(fields) > 0 {
 		msg.URL = strings.TrimRight(fields[0], "/") + "/office/#captain"
 	}
 	if err := e.o.Notifier.Send(ctx, msg); err != nil {
-		fmt.Fprintf(e.stderr(), "mate core: the notification for Mate %s could not be sent: %v\n", project, err)
+		fmt.Fprintf(e.stderr(), "mate core: the notification for %s could not be sent: %v\n", msg.Title, err)
 	}
 }
 
@@ -349,7 +388,7 @@ func withHostWatch(snap query.Snapshot, notices map[string]string) query.Snapsho
 	return snap
 }
 
-// hostNotices are the watch's lines for core status, by project name.
+// hostNotices are the watch's lines for core status, by owner.
 func hostNotices(notices map[string]string) []string {
 	var out []string
 	for _, p := range slices.Sorted(maps.Keys(notices)) {

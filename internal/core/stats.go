@@ -42,6 +42,8 @@ const (
 	LoopRecovery = "recovery"
 	// LoopHostWatch is one look at every headless Mate's host.
 	LoopHostWatch = "host watch"
+	// LoopCrewHostWatch is one look at every direct Crew's host.
+	LoopCrewHostWatch = "crew host watch"
 	// LoopNotify is one notification tick, past the snapshot it reads.
 	LoopNotify = "notifications"
 )

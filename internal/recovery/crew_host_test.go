@@ -1,0 +1,122 @@
+package recovery
+
+import (
+	"context"
+	"testing"
+
+	"github.com/nguyenngocanh94/mate/internal/crewhost"
+	"github.com/nguyenngocanh94/mate/internal/harness/claude"
+	"github.com/nguyenngocanh94/mate/internal/runtime"
+	"github.com/nguyenngocanh94/mate/internal/spawn"
+	"github.com/nguyenngocanh94/mate/internal/spawn/crewtest"
+	"github.com/nguyenngocanh94/mate/internal/store"
+)
+
+// A direct crew whose host died is brought back on its session though Herdr
+// cannot be asked, and no Herdr server is started for it. One that runs and
+// one that was stopped are left.
+func TestRunRestartsADirectCrewWhoseHostDiedWithoutHerdr(t *testing.T) {
+	t.Setenv(claude.ClaudeConfigDirEnv, "")
+	w := crewtest.Workspace(t, "shop")
+	fake := runtime.NewFake()
+	fake.SessionLookupErr = context.DeadlineExceeded
+	rt := &herdrDown{Fake: fake}
+	d := deps(t, rt, fake.Names)
+	hosts := crewtest.Play(t, &d, claude.KindClaude)
+	d.NewSessionID = crewhost.NewID
+	for _, crew := range []string{"dead", "live", "halted"} {
+		crewtest.Spawn(t, w, d, "shop", crew, claude.KindClaude)
+	}
+	hosts.Kill(w.CrewDir("shop", "dead"))
+	if _, err := spawn.HaltCrew(context.Background(), w, d, "shop", "halted"); err != nil {
+		t.Fatal(err)
+	}
+	before, err := w.ReadCrewMeta("shop", "dead")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	res := Run(context.Background(), w, d, nil)
+	if res.Err == nil {
+		t.Error("want the Herdr question named as not asked")
+	}
+	if len(res.Items) != 1 || res.Items[0].Crew != "dead" || res.Items[0].Err != nil || !res.Items[0].Resumed {
+		t.Fatalf("items = %+v, want the dead crew back on its session", res.Items)
+	}
+	if len(rt.order) != 0 {
+		t.Errorf("calls = %v, want no Herdr server started", rt.order)
+	}
+	ran := hosts.Ran()
+	if want := before[spawn.MetaSessionID] + " resumed"; len(ran) != 4 || ran[3] != want {
+		t.Errorf("agents = %q, want one more on %q", ran, want)
+	}
+	if res = Run(context.Background(), w, d, nil); len(res.Items) != 0 || len(hosts.Ran()) != 4 {
+		t.Errorf("a second pass restarted %+v", res.Items)
+	}
+}
+
+func TestRestartCrewHostStartsOnlyTheHostFoundDead(t *testing.T) {
+	t.Setenv(claude.ClaudeConfigDirEnv, "")
+	w := crewtest.Workspace(t, "shop")
+	fake := runtime.NewFake()
+	d := deps(t, fake, fake.Names)
+	hosts := crewtest.Play(t, &d, claude.KindClaude)
+	pid := crewtest.Spawn(t, w, d, "shop", "k3", claude.KindClaude).PID
+	ctx := context.Background()
+	left := func(why, pid string, hold func() (func(), bool)) {
+		t.Helper()
+		if it, acted := RestartCrewHost(ctx, w, d, "shop", "k3", pid, hold); acted || len(hosts.Starts()) != 1 {
+			t.Fatalf("%s: acted = %v, item = %+v, %d hosts", why, acted, it, len(hosts.Starts()))
+		}
+	}
+	left("the host runs", pid, nil)
+	hosts.Kill(w.CrewDir("shop", "k3"))
+	left("the meta records another host", "1", nil)
+	left("somebody else holds the crew", pid, func() (func(), bool) { return nil, false })
+	it, acted := RestartCrewHost(ctx, w, d, "shop", "k3", pid, nil)
+	if !acted || it.Err != nil || !it.Resumed || len(hosts.Starts()) != 2 {
+		t.Fatalf("item = %+v, acted = %v", it, acted)
+	}
+	if _, err := spawn.HaltCrew(ctx, w, d, "shop", "k3"); err != nil {
+		t.Fatal(err)
+	}
+	if _, acted := RestartCrewHost(ctx, w, d, "shop", "k3", pid, nil); acted || len(hosts.Starts()) != 2 {
+		t.Fatal("a stopped crew was started again")
+	}
+}
+
+// Whoever stops or restarts the crew holds its lock; recovery waits for that
+// and then has nothing to do.
+func TestRunLeavesADirectCrewSomebodyFasterStopped(t *testing.T) {
+	w := crewtest.Workspace(t, "shop")
+	meta := map[string]string{"runner": "direct", spawn.MetaAgent: "crew-k3", "pid": "1", spawn.MetaHarness: "claude", spawn.MetaState: spawn.CrewStateSpawned}
+	if err := w.WriteCrewMeta("shop", "k3", meta); err != nil {
+		t.Fatal(err)
+	}
+	fake := runtime.NewFake()
+	unlock, err := w.LockCrewStop(context.Background(), "shop", "k3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := make(chan struct{})
+	done := make(chan Result, 1)
+	go func() {
+		done <- Run(context.Background(), w, deps(t, fake, fake.Names), func(p Progress) {
+			if p.Total == 1 && p.Done == 0 {
+				close(found)
+			}
+		})
+	}()
+	<-found
+	delete(meta, spawn.MetaAgent)
+	if err := w.WriteCrewMeta("shop", "k3", meta); err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	if res := <-done; len(res.Items) != 0 || res.Err != nil {
+		t.Fatalf("result = %+v, want nothing said of a crew that was stopped", res)
+	}
+	if got, _ := w.ReadCrewMeta("shop", "k3"); store.CrewRecorded(got) {
+		t.Errorf("meta = %v", got)
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nguyenngocanh94/mate/internal/harness"
+	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
 // Located is one agent's transcript: where it is, which harness wrote it, and
@@ -83,7 +84,7 @@ func (p *pass) locateMate() (Located, string) {
 // rollout id is not in any file mate writes, so its harness asks the runtime -
 // Herdr's `agent_session.value` - through the request's RuntimeSession, with
 // adoption over cwd and launch time as the fallback for a crew whose agent is
-// gone.
+// gone. A direct crew has the id in its meta, or its host says it.
 func (p *pass) locateCrew(ctx context.Context, crew crewRecord) (Located, string) {
 	kind := harness.Kind(strings.TrimSpace(crew.harness()))
 	loc := Located{ActorID: crew.ActorID, Kind: kind, SessionID: strings.TrimSpace(crew.Meta[MetaSessionID])}
@@ -115,11 +116,23 @@ func (p *pass) locateCrew(ctx context.Context, crew crewRecord) (Located, string
 	if reason != "" {
 		return loc, reason
 	}
+	direct := store.CrewDirect(crew.Meta)
+	if direct && loc.SessionID == "" {
+		// Its agent was slow to open a session, so the start recorded none:
+		// its host is asked. What the harness has for the directory may be
+		// another conversation.
+		if loc.SessionID = p.sessionRef(ctx, crew.ID); loc.SessionID == "" {
+			return loc, unresolvedNoSession
+		}
+	}
 	return p.ing.locate(loc, src, harness.TranscriptLocateRequest{
 		Cwd:        filepath.Join(p.ing.ws.Root(), filepath.FromSlash(worktree)),
 		SessionID:  loc.SessionID,
 		LaunchedAt: launchTime(crew.Meta),
 		RuntimeSession: func() string {
+			if direct {
+				return ""
+			}
 			return p.sessionRef(ctx, crew.ID)
 		},
 	})

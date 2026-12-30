@@ -29,20 +29,27 @@ import (
 const livenessBound = 3 * time.Second
 
 // liveness asks Herdr which agents are up, and each headless Mate's host of
-// its own whether it answers on its socket (CON-225), for query.LoadLive.
+// its own (CON-225) and each direct Crew's whether it is alive, for
+// query.LoadLive.
 // It never starts a server; a question that cannot be asked is left
 // unasked and the rows keep their recorded state. It was the console's
 // consoleLiveness.
 //
-// The two are asked side by side, each within its own bound: a Herdr that
-// is slow to answer must not use up the hosts' time, or every headless
-// Mate would read as stopped.
+// They are asked side by side, each within its own bound: a Herdr that is
+// slow to answer must not use up the hosts' time, or every headless Mate
+// would read as stopped.
 func liveness(ctx context.Context, ws *store.Workspace, deps spawn.Deps) query.Liveness {
 	hosts := make(chan map[string]bool, 1)
 	go func() {
 		hctx, cancel := context.WithTimeout(ctx, livenessBound)
 		defer cancel()
 		hosts <- spawn.HostLiveness(hctx, ws)
+	}()
+	crewHosts := make(chan map[query.CrewKey]bool, 1)
+	go func() {
+		hctx, cancel := context.WithTimeout(ctx, livenessBound)
+		defer cancel()
+		crewHosts <- spawn.CrewHostLiveness(hctx, ws)
 	}()
 	var live query.Liveness
 	if deps.Runtime != nil {
@@ -52,7 +59,7 @@ func liveness(ctx context.Context, ws *store.Workspace, deps spawn.Deps) query.L
 			cancel()
 		}
 	}
-	live.Hosts = <-hosts
+	live.Hosts, live.CrewHosts = <-hosts, <-crewHosts
 	return live
 }
 

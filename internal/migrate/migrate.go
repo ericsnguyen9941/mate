@@ -240,7 +240,7 @@ func Plan(ctx context.Context, ws *store.Workspace, deps Deps) ([]Move, []Refusa
 	// A host is asked within a bound of its own: a slow Herdr must not
 	// make a live headless Mate read as stopped.
 	hctx, cancel := context.WithTimeout(ctx, livenessBound)
-	live.Hosts = spawn.HostLiveness(hctx, ws)
+	live.Hosts, live.CrewHosts = spawn.HostLiveness(hctx, ws), spawn.CrewHostLiveness(hctx, ws)
 	cancel()
 	snap, err := query.LoadLive(ctx, ws, query.Harnesses{}, nil, live)
 	if err != nil {
