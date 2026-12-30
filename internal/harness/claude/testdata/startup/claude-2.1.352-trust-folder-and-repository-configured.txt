@@ -1,0 +1,33 @@
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Accessing workspace:
+
+ /private/tmp/claude-501/s/392363395432/scratchpad/lab/cfgwt
+
+ Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open source
+ project, or work from your team). If not, take a moment to review what's in this folder first.
+
+ Claude Code'll be able to read, edit, and execute files here.
+
+ ⚠ This folder pre-approves 32 tool permissions in .claude/settings.json:
+   mcp__lab__x, Bash(tool0-with-a-long-name:*), Bash(tool1-with-a-long-name:*), Bash(tool2-with-a-long-name:*),
+ Bash(tool3-with-a-long-name:*), Bash(tool4-with-a-long-name:*), Bash(tool5-with-a-long-name:*),
+ Bash(tool6-with-a-long-name:*), and 24 more
+ ⚠ This folder adds 2 directories to the workspace in .claude/settings.json:
+   /tmp/a and /tmp/b
+ These will apply without asking. Only proceed if you trust this configuration.
+ ⚠ This folder configures hooks that can run commands without asking, declared in .claude/settings.json
+ ⚠ This folder adds skills or plugins, adds agents, and auto-accepts edits
+
+ Trusting this folder loads .claude/settings.json (runs commands and sets environment variables) and .mcp.json here or
+ above (MCP servers).
+ Files here can run code and change settings without asking. Security guide: https://code.claude.com/docs/en/security
+
+ This folder is part of the repository at:
+ /private/tmp/claude-501/s/392363395432/scratchpad/lab/cfgrepo
+ Saying yes trusts that whole repository, including anything added there later, and its settings can run commands.
+
+ ❯ No, exit
+   Yes, I trust this folder and its repository
+
+ enter to confirm · esc to cancel

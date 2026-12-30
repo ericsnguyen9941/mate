@@ -318,14 +318,35 @@ const (
 	claudeTrustRepoAccept     = "Yes, I trust this repository"
 	claudeTrustFolderQuestion = "Trust this folder?"
 	claudeLowerFooter         = "enter to confirm · esc to cancel"
+	// Measured 2026-12-30 against 2.1.352
+	// (testdata/startup/claude-2.1.352-*.txt): 2.1.270's question over the
+	// lower-case footer, and this accept in a linked worktree or a folder
+	// inside a repository, where a yes also trusts the repository. It
+	// begins with claudeTrustAccept, so neither may match as a prefix.
+	claudeTrustFolderRepoAccept = "Yes, I trust this folder and its repository"
 	// ClaudeComposerMarker is the glyph Claude draws for both its highlight
 	// and its composer; alone on a line it is the empty composer.
 	ClaudeComposerMarker = "❯"
 )
 
+const (
+	// claudeTrustWindow is the QuestionWindow of the trust dialogs that put
+	// a fixed text between the question and the options.
+	claudeTrustWindow = 6
+	// claudeTrustListWindow is that of 2.1.352's, which list there what the
+	// folder's settings configure (hooks, permissions, MCP servers, skills)
+	// and the repository. The question is 4 non-empty lines up in an empty
+	// folder, 10 in a Mate's, 18 in a repository that configures all of it,
+	// and 23 for the same at 80 columns. Claude cuts the permissions it
+	// lists after eight; the rest of the room is for long paths. The dialog
+	// still fits the 40 lines the startup settle reads.
+	claudeTrustListWindow = 30
+)
+
 // claudeTrustDialog is one wording of the directory-trust dialog. Every
-// measured one opens on "No, exit", so one `down` selects the accept.
-func claudeTrustDialog(question, accept, footer string) harness.StartupDialog {
+// measured one opens on "No, exit", so one `down` selects the accept. window
+// is the dialog's QuestionWindow.
+func claudeTrustDialog(question, accept, footer string, window int) harness.StartupDialog {
 	return harness.StartupDialog{
 		Screen:   harness.StartupScreenTrustDialog,
 		Question: question,
@@ -336,7 +357,7 @@ func claudeTrustDialog(question, accept, footer string) harness.StartupDialog {
 		Target:         1,
 		Footer:         footer,
 		Marker:         ClaudeComposerMarker,
-		QuestionWindow: 6,
+		QuestionWindow: window,
 		SelectKeys:     []string{"down"},
 		TargetLabel:    accept,
 	}
@@ -367,9 +388,11 @@ func claudeStartup() harness.StartupProfile {
 	return harness.StartupProfile{
 		Kind: KindClaude,
 		Dialogs: []harness.StartupDialog{
-			claudeTrustDialog(claudeTrustQuestion, claudeTrustAccept, claudeTrustFooter),
-			claudeTrustDialog(claudeTrustRepoQuestion, claudeTrustRepoAccept, claudeLowerFooter),
-			claudeTrustDialog(claudeTrustFolderQuestion, claudeTrustAccept, claudeLowerFooter),
+			claudeTrustDialog(claudeTrustQuestion, claudeTrustAccept, claudeTrustFooter, claudeTrustWindow),
+			claudeTrustDialog(claudeTrustQuestion, claudeTrustAccept, claudeLowerFooter, claudeTrustListWindow),
+			claudeTrustDialog(claudeTrustQuestion, claudeTrustFolderRepoAccept, claudeLowerFooter, claudeTrustListWindow),
+			claudeTrustDialog(claudeTrustRepoQuestion, claudeTrustRepoAccept, claudeLowerFooter, claudeTrustWindow),
+			claudeTrustDialog(claudeTrustFolderQuestion, claudeTrustAccept, claudeLowerFooter, claudeTrustWindow),
 			claudeBypassDialog(claudeTrustFooter),
 			claudeBypassDialog(claudeLowerFooter),
 		},
