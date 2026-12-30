@@ -119,8 +119,6 @@ func (l *Loop) follow(ctx context.Context, name string, crews [][2]string) {
 		if ctx.Err() != nil {
 			return
 		}
-		// A node that answers but whose record cannot be written here
-		// (its branch is checked out, say) is asked again ever more rarely.
 		if heard && errors.Is(err, ErrUnreachable) {
 			wait = retryFirst
 		}
@@ -146,10 +144,19 @@ func (l *Loop) stream(ctx context.Context, name string, crews [][2]string) (hear
 	if err != nil {
 		return false, err
 	}
+	again := &retries{pull: func(ctx context.Context, id [2]string) error {
+		_, err := Pull(ctx, l.WS, l.Git, c, id[0], id[1])
+		l.changed(id[0], id[1])
+		return err
+	}, first: retryFirst, max: retryMax}
+	defer again.stop()
 	err = c.Stream(ctx, req, StreamSilence, func(f Frame) error {
 		if f.Record != nil {
+			// A copy that cannot be written (its branch is checked out
+			// here, say) must not hold up the node's other Crews: the
+			// stream goes on and this one is asked for again by itself.
 			if err := Apply(ctx, l.WS, l.Git, c, *f.Record); err != nil {
-				return fmt.Errorf("%s/%s: %w", f.Record.Project, f.Record.Crew, err)
+				again.add(ctx, [2]string{f.Record.Project, f.Record.Crew})
 			}
 			l.changed(f.Record.Project, f.Record.Crew)
 		}
@@ -163,6 +170,75 @@ func (l *Loop) stream(ctx context.Context, name string, crews [][2]string) (hear
 		return nil
 	})
 	return heard, err
+}
+
+// retries pulls the Crews whose record could not be applied, each on its own
+// and ever more rarely, until it could or stop is called. The stream does not
+// send a record twice, so without this one would stay old until its Crew
+// says something more.
+type retries struct {
+	pull       func(ctx context.Context, id [2]string) error
+	first, max time.Duration
+
+	mu sync.Mutex
+	// running are the Crews being retried; true is one that failed anew
+	// since its latest pull began, which that pull may not have covered.
+	running map[[2]string]bool
+	cancels []context.CancelFunc
+	wg      sync.WaitGroup
+}
+
+func (r *retries) add(ctx context.Context, id [2]string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.running[id]; ok {
+		r.running[id] = true
+		return
+	}
+	if r.running == nil {
+		r.running = map[[2]string]bool{}
+	}
+	r.running[id] = false
+	ctx, cancel := context.WithCancel(ctx)
+	r.cancels = append(r.cancels, cancel)
+	r.wg.Go(func() {
+		defer cancel()
+		r.run(ctx, id)
+	})
+}
+
+func (r *retries) run(ctx context.Context, id [2]string) {
+	for wait := r.first; ; wait = min(wait*2, r.max) {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		r.mu.Lock()
+		r.running[id] = false
+		r.mu.Unlock()
+		if err := r.pull(ctx, id); err != nil {
+			continue
+		}
+		r.mu.Lock()
+		if !r.running[id] {
+			delete(r.running, id)
+			r.mu.Unlock()
+			return
+		}
+		r.mu.Unlock()
+	}
+}
+
+// stop ends every retry. The next stream starts from the cursors, so it
+// brings again what these had not.
+func (r *retries) stop() {
+	r.mu.Lock()
+	for _, cancel := range r.cancels {
+		cancel()
+	}
+	r.mu.Unlock()
+	r.wg.Wait()
 }
 
 func (l *Loop) changed(project, crew string) {

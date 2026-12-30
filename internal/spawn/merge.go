@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/nguyenngocanh94/mate/internal/config"
@@ -208,38 +207,10 @@ func MergeCrew(ctx context.Context, w *store.Workspace, deps Deps, project, crew
 	repo := w.RepoDir(repoCfg.Path)
 	git := deps.git()
 
-	// A crew on a node is merged as the node has it now, not as the copy
-	// last had it. Its branch then stands in this repo like any other.
-	if on := meta[store.MetaNode]; on != "" {
-		rec, err := PullCrew(ctx, w, deps, project, crew, on)
-		if err != nil {
-			return MergeResult{}, observability.WrapError(observability.CodeRuntimeUnavailable,
-				fmt.Sprintf("merge refused: crew %s/%s could not be read", project, crew), err)
-		}
-		if rec.Dirty > 0 {
-			return MergeResult{}, mergeRefusal(observability.CodeStateConflict,
-				fmt.Sprintf("crew %s/%s has %d uncommitted file(s) in its worktree on node %s; have the crew commit or drop them, then merge", project, crew, rec.Dirty, on))
-		}
-		if meta, err = w.ReadCrewMeta(project, crew); err != nil {
-			return MergeResult{}, err
-		}
-	}
-
-	// 4. The crew's worktree. Uncommitted work is not on the branch, so a
-	// merge would land something other than what was reviewed.
-	if rel := meta[MetaWorktree]; rel != "" {
-		worktree := filepath.Join(w.Root(), filepath.FromSlash(rel))
-		if _, statErr := os.Stat(worktree); statErr == nil {
-			dirty, err := git.IsDirty(ctx, worktree)
-			if err != nil {
-				return MergeResult{}, err
-			}
-			if dirty > 0 {
-				return MergeResult{}, mergeRefusal(observability.CodeStateConflict,
-					fmt.Sprintf("crew %s/%s has %d uncommitted file(s) in %s; have the crew commit or drop them, then merge",
-						project, crew, dirty, worktree))
-			}
-		}
+	// 4. The crew's worktree, wherever it is. Uncommitted work is not on the
+	// branch, so a merge would land something other than what was reviewed.
+	if meta, err = placeOf(w, deps, meta[store.MetaNode]).readyToMerge(ctx, project, crew, meta); err != nil {
+		return MergeResult{}, err
 	}
 
 	// A crew that delivers through a pull request is landed by merging it

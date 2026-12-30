@@ -137,10 +137,12 @@ func StopCrew(ctx context.Context, w *store.Workspace, deps Deps, project, crew 
 		out.Teardown, out.State = meta[MetaTeardown], state
 		return out, nil
 	}
-	if on := meta[store.MetaNode]; on != "" {
-		return stopOnNode(ctx, w, deps, project, crew, on, discard, out)
-	}
+	return placeOf(w, deps, meta[store.MetaNode]).stop(ctx, project, crew, meta, discard, out)
+}
 
+// stop is StopCrew for an open crew of this machine, under its stop lock.
+func (h thisMachine) stop(ctx context.Context, project, crew string, meta map[string]string, discard bool, out StopResult) (StopResult, error) {
+	w, deps := h.w, h.deps
 	// 1. The teardown decision, from git facts, before anything is touched.
 	cfg, err := w.LoadProject(project)
 	if err != nil {

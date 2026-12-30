@@ -137,13 +137,10 @@ func (e *Engine) reply(ctx context.Context, req coreapi.ActionRequest) (string, 
 	if req.Crew == "" {
 		return "", observability.NewError(observability.CodeUsage, "no crew was named for the reply")
 	}
-	if on, _, err := spawn.NodeCLI(ctx, ws, deps, req.Target, req.Crew, node.CLIRequest{
+	if on, _, err := spawn.TellNode(ctx, ws, deps, req.Target, req.Crew, store.SourceUser, text, node.CLIRequest{
 		Args: []string{"send", "--from", store.SourceUser, "--same-session", "--", req.Target, req.Crew, text},
 	}); on != "" || err != nil {
 		if err != nil {
-			return "", err
-		}
-		if err := ws.AppendSent(req.Target, store.SentEntry{Source: store.SourceUser, Target: store.CrewTarget(req.Crew), Text: text}); err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("replied to %s on node %s", req.Crew, on), nil

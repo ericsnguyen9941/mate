@@ -146,7 +146,25 @@ func openCrews(w *store.Workspace, project, node string) ([][2]string, error) {
 // who must then find the work it speaks of. When any of it fails no line is
 // written, and the next record brings them again. A record applied twice, or
 // by two processes at once, changes nothing the second time.
+//
+// A failure is this Crew's alone. It is kept with the copy, for whoever shows
+// the Crew to say that the copy is old.
 func Apply(ctx context.Context, w *store.Workspace, git gitx.Git, c Client, rec CrewRecord) error {
+	err := apply(ctx, w, git, c, rec)
+	if ctx.Err() != nil {
+		return err
+	}
+	why := ""
+	if err != nil {
+		why = err.Error()
+	}
+	return errors.Join(err, w.SetNodeCopyError(rec.Project, rec.Crew, why))
+}
+
+func apply(ctx context.Context, w *store.Workspace, git gitx.Git, c Client, rec CrewRecord) error {
+	if rec.Error != "" {
+		return fmt.Errorf("node %s could not read the crew: %s", c.Config.Name, rec.Error)
+	}
 	return w.WithNodeCursor(rec.Project, rec.Crew, func(cur store.NodeCursor, save func(store.NodeCursor) error) error {
 		meta, err := w.ReadCrewMeta(rec.Project, rec.Crew)
 		if err != nil {

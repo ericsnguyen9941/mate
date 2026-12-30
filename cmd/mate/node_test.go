@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,7 +14,11 @@ import (
 	"time"
 
 	"github.com/nguyenngocanh94/mate/internal/brief/brieftest"
+	"github.com/nguyenngocanh94/mate/internal/core"
+	"github.com/nguyenngocanh94/mate/internal/coreapi"
 	"github.com/nguyenngocanh94/mate/internal/crewstate"
+	"github.com/nguyenngocanh94/mate/internal/dashboard"
+	"github.com/nguyenngocanh94/mate/internal/db"
 	"github.com/nguyenngocanh94/mate/internal/gitx"
 	"github.com/nguyenngocanh94/mate/internal/node"
 	"github.com/nguyenngocanh94/mate/internal/runtime"
@@ -552,5 +558,115 @@ func TestNodeServeRefusesAnotherHub(t *testing.T) {
 	}
 	if err := own.Call(context.Background(), node.OpCLI, node.CLIRequest{Args: []string{"node", "remove", "x"}}, nil); err == nil {
 		t.Error("the hub ran a command outside the list")
+	}
+}
+
+// A crew whose copy cannot be written holds up nobody else on its node, says
+// so, and catches up by itself once it can.
+func TestNodeCrewThatCannotBeCopiedHoldsUpNoOther(t *testing.T) {
+	f := newCluster(t)
+	f.spawn("a1")
+	f.spawn("b2")
+	f.git(f.repo, "checkout", "-q", "mate/a1") // git fetches into no branch checked out here
+	f.work("a1", "a.txt", "wait-mate: a")
+	f.work("b2", "b.txt", "wait-mate: b")
+	loop := &node.Loop{WS: f.hub, Git: gitx.New()}
+	if err := loop.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer loop.Stop()
+	waitForNode(t, "the healthy crew's hand-back", func() bool { return strings.Contains(f.status("b2"), "wait-mate: b") })
+	waitForNode(t, "the stuck copy's reason", func() bool {
+		cur, _ := f.hub.ReadNodeCursor("shop", "a1")
+		return strings.Contains(cur.Error, "checked out")
+	})
+	if strings.Contains(f.status("a1"), "wait-mate") {
+		t.Fatal("a hand-back was shown without its commit")
+	}
+	if st, _ := f.hub.ReadNodeState("mini"); st.Unreachable() {
+		t.Fatalf("the node is called unreachable for one crew: %s", st.Error)
+	}
+	if out := f.run("crew", "list", "shop"); !strings.Contains(out, "node mini answers") || !strings.Contains(out, "shop/a1") {
+		t.Fatalf("crew list does not say the copy is old: %q", out)
+	}
+	f.git(f.repo, "checkout", "-q", "main")
+	waitForNode(t, "the stuck crew's hand-back", func() bool { return strings.Contains(f.status("a1"), "wait-mate: a") })
+	waitForNode(t, "the reason to clear", func() bool {
+		cur, _ := f.hub.ReadNodeCursor("shop", "a1")
+		return cur.Error == ""
+	})
+}
+
+// The console's and Office's reply goes the way `mate send` does: a crew told
+// to rebase finds the hub's main as it is now.
+func TestTellNodeBringsTheDefaultBranchFirst(t *testing.T) {
+	f := newCluster(t)
+	f.spawn("k3")
+	if err := os.WriteFile(filepath.Join(f.dir, "self"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.git(f.repo, "commit", "--allow-empty", "-m", "main moves on")
+	e := core.New(core.Options{Workspace: f.hub, Spawn: fakeNodeDeps(f.dir)})
+	if _, err := e.Act(context.Background(), coreapi.ActionRequest{
+		Action: coreapi.ActionReply, Target: "shop", TargetKind: "project", Crew: "k3", Input: "rebase onto main",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := f.git(f.repo, "rev-parse", "main")
+	if got := f.git(filepath.Join(f.node().ProjectHome("shop"), "shop"), "rev-parse", "main"); got != want {
+		t.Fatalf("the node's main is %s when the crew is told to rebase, want %s", got, want)
+	}
+	if sent, _ := os.ReadFile(f.hub.SentLog("shop")); strings.Count(string(sent), "rebase onto main") != 1 {
+		t.Fatalf("sent.log = %q, want the reply once", sent)
+	}
+}
+
+// What a node's crew spent is not known here, and is never shown as nothing.
+func TestTokensOfANodeCrewAreUnknownNotZero(t *testing.T) {
+	f := newCluster(t)
+	f.spawn("k3")
+	f.work("k3", "a.txt", "wait-mate: ready")
+	f.run("merge", "shop", "k3")
+	record, _ := os.ReadFile(f.hub.CrewLearning("shop", "k3"))
+	if !strings.Contains(string(record), "unknown: k3 ran on node mini") {
+		t.Errorf("learning record = %q", record)
+	}
+	f.run("reindex")
+	out := f.run("usage", "shop")
+	if !strings.Contains(out, "not in the total: 1 crew(s) that ran on a node") || !strings.Contains(out, "k3 (mini)") {
+		t.Errorf("usage printed %q", out)
+	}
+	h, err := db.OpenRead(f.hub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	s, err := dashboard.New(dashboard.Options{Workspace: f.hub, DB: h})
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func(path string, into any) {
+		t.Helper()
+		rec, req := httptest.NewRecorder(), httptest.NewRequest("GET", path, nil)
+		req.Host = "127.0.0.1"
+		s.Handler().ServeHTTP(rec, req)
+		if err := json.Unmarshal(rec.Body.Bytes(), into); err != nil || rec.Code != 200 {
+			t.Fatalf("%s: %d %v %s", path, rec.Code, err, rec.Body)
+		}
+	}
+	var page dashboard.ProjectResponse
+	get("/api/projects/shop", &page)
+	if len(page.Tasks) != 1 || page.Tasks[0].Node != "mini" || page.Tasks[0].Tokens != nil || page.Tasks[0].TokensWithReviews != nil {
+		t.Errorf("tasks = %+v, want k3 on mini with no tokens", page.Tasks)
+	}
+	var board dashboard.BoardResponse
+	get("/api/board", &board)
+	if today := board.Total[len(board.Total)-1]; today.Closed["finished"] != 1 || today.DoneUnmeasured != 1 {
+		t.Errorf("board = %+v, want one finished and it unmeasured", today)
+	}
+	var trend dashboard.BoardTrendResponse
+	get("/api/board/trend", &trend)
+	if b := trend.Buckets[len(trend.Buckets)-1]; b.Done != 1 || b.DoneUnmeasured != 1 || b.Started.DoneUnmeasured != 1 {
+		t.Errorf("trend = %+v, want one done and it unmeasured", b)
 	}
 }

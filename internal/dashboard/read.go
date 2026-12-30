@@ -166,7 +166,7 @@ func (s *Server) taskRows(ctx context.Context, project string, now time.Time, on
 		t := Task{Crew: r.Crew, Text: r.Text, Branch: r.Branch, SpawnedAt: r.SpawnedAt, ClosedAt: r.ClosedAt,
 			CloseState: r.CloseState, LastModel: r.LastModel, MergedAt: r.MergedAt,
 			QuestionCount: r.QuestionCount, HandbackCount: r.HandbackCount, Turns: r.Turns,
-			Tokens: Tokens{Input: r.Input, CacheRead: r.CacheRead, CacheWrite: r.CacheWrite,
+			Tokens: &Tokens{Input: r.Input, CacheRead: r.CacheRead, CacheWrite: r.CacheWrite,
 				Output: r.Output, Thinking: r.Thinking},
 			ContextTokensLast: r.ContextTokensLast, WaitedMs: r.WaitedMs}
 		t.Closed = t.CloseState != "" || t.ClosedAt != ""
@@ -226,13 +226,23 @@ func (s *Server) taskRows(ctx context.Context, project string, now time.Time, on
 	if err != nil {
 		return nil, err
 	}
+	for i := range out {
+		// For every row, not only the asked one: a task's cost with its
+		// reviews is unknown when a reviewer's is.
+		if meta, err := s.ws.ReadCrewMeta(project, out[i].Crew); err == nil && meta[store.MetaNode] != "" {
+			out[i].Node, out[i].Tokens, out[i].Cost, out[i].ContextPct = meta[store.MetaNode], nil, nil, nil
+		}
+	}
 	index := make(map[string]int, len(out))
 	for i, t := range out {
 		index[t.Crew] = i
 	}
 	for i := range out {
 		t := &out[i]
-		t.TokensWithReviews = t.Tokens.Total
+		total, known := int64(0), t.Tokens != nil
+		if known {
+			total = t.Tokens.Total
+		}
 		if task, ok := reviewOf[t.Crew]; ok {
 			if _, known := index[task]; known {
 				t.ReviewOf = task
@@ -241,8 +251,15 @@ func (s *Server) taskRows(ctx context.Context, project string, now time.Time, on
 		t.Reviews = reviewersOf[t.Crew]
 		for _, reviewer := range t.Reviews {
 			if j, ok := index[reviewer]; ok {
-				t.TokensWithReviews += out[j].Tokens.Total
+				if out[j].Tokens == nil {
+					known = false
+				} else {
+					total += out[j].Tokens.Total
+				}
 			}
+		}
+		if known {
+			t.TokensWithReviews = &total
 		}
 	}
 	return out, nil

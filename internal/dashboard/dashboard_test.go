@@ -93,7 +93,7 @@ func TestProjectTasksEqualTheTaskLedger(t *testing.T) {
 	}
 	want := Tokens{Input: in, CacheRead: cacheRead, CacheWrite: cacheWrite, Output: out,
 		Thinking: thinking, Total: in + cacheRead + cacheWrite + out}
-	if task.Tokens != want {
+	if *task.Tokens != want {
 		t.Errorf("tokens = %+v, want %+v", task.Tokens, want)
 	}
 	if task.QuestionCount != asked || task.WaitedMs != waited || task.Branch != branch {
@@ -720,8 +720,8 @@ func TestProjectPageRollsReviewersIntoTheTask(t *testing.T) {
 	}
 	// The reviewer has no ledger row in this corpus, so the roll-up is the
 	// task's own total, never less.
-	if task.TokensWithReviews != task.Tokens.Total || task.ReviewOf != "" {
-		t.Fatalf("tokens_with_reviews = %d (total %d), review_of = %q", task.TokensWithReviews, task.Tokens.Total, task.ReviewOf)
+	if *task.TokensWithReviews != task.Tokens.Total || task.ReviewOf != "" {
+		t.Fatalf("tokens_with_reviews = %d (total %d), review_of = %q", *task.TokensWithReviews, task.Tokens.Total, task.ReviewOf)
 	}
 }
 

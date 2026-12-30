@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"text/tabwriter"
@@ -310,10 +311,15 @@ func freshenProject(w *store.Workspace, project string) []string {
 	for i, n := range nodes {
 		wg.Go(func() {
 			st, err := w.ReadNodeState(n.Name)
-			if err == nil && !st.Unreachable() && time.Since(st.Seen) < nodeFresh {
+			if err == nil && !st.Unreachable() && time.Since(st.Seen) < nodeFresh && !oldCopies(w, n.Name, project) {
 				return
 			}
-			if err := spawn.PullProject(ctx, w, nodeDeps, n.Name, project); err != nil {
+			err = spawn.PullProject(ctx, w, nodeDeps, n.Name, project)
+			switch {
+			case err == nil:
+			case !errors.Is(err, node.ErrUnreachable):
+				notes[i] = fmt.Sprintf("node %s answers, but not every crew's copy here could be brought up to date: %v", n.Name, err)
+			default:
 				notes[i] = fmt.Sprintf("node %s could not be read; its crews are shown as of %s: %v", n.Name, nodeTime(st.Seen), err)
 			}
 		})
@@ -326,6 +332,19 @@ func freshenProject(w *store.Workspace, project string) []string {
 		}
 	}
 	return out
+}
+
+// oldCopies reports whether a crew of project on the node has a copy that
+// could not be brought up to date: hearing the node says nothing of it.
+func oldCopies(w *store.Workspace, on, project string) bool {
+	crews, err := nodeCrews(w, on)
+	if err != nil {
+		return true
+	}
+	return slices.ContainsFunc(crews, func(id [2]string) bool {
+		cur, err := w.ReadNodeCursor(id[0], id[1])
+		return id[0] == project && (err != nil || cur.Error != "")
+	})
 }
 
 // freshenCrew brings one crew's copy up to date before a command decides
@@ -363,25 +382,21 @@ func onNode(w *store.Workspace, project, crew string, req node.CLIRequest, stdou
 	return true, err
 }
 
-// tellOnNode is onNode for a command that says something to the crew: the
-// node first gets the default branch, which the crew may be told to rebase
-// onto, and the commit last reviewed, which a fresh session's diff starts
-// from; and what was said is recorded here too, so that this machine's box
-// shows a question answered.
+// tellOnNode is onNode for a command that says something to the crew
+// (spawn.TellNode). The commit last reviewed goes along: a fresh session's
+// diff starts from it.
 func tellOnNode(w *store.Workspace, project, crew, source, text string, req node.CLIRequest, stdout, stderr io.Writer) (ran bool, err error) {
 	if len(w.Nodes()) == 0 {
 		return false, nil
 	}
-	if err := spawn.PushBaseFor(context.Background(), w, nodeDeps, project, crew); err != nil {
-		return true, err
-	}
-	req.Mate = source == store.SourceMate
 	req.Reviewed, _ = latestReviewedCommit(w, project, crew)
-	ran, err = onNode(w, project, crew, req, stdout, stderr)
-	if !ran || err != nil {
-		return ran, err
+	on, reply, err := spawn.TellNode(context.Background(), w, nodeDeps, project, crew, source, text, req)
+	if on == "" {
+		return false, err
 	}
-	return true, w.AppendSent(project, store.SentEntry{Source: source, Target: store.CrewTarget(crew), Text: text})
+	fmt.Fprint(stderr, reply.Stderr)
+	fmt.Fprint(stdout, reply.Stdout)
+	return true, err
 }
 
 // nodeSourceArg is `--from` for a forwarded command.

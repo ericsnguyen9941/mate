@@ -69,6 +69,21 @@ func WriteResponse(w io.Writer, body any, err error) error {
 	return err
 }
 
+// CollectAll is Collect for each of from. A Crew that cannot be read is a
+// record that says why: the others are none of its business.
+func CollectAll(ctx context.Context, w *store.Workspace, git gitx.Git, from []CrewFrom) []CrewRecord {
+	recs := make([]CrewRecord, 0, len(from))
+	for _, f := range from {
+		rec, err := Collect(ctx, w, git, f)
+		if err != nil {
+			rec = CrewRecord{Project: f.Project, Crew: f.Crew, Error: err.Error(),
+				StatusFrom: f.Status, StatusNext: f.Status, IncidentsNext: f.Incidents}
+		}
+		recs = append(recs, rec)
+	}
+	return recs
+}
+
 // Collect reads one Crew of this node from the hub's offsets on.
 func Collect(ctx context.Context, w *store.Workspace, git gitx.Git, from CrewFrom) (CrewRecord, error) {
 	rec := CrewRecord{Project: from.Project, Crew: from.Crew, StatusFrom: from.Status, StatusNext: from.Status, IncidentsNext: from.Incidents}
@@ -171,12 +186,10 @@ func Serve(ctx context.Context, w *store.Workspace, git gitx.Git, crews []CrewFr
 			if stamp == stamps[i] {
 				continue
 			}
-			rec, err := Collect(ctx, w, git, at[i])
+			// One that cannot be read is said once: the hub asks again.
+			rec := CollectAll(ctx, w, git, at[i:i+1])[0]
 			if ctx.Err() != nil {
 				return nil
-			}
-			if err != nil {
-				return WriteResponse(out, nil, err)
 			}
 			if err := WriteResponse(out, Frame{Record: &rec}, nil); err != nil {
 				return err

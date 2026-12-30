@@ -484,9 +484,16 @@ A Crew with `node=` in its `.meta` runs on another machine. Its `.meta`,
 that `internal/node` keeps, so readers need no case for it; its meta names no
 `agent=`, `pane=` or `worktree=`, which every reader takes for this
 machine's. Whatever reaches a Crew's pane or worktree must go to the node
-instead: `spawn` does for stop, merge and relaunch, `spawn.NodeCLI` for the
-rest. Its budget and transcript are watched by the node's core, and its
-tokens are in the node's `mate.db` only.
+instead: `spawn`'s `crewPlace` (`internal/spawn/crew_place.go`, one
+implementation for this machine and one for a node) does for spawn, stop,
+merge and relaunch, `spawn.TellNode` for what is said to the Crew,
+`spawn.NodeCLI` for the rest. `internal/archtest/node_sites_test.go` lists
+every file that may ask which machine a Crew runs on. Its budget and
+transcript are watched by the node's core, and its tokens are in the node's
+`mate.db` only: every count here shows them as unknown, never as zero, and
+leaves the Crew out of tokens per task. A Crew whose copy cannot be written
+keeps the reason in its `.node.json` and is retried on its own, without
+holding up the node's other Crews.
 
 Crews work in `.worktrees/<project>-<crew>`, git worktrees that `spawn`
 creates and removes; `teardown` first stops what the worktree started.

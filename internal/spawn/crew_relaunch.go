@@ -146,9 +146,12 @@ func RelaunchCrew(ctx context.Context, w *store.Workspace, deps Deps, project, c
 			fmt.Sprintf("crew %s of %s is %s; a closed crew is not relaunched - spawn a new one if the task is not over",
 				crew, project, state))
 	}
-	if on := meta[store.MetaNode]; on != "" {
-		return relaunchOnNode(ctx, w, deps, project, crew, on, note, opt, meta)
-	}
+	return placeOf(w, deps, meta[store.MetaNode]).relaunch(ctx, project, crew, note, meta, opt)
+}
+
+// relaunch is RelaunchCrew for an open crew of this machine.
+func (h thisMachine) relaunch(ctx context.Context, project, crew, note string, meta map[string]string, opt RelaunchOptions) (RelaunchResult, error) {
+	w, deps := h.w, h.deps
 	cfg, err := w.LoadProject(project)
 	if err != nil {
 		return RelaunchResult{}, err

@@ -189,14 +189,23 @@ func (s *Server) handleBoardTrend(ctx context.Context, r *http.Request, env enve
 				continue
 			}
 			finished := t.Closed && closedWord(t) == "finished"
+			var cost int64
+			unmeasured := 0
+			if t.TokensWithReviews != nil {
+				cost = *t.TokensWithReviews
+			} else if finished {
+				unmeasured = 1
+			}
 			if i := bucketOf(t.ClosedAt); i >= 0 && finished {
 				out.Buckets[i].Done++
-				out.Buckets[i].DoneTokens += t.TokensWithReviews
+				out.Buckets[i].DoneTokens += cost
+				out.Buckets[i].DoneUnmeasured += unmeasured
 			}
 			if i := bucketOf(t.SpawnedAt); i >= 0 {
 				c := &out.Buckets[i].Started
 				c.Tasks++
-				c.Tokens += t.TokensWithReviews
+				c.Tokens += cost
+				c.DoneUnmeasured += unmeasured
 				c.WorkMs += t.AgeMs
 				switch {
 				case finished:

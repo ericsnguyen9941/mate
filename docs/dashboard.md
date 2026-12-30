@@ -127,7 +127,7 @@ The UI shows newest exchanges first and reveals older ones in batches of 20.
 `closed` is true when the task has a `close_state` or a `closed_at`.
 `review` is set only for a reviewer crew, one `mate review` started and so left `review.meta` beside its report: the first line of the report's `## Verdict` section (`pass`, `changes-requested`, `incomplete`), or `pending` while there is none. A reviewer is closed `finished` or `failed` like any crew; `review` is what it concluded.
 `failed_reason` is crew meta's `failed_reason=`, written when a spawn never came up; a crew closed with `crew stop --discard` is `failed` with none. A reviewer that delivered its Verdict is closed `reviewed` instead (CON-75).
-`reviews` names the reviewers `mate review` started for the task (crew meta `reviews=`, or a reviewer's `review.meta` naming the crew); `review_of` is the task a reviewer row reviewed; `tokens_with_reviews` is `tokens.total` plus every reviewer's total, so a task's cost with its reviews is one number (CON-75). The Office's cabinet peek reads it.
+`reviews` names the reviewers `mate review` started for the task (crew meta `reviews=`, or a reviewer's `review.meta` naming the crew); `review_of` is the task a reviewer row reviewed; `tokens_with_reviews` is `tokens.total` plus every reviewer's total, so a task's cost with its reviews is one number (CON-75). `node` is the machine a crew ran on, absent for this one; such a crew's `tokens` is `null`, because they are in that machine's database only, and so is `tokens_with_reviews` of a task when it or any reviewer ran on one. The Office's cabinet peek reads it.
 
 `repo` is the repo the crew worked in: crew meta `repo=`, or the project's sole repo, resolved through `project.yaml` as `mate crew spawn` does (`CrewRepo`); absent when that does not resolve, for a crew whose repo has left `project.yaml` or a project whose `project.yaml` cannot be read (CON-125).
 
@@ -266,7 +266,7 @@ Each day carries:
 - `spawned`: tasks spawned that day by `role` (`ship`, `scout`, `review`, as in section 3).
 - `closed`: ships and scouts closed that day by final state: `finished`, `discarded` (a `failed` task with no `failed_reason`), `didnt_start` (one with), or any other `close_state` as it is. There is no `merged`: the timeline sees only the merges mate made itself, and a PR merged on GitHub is not one of them, so a merged count would read as work not landing.
 - `reviews`: reviewers closed that day by verdict: `pass`, `changes-requested`, `incomplete`, or `no_verdict` for one closed without a Verdict. The Office calls `changes-requested` rework.
-- `done_tokens`: what the ships and scouts closed `finished` that day cost over their whole lives, their reviewers included (section 3's `tokens_with_reviews`). `tokens` is everything spent that day; this is the done work's own share of it.
+- `done_tokens`: what the ships and scouts closed `finished` that day cost over their whole lives, their reviewers included (section 3's `tokens_with_reviews`). `tokens` is everything spent that day; this is the done work's own share of it. `done_unmeasured`, absent when 0, is how many of `closed.finished` are not in it because their `tokens_with_reviews` is null; divide by the others.
 - `incidents`: incidents opened that day by `kind` (`stale`, `runtime_lost`, `wedged`, `budget`). `budget` is a crew or the project crossing its token budget. A harness running out of quota is not recorded on the timeline yet (CON-85), so the board cannot count it.
 
 `total` is every project summed. A project whose tasks could not be read carries `error`, and its tokens and incidents are still counted.
@@ -291,7 +291,7 @@ Without `from` the window is `count` slots ending at `to`, or the slot's default
 More than 500 slots, an unknown slot, `from` not before the end, or an unparseable time is a 400. `project` narrows it to one project; an unknown one is an empty window, not a 404.
 
 Each bucket is `from` and `to` (exclusive), the `tokens` of the turns started in it with `mate_tokens` and `crew_tokens` as on the board, and `done` and `done_tokens`: the ships and scouts closed `finished` in it and what they cost (3c). A `1d` bucket is the board's day.
-`started` counts the ships and scouts spawned in the slot instead, whenever they ended: `tasks`, `done` (closed `finished`), `open`, `tokens` (their `tokens_with_reviews`) and `work_ms` (spawn to close, or to now while open, section 3's `age_ms`). An open task's numbers keep growing. `errors` names a project whose tasks could not be read; its tokens still count.
+`started` counts the ships and scouts spawned in the slot instead, whenever they ended: `tasks`, `done` (closed `finished`), `open`, `tokens` (their `tokens_with_reviews`) and `work_ms` (spawn to close, or to now while open, section 3's `age_ms`). `done_unmeasured`, on the bucket and in `started`, is the board's (3c). An open task's numbers keep growing. `errors` names a project whose tasks could not be read; its tokens still count.
 
 ```json
 {

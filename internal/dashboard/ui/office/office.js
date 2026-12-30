@@ -2542,7 +2542,7 @@
         el("dt", { text: "Branch" }),
         el("dd", { class: "mono" + (branch && !branch.exists ? " gone" : ""), title: branch && branch.reason ? branch.reason : null,
           text: (t.branch || "none recorded") + (branch && t.branch && !branch.exists ? " · gone" : "") }),
-        el("dt", { text: "Turns" }), el("dd", { text: String(t.turns) }),
+        el("dt", { text: "Turns" }), el("dd", { text: t.node ? "? (on node " + t.node + ")" : String(t.turns) }),
         el("dt", { text: "Agents" }),
         el("dd", { title: "the kinds of agent this crew delegated to, first use first" },
           t.agents && t.agents.length ? [agentBadges(t, "inrow")] : [el("span", { class: "muted", text: "none delegated to" })]),
@@ -3225,10 +3225,14 @@
     return b.started || { tasks: 0, done: 0, open: 0, tokens: 0, work_ms: 0 };
   }
 
+  // measuredDone is the done tasks whose tokens are known: one done on a
+  // node is not, and would make every other look cheaper.
+  function measuredDone(c) { return c.done - (c.done_unmeasured || 0); }
+
   function trendHalves(buckets) {
     var mid = Math.floor(buckets.length / 2);
     var sum = function (bs) {
-      var t = { tasks: 0, done: 0, open: 0, tokens: 0, work_ms: 0 };
+      var t = { tasks: 0, done: 0, open: 0, tokens: 0, work_ms: 0, done_unmeasured: 0 };
       bs.forEach(function (b) {
         var c = cohortOf(b);
         Object.keys(t).forEach(function (k) { t[k] += c[k] || 0; });
@@ -3287,8 +3291,8 @@
       why: "tasks started in the window and closed finished" },
     { label: "Hours worked", good: 0, n: function (t) { return t.work_ms; }, fmt: hoursOf,
       why: "the started tasks' time from spawn to close, or to now while open" },
-    { label: "Tokens per task done", good: -1, n: function (t) { return t.done ? t.tokens / t.done : null; }, fmt: function (v) { return tok(Math.round(v)); },
-      why: "every token the started tasks spent, dropped and open ones included, over the ones done" },
+    { label: "Tokens per task done", good: -1, n: function (t) { return measuredDone(t) ? t.tokens / measuredDone(t) : null; }, fmt: function (v) { return tok(Math.round(v)); },
+      why: "every token the started tasks spent, dropped and open ones included, over the ones done; tasks done on a node are left out" },
     { label: "Hours per task done", good: -1, n: function (t) { return t.done ? t.work_ms / t.done : null; }, fmt: hoursOf,
       why: "every hour the started tasks ran over the ones done" }
   ];
@@ -3398,7 +3402,8 @@
     var parts = [slotName(b, slot), plural(c.tasks, "task", "tasks") + " started: " + c.done + " done"
       + (c.open ? ", " + c.open + " open" : "") + (dropped ? ", " + dropped + " dropped" : ""),
       tok(c.tokens) + " tokens, " + hoursOf(c.work_ms) + " worked"];
-    if (c.done) parts.push(tok(Math.round(c.tokens / c.done)) + " tokens and " + hoursOf(c.work_ms / c.done) + " per task done");
+    if (c.done) parts.push((measuredDone(c) ? tok(Math.round(c.tokens / measuredDone(c))) : "?") + " tokens and " + hoursOf(c.work_ms / c.done) + " per task done");
+    if (c.done_unmeasured) parts.push(c.done_unmeasured + " done on a node, tokens not counted here");
     return parts.join("\n");
   }
 

@@ -223,15 +223,7 @@ func serveRelaunch(ctx context.Context, w *store.Workspace, deps spawn.Deps, req
 }
 
 func serveSync(ctx context.Context, w *store.Workspace, _ spawn.Deps, req node.SyncRequest) (node.SyncReply, error) {
-	var reply node.SyncReply
-	for _, from := range req.Crews {
-		rec, err := node.Collect(ctx, w, gitx.New(), from)
-		if err != nil {
-			return reply, err
-		}
-		reply.Records = append(reply.Records, rec)
-	}
-	return reply, nil
+	return node.SyncReply{Records: node.CollectAll(ctx, w, gitx.New(), req.Crews)}, nil
 }
 
 // nodeCommands are the commands a hub may run by CLIRequest: those that act

@@ -1,6 +1,7 @@
 package spawn
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -350,31 +351,7 @@ func SpawnCrew(ctx context.Context, w *store.Workspace, deps Deps, req SpawnCrew
 		}
 	}
 	branch := CrewBranchPrefix + crew
-	if req.Node != "" {
-		return spawnOnNode(ctx, w, deps, req.Node, crewPlan{
-			project: project, crew: crew, kind: harnessKind, model: req.Model, effort: req.Effort,
-			task: task, brief: briefText, scout: req.Scout, size: size,
-			crewRulesWS: crewRulesWS, crewRulesProject: crewRulesProject,
-			repo: repo, branch: branch, repoCfg: repoCfg, lane: lane, delivery: delivery,
-			budget: spawnBudget(req, cfg), rotationSlot: req.RotationSlot,
-		})
-	}
-	worktree := w.WorktreeDir(project, crew)
-	base := repoCfg.DefaultBranch
-	if req.Base != "" {
-		base = req.Base
-	}
-	lease := WorktreeLease{Repo: repo, Path: worktree, Branch: branch, Base: base}
-
-	// 2. The worktree. Acquire refuses before creating anything when its
-	// preconditions fail, and undoes itself when its isolation guard does;
-	// from here on every failure is compensated.
-	worktrees := deps.worktrees()
-	if err := worktrees.Acquire(ctx, lease); err != nil {
-		return CrewResult{}, err
-	}
-	saga := &crewSaga{deps: deps, git: deps.git(), worktrees: worktrees, lease: lease}
-	result, err := spawnInWorktree(ctx, w, deps, saga, crewPlan{
+	result, err := placeOf(w, deps, req.Node).spawn(ctx, crewPlan{
 		project:          project,
 		crew:             crew,
 		kind:             harnessKind,
@@ -389,7 +366,7 @@ func SpawnCrew(ctx context.Context, w *store.Workspace, deps Deps, req SpawnCrew
 		crewRulesProject: crewRulesProject,
 		repo:             repo,
 		branch:           branch,
-		worktree:         worktree,
+		base:             cmp.Or(req.Base, repoCfg.DefaultBranch),
 		repoCfg:          repoCfg,
 		lane:             lane,
 		delivery:         delivery,
@@ -399,11 +376,32 @@ func SpawnCrew(ctx context.Context, w *store.Workspace, deps Deps, req SpawnCrew
 		hubSpawn:         req.HubSpawn,
 	})
 	if err != nil {
-		saga.compensate(ctx)
-		recordFailedSpawn(w, project, crew, harnessKind, task, repoCfg.Name, branch, err)
 		return CrewResult{}, err
 	}
 	result.StaleMeta = staleMeta
+	return result, nil
+}
+
+// spawn is SpawnCrew's second half for a crew of this machine.
+func (h thisMachine) spawn(ctx context.Context, plan crewPlan) (CrewResult, error) {
+	w, deps := h.w, h.deps
+	plan.worktree = w.WorktreeDir(plan.project, plan.crew)
+	lease := WorktreeLease{Repo: plan.repo, Path: plan.worktree, Branch: plan.branch, Base: plan.base}
+
+	// 2. The worktree. Acquire refuses before creating anything when its
+	// preconditions fail, and undoes itself when its isolation guard does;
+	// from here on every failure is compensated.
+	worktrees := deps.worktrees()
+	if err := worktrees.Acquire(ctx, lease); err != nil {
+		return CrewResult{}, err
+	}
+	saga := &crewSaga{deps: deps, git: deps.git(), worktrees: worktrees, lease: lease}
+	result, err := spawnInWorktree(ctx, w, deps, saga, plan)
+	if err != nil {
+		saga.compensate(ctx)
+		recordFailedSpawn(w, plan.project, plan.crew, plan.kind, plan.task, plan.repoCfg.Name, plan.branch, err)
+		return CrewResult{}, err
+	}
 	return result, nil
 }
 
@@ -506,6 +504,9 @@ type crewPlan struct {
 	// rotationSlot is the rotation turn recorded as `rotation_slot=`; 0 is
 	// none.
 	rotationSlot int
+	// base is the commit or branch the crew's branch starts from. A node
+	// is pinned to the hub's default branch as pushed, not to this.
+	base string
 	// hubSpawn is SpawnCrewRequest.HubSpawn, empty off a node.
 	hubSpawn string
 }

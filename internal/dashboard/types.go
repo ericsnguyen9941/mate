@@ -144,9 +144,11 @@ type Task struct {
 	// AgeMs is closed_at-spawned_at for a closed task and now-spawned_at
 	// for an open one: how long the task has been alive, not how long ago
 	// it started.
-	AgeMs             int64    `json:"age_ms"`
-	Turns             int64    `json:"turns"`
-	Tokens            Tokens   `json:"tokens"`
+	AgeMs int64 `json:"age_ms"`
+	Turns int64 `json:"turns"`
+	// Tokens is null for a crew on a node: they are in that machine's
+	// database only, and zero would read as work done for nothing.
+	Tokens            *Tokens  `json:"tokens"`
 	Cost              *float64 `json:"cost"`
 	LastModel         string   `json:"last_model,omitempty"`
 	ContextTokensLast int64    `json:"context_tokens_last"`
@@ -186,8 +188,11 @@ type Task struct {
 	ReviewOf string   `json:"review_of,omitempty"`
 	// TokensWithReviews is Tokens.Total plus every reviewer's total: what
 	// the task cost with its reviews. Equal to Tokens.Total for a task with
-	// none, and the reviewer's own total for a reviewer row.
-	TokensWithReviews int64 `json:"tokens_with_reviews"`
+	// none, and the reviewer's own total for a reviewer row. Null when the
+	// tokens of the task or of any reviewer are.
+	TokensWithReviews *int64 `json:"tokens_with_reviews"`
+	// Node is the machine the crew ran on, absent for this one.
+	Node string `json:"node,omitempty"`
 	// FailedReason is crew meta's failed_reason=, written when a spawn never
 	// came up. A crew closed with `crew stop --discard` is `failed` too and
 	// has none, which is how a page tells a broken start from work thrown
@@ -487,17 +492,20 @@ type BoardProject struct {
 // the board measures in tokens. DoneTokens is what the ships and scouts
 // closed finished that day cost over their whole lives, their reviews
 // included (Task.TokensWithReviews): the work's own share of the tokens,
-// where Tokens is everything spent that day.
+// where Tokens is everything spent that day. DoneUnmeasured is how many of
+// the finished have no known cost (Task.TokensWithReviews is null): they are
+// in Closed and not in DoneTokens, so tokens per task is over the others.
 type BoardDay struct {
-	Date       string         `json:"date"`
-	Tokens     Tokens         `json:"tokens"`
-	MateTokens int64          `json:"mate_tokens"`
-	CrewTokens int64          `json:"crew_tokens"`
-	DoneTokens int64          `json:"done_tokens"`
-	Spawned    map[string]int `json:"spawned"`
-	Closed     map[string]int `json:"closed"`
-	Reviews    map[string]int `json:"reviews"`
-	Incidents  map[string]int `json:"incidents"`
+	Date           string         `json:"date"`
+	Tokens         Tokens         `json:"tokens"`
+	MateTokens     int64          `json:"mate_tokens"`
+	CrewTokens     int64          `json:"crew_tokens"`
+	DoneTokens     int64          `json:"done_tokens"`
+	DoneUnmeasured int            `json:"done_unmeasured,omitempty"`
+	Spawned        map[string]int `json:"spawned"`
+	Closed         map[string]int `json:"closed"`
+	Reviews        map[string]int `json:"reviews"`
+	Incidents      map[string]int `json:"incidents"`
 }
 
 // BoardTrendResponse is GET /api/board/trend: the board's tokens and
@@ -518,15 +526,16 @@ type BoardTrendResponse struct {
 // BoardTrendBucket is one slot: the tokens of the turns started in it,
 // split Mate and crews as a board day is, and the ships and scouts closed
 // finished in it with what they cost over their lives, reviews included
-// (BoardDay.DoneTokens).
+// (BoardDay.DoneTokens, BoardDay.DoneUnmeasured).
 type BoardTrendBucket struct {
-	From       string `json:"from"`
-	To         string `json:"to"`
-	Tokens     int64  `json:"tokens"`
-	MateTokens int64  `json:"mate_tokens"`
-	CrewTokens int64  `json:"crew_tokens"`
-	Done       int    `json:"done"`
-	DoneTokens int64  `json:"done_tokens"`
+	From           string `json:"from"`
+	To             string `json:"to"`
+	Tokens         int64  `json:"tokens"`
+	MateTokens     int64  `json:"mate_tokens"`
+	CrewTokens     int64  `json:"crew_tokens"`
+	Done           int    `json:"done"`
+	DoneTokens     int64  `json:"done_tokens"`
+	DoneUnmeasured int    `json:"done_unmeasured,omitempty"`
 	// Started is the ships and scouts spawned in the slot, whenever they
 	// ended: the slot's work counted from when it began.
 	Started BoardCohort `json:"started"`
@@ -537,12 +546,15 @@ type BoardTrendBucket struct {
 // dropped. Tokens is their own tokens with their reviews' (Task.
 // TokensWithReviews) and WorkMs their time from spawn to close, or to now
 // for an open one (Task.AgeMs), so an open task's numbers still grow.
+// DoneUnmeasured are those of Done whose cost is not known and so not in
+// Tokens.
 type BoardCohort struct {
-	Tasks  int   `json:"tasks"`
-	Done   int   `json:"done"`
-	Open   int   `json:"open"`
-	Tokens int64 `json:"tokens"`
-	WorkMs int64 `json:"work_ms"`
+	Tasks          int   `json:"tasks"`
+	Done           int   `json:"done"`
+	Open           int   `json:"open"`
+	Tokens         int64 `json:"tokens"`
+	WorkMs         int64 `json:"work_ms"`
+	DoneUnmeasured int   `json:"done_unmeasured,omitempty"`
 }
 
 // BoardDayResponse is GET /api/board/day: one of the board's days opened

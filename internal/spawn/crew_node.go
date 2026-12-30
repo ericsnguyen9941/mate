@@ -43,14 +43,14 @@ func PullProject(ctx context.Context, w *store.Workspace, deps Deps, on, project
 	return node.PullNode(ctx, w, deps.git(), c, project)
 }
 
-// spawnOnNode is SpawnCrew's second half for a crew on a node. The request
-// was checked; plan holds everything but a worktree.
+// spawn is SpawnCrew's second half for a crew on a node.
 //
 // The hub's record is written before the node is asked: a connection that
 // breaks during the spawn leaves a crew that may be running, and the record
 // is what makes the hub go on asking about it. A refusal the node answered
 // with closes the record as failed, as a local spawn's does.
-func spawnOnNode(ctx context.Context, w *store.Workspace, deps Deps, on string, plan crewPlan) (CrewResult, error) {
+func (h onNode) spawn(ctx context.Context, plan crewPlan) (CrewResult, error) {
+	w, deps, on := h.w, h.deps, h.name
 	c, err := node.Dial(w, on)
 	if err != nil {
 		return CrewResult{}, err
@@ -121,6 +121,12 @@ func spawnOnNode(ctx context.Context, w *store.Workspace, deps Deps, on string, 
 	}
 	cursor := store.NodeCursor{}
 	if len(past.Records) == 1 {
+		if past.Records[0].Error != "" {
+			// Without where the old logs end, their lines would be taken
+			// for the new crew's.
+			return CrewResult{}, observability.NewError(observability.CodeStateConflict,
+				fmt.Sprintf("node %s cannot read what an earlier crew %s left there: %s", on, plan.crew, past.Records[0].Error))
+		}
 		cursor.Status, cursor.Incidents = past.Records[0].StatusNext, past.Records[0].IncidentsNext
 	}
 	if err := w.WithNodeCursor(plan.project, plan.crew, func(_ store.NodeCursor, save func(store.NodeCursor) error) error {
@@ -166,12 +172,13 @@ func spawnOnNode(ctx context.Context, w *store.Workspace, deps Deps, on string, 
 	}, nil
 }
 
-// stopOnNode is StopCrew for a crew on a node, under the crew's stop lock.
+// stop is StopCrew for a crew on a node, under the crew's stop lock.
 // Whether the work landed is decided here, from the branch as it was just
 // brought over and this repo's default branch: the node has not seen the
 // merge, nor a pull request GitHub squashed. The node stops nothing when its
 // crew has moved past what was decided on.
-func stopOnNode(ctx context.Context, w *store.Workspace, deps Deps, project, crew, on string, discard bool, out StopResult) (StopResult, error) {
+func (h onNode) stop(ctx context.Context, project, crew string, _ map[string]string, discard bool, out StopResult) (StopResult, error) {
+	w, deps, on := h.w, h.deps, h.name
 	rec, err := PullCrew(ctx, w, deps, project, crew, on)
 	if err != nil {
 		return out, observability.WrapError(observability.CodeRuntimeUnavailable, fmt.Sprintf(
@@ -249,8 +256,9 @@ func stopOnNode(ctx context.Context, w *store.Workspace, deps Deps, project, cre
 	return out, writeCrewTeardownMeta(w, project, crew, stopped, deps.now(), out.Teardown, out.State)
 }
 
-// relaunchOnNode is RelaunchCrew for a crew on a node.
-func relaunchOnNode(ctx context.Context, w *store.Workspace, deps Deps, project, crew, on, note string, opt RelaunchOptions, meta map[string]string) (RelaunchResult, error) {
+// relaunch is RelaunchCrew for a crew on a node.
+func (h onNode) relaunch(ctx context.Context, project, crew, note string, meta map[string]string, opt RelaunchOptions) (RelaunchResult, error) {
+	w, deps, on := h.w, h.deps, h.name
 	if opt.Fresh != nil {
 		return RelaunchResult{}, observability.NewError(observability.CodeStateConflict,
 			fmt.Sprintf("crew %s/%s runs on node %s, which opens its fresh sessions itself: use `mate send`", project, crew, on))
@@ -308,14 +316,38 @@ func NodeCLI(ctx context.Context, w *store.Workspace, deps Deps, project, crew s
 	return on, reply, err
 }
 
-// PushBaseFor brings the default branch a crew on a node rebases onto up to
-// this machine's. Called before a line reaches the crew, which may be the
-// line that says to rebase.
-func PushBaseFor(ctx context.Context, w *store.Workspace, deps Deps, project, crew string) error {
-	meta, err := w.ReadCrewMeta(project, crew)
-	if err != nil || meta[store.MetaNode] == "" {
-		return err
+// TellNode is NodeCLI for a command that says something to the crew, and the
+// one way to do so: the node first gets the default branch, which the crew
+// may be told to rebase onto, and what was said is recorded here too, so that
+// this machine's box shows a question answered.
+func TellNode(ctx context.Context, w *store.Workspace, deps Deps, project, crew, source, text string, req node.CLIRequest) (on string, reply node.CLIReply, err error) {
+	if err := store.ValidateProjectName(project); err != nil {
+		return "", reply, err
 	}
+	if err := store.ValidateCrewID(crew); err != nil {
+		return "", reply, err
+	}
+	meta, err := w.ReadCrewMeta(project, crew)
+	if err != nil {
+		return "", reply, err
+	}
+	// NodeCLI answers for a crew of this machine and for a closed one.
+	if on, open := node.OpenOn(meta); on != "" && open {
+		if err := pushBaseFor(ctx, w, deps, project, meta); err != nil {
+			return on, reply, err
+		}
+	}
+	req.Mate = source == store.SourceMate
+	on, reply, err = NodeCLI(ctx, w, deps, project, crew, req)
+	if on == "" || err != nil {
+		return on, reply, err
+	}
+	return on, reply, w.AppendSent(project, store.SentEntry{Source: source, Target: store.CrewTarget(crew), Text: text})
+}
+
+// pushBaseFor brings the default branch a crew on a node rebases onto up to
+// this machine's.
+func pushBaseFor(ctx context.Context, w *store.Workspace, deps Deps, project string, meta map[string]string) error {
 	cfg, err := w.LoadProject(project)
 	if err != nil {
 		return err
@@ -331,7 +363,7 @@ func PushBaseFor(ctx context.Context, w *store.Workspace, deps Deps, project, cr
 	return node.PushBase(ctx, w, deps.git(), c, repoCfg)
 }
 
-// ServeStop is a node's side of stopOnNode: StopCrew once the crew is found
+// ServeStop is a node's side of onNode.stop: StopCrew once the crew is found
 // as the hub saw it. What the hub decided landed is recorded as finished
 // here too, though this machine has not seen it land.
 func ServeStop(ctx context.Context, w *store.Workspace, deps Deps, req node.StopRequest) (node.StopReply, error) {

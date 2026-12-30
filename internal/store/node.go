@@ -202,6 +202,9 @@ type NodeCursor struct {
 	// Pending is an append to the hub's status file that was begun: with
 	// it, an append cut off by a crash is told from one that landed.
 	Pending *PendingStatus `json:"pending,omitempty"`
+	// Error is why the copy could not be brought up to date when last
+	// tried, though the node answered; empty once it could.
+	Error string `json:"error,omitempty"`
 }
 
 // PendingStatus is the text being appended, the size the hub's status file
@@ -269,6 +272,19 @@ func (w *Workspace) WithNodeCursor(project, crew string, fn func(cur NodeCursor,
 		}
 	}
 	return fn(cur, save)
+}
+
+// SetNodeCopyError records why one remote Crew's copy could not be brought up
+// to date, "" once it could.
+func (w *Workspace) SetNodeCopyError(project, crew, why string) error {
+	why = oneLine(why)
+	if cur, err := w.ReadNodeCursor(project, crew); err != nil || cur.Error == why {
+		return err
+	}
+	return w.WithNodeCursor(project, crew, func(cur NodeCursor, save func(NodeCursor) error) error {
+		cur.Error = why
+		return save(cur)
+	})
 }
 
 // AppendNodeStatus appends whole status lines of a remote Crew, text, to

@@ -199,6 +199,10 @@ func withTokens(snap query.Snapshot, ws *store.Workspace) query.Snapshot {
 		}
 		for c := range project.Crews {
 			crew := &project.Crews[c]
+			if meta, err := ws.ReadCrewMeta(project.ProjectID, crew.CrewID); err == nil && meta[store.MetaNode] != "" {
+				crew.Tokens = query.AbsentField[query.TokenValue]("counted on node " + meta[store.MetaNode] + " only")
+				continue
+			}
 			if tok, ok := crewTokens(handle, project.ProjectID, crew.CrewID); ok {
 				crew.Tokens = query.KnownField(tok)
 			}

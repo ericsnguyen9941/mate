@@ -8,7 +8,7 @@ import (
 
 // Protocol is the version of everything in this file. Hub and node must
 // speak the same one; it goes up with any change either could misread.
-const Protocol = 1
+const Protocol = 2
 
 // marker starts every line a node means for its hub. A login shell may print
 // lines of its own before mate runs.
@@ -196,6 +196,9 @@ type Frame struct {
 type CrewRecord struct {
 	Project string `json:"project"`
 	Crew    string `json:"crew"`
+	// Error is why the node could not read this Crew. Nothing else of the
+	// record is then to be used.
+	Error string `json:"error,omitempty"`
 	// Missing is a Crew the node has no record of.
 	Missing bool `json:"missing,omitempty"`
 	// Status are the whole lines from StatusFrom to StatusNext.
