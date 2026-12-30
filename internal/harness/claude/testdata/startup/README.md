@@ -36,3 +36,17 @@ launch whose `~/.claude/settings.json` had never accepted Bypass Permissions mod
   is saved. The cursor is on **No, exit**. Before the classifier knew it every Claude
   Mate start sat on it for the full readiness budget and failed with
   `startup screen not recognised`.
+
+Captured 2026-12-30 through `herdr pane read --source recent-unwrapped`, against Claude
+Code 2.1.358 on a machine that had never run a Crew, in a scratch linked worktree and a
+scratch plain directory (the shell prompt line replaced, nothing else changed):
+
+- `claude-2.1.358-trust-repository.txt` - the directory-trust dialog inside a git
+  repository: new question, **Yes, I trust this repository**, lower-case footer. It names
+  the primary checkout, then the worktree it was opened from. The cursor is on
+  **No, exit**. Before the classifier knew it every Crew in a repository Claude had not
+  trusted failed with `startup screen not recognised`.
+- `claude-2.1.358-trust-repository-accept-selected.txt` - the same pane after `down`.
+- `claude-2.1.358-trust-folder.txt` - the same dialog outside a git repository.
+- `claude-2.1.358-bypass-dialog.txt` - the Bypass Permissions acceptance, which follows
+  the trust dialog; as 2.1.285 but for the lower-case footer. Named, never answered.
