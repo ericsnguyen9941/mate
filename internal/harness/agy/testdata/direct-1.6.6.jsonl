@@ -1,0 +1,98 @@
+{}
+{"write":{"id":1,"jsonrpc":"2.0","method":"initialize","params":{"clientCapabilities":{},"clientInfo":{"name":"mate","title":"mate","version":"1"},"protocolVersion":1}}}
+{"say":{"ID":"11111111-0000-4000-8000-000000000001","Text":"Run the shell command `sleep 4`, wait for it, then say DONE."}}
+{"read":{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}}
+{"write":{"id":2,"jsonrpc":"2.0","method":"session/new","params":{"cwd":"/repo","mcpServers":[]}}}
+{"read":{"jsonrpc":"2.0","id":2,"result":{"sessionId":"22222222-3333-4444-5555-666666666666","models":{"availableModels":[{"modelId":"gemini-4-hydrogen-high","name":"Gemini Hydrogen (High)"},{"modelId":"gemini-4-hydrogen-xhigh","name":"Gemini Hydrogen (XHigh)"},{"modelId":"gemini-4-hydrogen-medium","name":"Gemini Hydrogen (Medium)"},{"modelId":"gemini-4-hydrogen-low","name":"Gemini Hydrogen (Low)"}],"currentModelId":"gemini-4-neon-high"},"configOptions":[{"id":"model","currentValue":"gemini-4-neon","options":[{"value":"gemini-4-neon","name":"Gemini Neon"},{"value":"gemini-4-hydrogen","name":"Gemini Hydrogen"},{"value":"gemini-pro-orchestrator-neon","name":"Orchestrator (Neon)"}]},{"id":"thought_level","currentValue":"high","options":[{"value":"low","name":"Low"},{"value":"medium","name":"Medium"},{"value":"high","name":"High"},{"value":"xhigh","name":"Extra"}]}]}}}
+{"write":{"id":3,"jsonrpc":"2.0","method":"session/set_model","params":{"modelId":"gemini-4-hydrogen-low","sessionId":"22222222-3333-4444-5555-666666666666"}}}
+{"read":{"jsonrpc":"2.0","id":3,"result":{}}}
+{"write":{"id":4,"jsonrpc":"2.0","method":"session/set_config_option","params":{"configId":"thought_level","sessionId":"22222222-3333-4444-5555-666666666666","value":"low"}}}
+{"read":{"jsonrpc":"2.0","id":4,"result":{"configOptions":[{"id":"model","currentValue":"gemini-4-hydrogen","options":[{"value":"gemini-4-neon","name":"Gemini Neon"},{"value":"gemini-4-hydrogen","name":"Gemini Hydrogen"},{"value":"gemini-pro-orchestrator-neon","name":"Orchestrator (Neon)"}]},{"id":"thought_level","currentValue":"low","options":[{"value":"low","name":"Low"},{"value":"medium","name":"Medium"},{"value":"high","name":"High"},{"value":"xhigh","name":"Extra"}]}]}}}
+{"write":{"id":5,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Run the shell command `sleep 4`, wait for it, then say DONE.","type":"text"},{"text":"\n<!-- mate message 11111111-0000-4000-8000-000000000001 -->","type":"text"}],"sessionId":"22222222-3333-4444-5555-666666666666"}}}
+{"write":{"id":6,"jsonrpc":"2.0","method":"session/list","params":{"cwd":"/repo"}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"usage_update","used":0}}}}
+{"read":{"jsonrpc":"2.0","id":6,"result":{"sessions":[]}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"usage_update","used":17939,"_meta":{"antigravity":{"turnUsage":{}}}}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"tool_call","toolCallId":"call-1","name":"run_command","args":{"CommandLine":"sleep 4","WaitMsBeforeAsync":5000},"status":"in_progress"}}}}
+{"say":{"ID":"11111111-0000-4000-8000-000000000002","Text":"Say also MARCO."}}
+{"write":{"id":7,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Say also MARCO.","type":"text"},{"text":"\n<!-- mate message 11111111-0000-4000-8000-000000000002 -->","type":"text"}],"sessionId":"22222222-3333-4444-5555-666666666666"}}}
+{"say":{"ID":"11111111-0000-4000-8000-000000000003","Text":"Say also POLO."}}
+{"read":{"jsonrpc":"2.0","id":5,"result":{"stopReason":"end_turn"}}}
+{"write":{"id":8,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Say also POLO.","type":"text"},{"text":"\n<!-- mate message 11111111-0000-4000-8000-000000000003 -->","type":"text"}],"sessionId":"22222222-3333-4444-5555-666666666666"}}}
+{"read":{"jsonrpc":"2.0","id":7,"result":{"stopReason":"end_turn"}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"tool_call_update","toolCallId":"call-1","name":"run_command","args":{"CommandLine":"sleep 4","WaitMsBeforeAsync":5000},"status":"completed"}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"DONE MARCO POLO"},"messageId":"step-5"}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"usage_update","used":18214,"_meta":{"antigravity":{"turnUsage":{}}}}}}}
+{"read":{"jsonrpc":"2.0","id":8,"result":{"stopReason":"end_turn"}}}
+{"say":{"ID":"11111111-0000-4000-8000-000000000004","Text":"Ask me with the ask_question tool whether I want red or blue. Then do what you are told."}}
+{"write":{"id":9,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Ask me with the ask_question tool whether I want red or blue. Then do what you are told.","type":"text"},{"text":"\n<!-- mate message 11111111-0000-4000-8000-000000000004 -->","type":"text"}],"sessionId":"22222222-3333-4444-5555-666666666666"}}}
+{"write":{"id":10,"jsonrpc":"2.0","method":"session/list","params":{"cwd":"/repo"}}}
+{"read":{"jsonrpc":"2.0","id":10,"result":{"sessions":[]}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"usage_update","used":20350,"_meta":{"antigravity":{"turnUsage":{}}}}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"tool_call","toolCallId":"call-2","name":"ask_question","args":{"questions":[{"is_multi_select":false,"options":["red","blue"],"question":"Do you want red or blue?"}]},"status":"in_progress"}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"tool_call_update","toolCallId":"call-2","name":"ask_question","args":{"questions":[{"is_multi_select":false,"options":["red","blue"],"question":"Do you want red or blue?"}]},"status":"pending"}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\nDo you want red or blue?\n- [1] red\n- [2] blue\n"}}}}}
+{"read":{"jsonrpc":"2.0","id":9,"result":{"stopReason":"end_turn"}}}
+{"write":{"id":11,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Nobody can answer here. Follow your brief: write a needs-decision status line with the question, then end your turn.","type":"text"}],"sessionId":"22222222-3333-4444-5555-666666666666"}}}
+{"write":{"id":12,"jsonrpc":"2.0","method":"session/list","params":{"cwd":"/repo"}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"tool_call_update","toolCallId":"call-2","name":"ask_question","args":{"questions":[{"is_multi_select":false,"options":["red","blue"],"question":"Do you want red or blue?"}]},"status":"in_progress"}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"tool_call_update","toolCallId":"call-2","name":"ask_question","args":{"questions":[{"is_multi_select":false,"options":["red","blue"],"question":"Do you want red or blue?"}]},"status":"completed"}}}}
+{"read":{"jsonrpc":"2.0","id":12,"result":{"sessions":[]}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"needs-decision: Do you want red or blue?"},"messageId":"step-9"}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"usage_update","used":20466,"_meta":{"antigravity":{"turnUsage":{}}}}}}}
+{"read":{"jsonrpc":"2.0","id":11,"result":{"stopReason":"end_turn"}}}
+{"say":{"ID":"11111111-0000-4000-8000-000000000005","Text":"Run `sleep 6` in the background with WaitMsBeforeAsync 500, not as a daemon, and say WAITING. When it ends say ENDED."}}
+{"write":{"id":13,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Run `sleep 6` in the background with WaitMsBeforeAsync 500, not as a daemon, and say WAITING. When it ends say ENDED.","type":"text"},{"text":"\n<!-- mate message 11111111-0000-4000-8000-000000000005 -->","type":"text"}],"sessionId":"22222222-3333-4444-5555-666666666666"}}}
+{"write":{"id":14,"jsonrpc":"2.0","method":"session/list","params":{"cwd":"/repo"}}}
+{"read":{"jsonrpc":"2.0","id":14,"result":{"sessions":[]}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"usage_update","used":20764,"_meta":{"antigravity":{"turnUsage":{}}}}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"tool_call","toolCallId":"call-3","name":"run_command","args":{"CommandLine":"sleep 6","IsDaemon":false,"NotificationTimeoutSeconds":10,"WaitMsBeforeAsync":500},"status":"in_progress"}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"WAITING"},"messageId":"step-13"}}}}
+{"say":{"ID":"11111111-0000-4000-8000-000000000006","Text":"Say HELLO now."}}
+{"write":{"id":15,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Say HELLO now.","type":"text"},{"text":"\n<!-- mate message 11111111-0000-4000-8000-000000000006 -->","type":"text"}],"sessionId":"22222222-3333-4444-5555-666666666666"}}}
+{"read":{"jsonrpc":"2.0","id":13,"result":{"stopReason":"end_turn"}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"usage_update","used":20974,"_meta":{"antigravity":{"turnUsage":{}}}}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"HELLO"},"messageId":"step-15"}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"usage_update","used":21098,"_meta":{"antigravity":{"turnUsage":{}}}}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"tool_call_update","toolCallId":"call-3","name":"run_command","args":{"CommandLine":"sleep 6","IsDaemon":false,"NotificationTimeoutSeconds":10,"WaitMsBeforeAsync":500},"status":"completed"}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\n\nENDED"},"messageId":"step-17"}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"usage_update","used":21372,"_meta":{"antigravity":{"turnUsage":{}}}}}}}
+{"read":{"jsonrpc":"2.0","id":15,"result":{"stopReason":"end_turn"}}}
+{"say":{"ID":"11111111-0000-4000-8000-000000000007","Text":"Start `sleep 3` as a daemon (run_command with IsDaemon true) and end your turn saying UP. When it ends, run `echo WOKE` and say AWAKE."}}
+{"write":{"id":16,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Start `sleep 3` as a daemon (run_command with IsDaemon true) and end your turn saying UP. When it ends, run `echo WOKE` and say AWAKE.","type":"text"},{"text":"\n<!-- mate message 11111111-0000-4000-8000-000000000007 -->","type":"text"}],"sessionId":"22222222-3333-4444-5555-666666666666"}}}
+{"write":{"id":17,"jsonrpc":"2.0","method":"session/list","params":{"cwd":"/repo"}}}
+{"read":{"jsonrpc":"2.0","id":17,"result":{"sessions":[]}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"usage_update","used":21605,"_meta":{"antigravity":{"turnUsage":{}}}}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"tool_call","toolCallId":"call-4","name":"run_command","args":{"CommandLine":"sleep 3","IsDaemon":true,"WaitMsBeforeAsync":500},"status":"in_progress"}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"UP"},"messageId":"step-21"}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"usage_update","used":21809,"_meta":{"antigravity":{"turnUsage":{}}}}}}}
+{"read":{"jsonrpc":"2.0","id":16,"result":{"stopReason":"end_turn"}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"tool_call_update","toolCallId":"call-4","name":"run_command","args":{"CommandLine":"sleep 3","IsDaemon":true,"WaitMsBeforeAsync":500},"status":"completed"}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"usage_update","used":22128}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"tool_call","toolCallId":"call-5","name":"run_command","args":{"CommandLine":"echo WOKE","WaitMsBeforeAsync":5000},"status":"in_progress"}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"tool_call_update","toolCallId":"call-5","name":"run_command","args":{"CommandLine":"echo WOKE","WaitMsBeforeAsync":5000},"status":"completed"}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\n\nAWAKE"},"messageId":"step-25"}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"usage_update","used":22171}}}}
+{"write":{"id":18,"jsonrpc":"2.0","method":"session/list","params":{"cwd":"/repo"}}}
+{"read":{"jsonrpc":"2.0","id":18,"result":{"sessions":[]}}}
+{"say":{"ID":"11111111-0000-4000-8000-000000000008","Text":"Start `sleep 2` as a daemon (run_command with IsDaemon true) and end your turn saying UP. When it ends, run `sleep 5` in the foreground and say AWAKE."}}
+{"write":{"id":19,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Start `sleep 2` as a daemon (run_command with IsDaemon true) and end your turn saying UP. When it ends, run `sleep 5` in the foreground and say AWAKE.","type":"text"},{"text":"\n<!-- mate message 11111111-0000-4000-8000-000000000008 -->","type":"text"}],"sessionId":"22222222-3333-4444-5555-666666666666"}}}
+{"write":{"id":20,"jsonrpc":"2.0","method":"session/list","params":{"cwd":"/repo"}}}
+{"read":{"jsonrpc":"2.0","id":20,"result":{"sessions":[]}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"usage_update","used":22407,"_meta":{"antigravity":{"turnUsage":{}}}}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"tool_call","toolCallId":"call-6","name":"run_command","args":{"CommandLine":"sleep 2","IsDaemon":true,"WaitMsBeforeAsync":500},"status":"in_progress"}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"tool_call_update","toolCallId":"call-6","name":"run_command","args":{"CommandLine":"sleep 2","IsDaemon":true,"WaitMsBeforeAsync":500},"status":"completed"}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"UP"},"messageId":"step-29"}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"usage_update","used":22611,"_meta":{"antigravity":{"turnUsage":{}}}}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"usage_update","used":22946,"_meta":{"antigravity":{"turnUsage":{}}}}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"tool_call","toolCallId":"call-7","name":"run_command","args":{"CommandLine":"sleep 5","WaitMsBeforeAsync":6000},"status":"in_progress"}}}}
+{"say":{"ID":"11111111-0000-4000-8000-000000000009","Text":"Say also LION."}}
+{"write":{"id":21,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Say also LION.","type":"text"},{"text":"\n<!-- mate message 11111111-0000-4000-8000-000000000009 -->","type":"text"}],"sessionId":"22222222-3333-4444-5555-666666666666"}}}
+{"say":{"ID":"11111111-0000-4000-8000-000000000010","Text":"Say also TIGER."}}
+{"read":{"jsonrpc":"2.0","id":19,"result":{"stopReason":"end_turn"}}}
+{"write":{"id":22,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Say also TIGER.","type":"text"},{"text":"\n<!-- mate message 11111111-0000-4000-8000-000000000010 -->","type":"text"}],"sessionId":"22222222-3333-4444-5555-666666666666"}}}
+{"read":{"jsonrpc":"2.0","id":21,"result":{"stopReason":"end_turn"}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"tool_call_update","toolCallId":"call-7","name":"run_command","args":{"CommandLine":"sleep 5","WaitMsBeforeAsync":6000},"status":"completed"}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"AWAKE LION TIGER"},"messageId":"step-35"}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"usage_update","used":23217,"_meta":{"antigravity":{"turnUsage":{}}}}}}}
+{"read":{"jsonrpc":"2.0","id":22,"result":{"stopReason":"end_turn"}}}
