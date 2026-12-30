@@ -307,7 +307,10 @@ Crew's row instead of the Mate's). What differs:
 
 | Case | What the core does |
 | -- | -- |
-| Anyone stops, halts or relaunches the Crew, from a shell too | Leaves it alone: they hold `crews/<c>.stop.lock` until its meta is right, and the core takes that lock itself before it restarts a host. |
+| Anyone spawns, stops, halts or relaunches the Crew, from a shell too | Leaves it alone: they hold `crews/<c>.stop.lock` until its meta is right, and the core takes that lock itself before it restarts a host. |
+| A stop was killed, or its teardown failed, after the agent had ended | Nothing: the meta records no agent by then. `mate crew stop` again finishes it. |
+| A spawn was killed while it waited for the agent | Starts the Crew, or leaves the host that runs: the Crew was recorded. `mate crew stop` ends it. |
+| The Crew's last status line waits for somebody | Starts the host again, and tells the agent to go on waiting. |
 | The Crew is closed, or its meta records no agent | Nothing. |
 | A Crew in a Herdr pane | Nothing: Herdr reports it, and nothing starts it again by itself. |
 
