@@ -410,15 +410,75 @@ func haltDirectCrew(ctx context.Context, w *store.Workspace, project, crew strin
 			return nil, running, err
 		}
 	}
-	if _, err := crewhost.End(ctx, w.CrewDir(project, crew), crewStopWait); err != nil {
+	if _, err := endDirectCrew(ctx, w, project, crew, meta); err != nil {
 		return nil, false, err
 	}
-	if store.CrewRecorded(meta) {
-		if err := w.WriteCrewMeta(project, crew, haltedCrewMeta(meta)); err != nil {
-			return nil, false, err
+	return untakenLines(w, project, crew), false, nil
+}
+
+// endDirectCrew ends what runs or is left of an open direct crew and says so
+// in its meta. live is true when an agent ran. The caller holds the crew's
+// stop lock.
+func endDirectCrew(ctx context.Context, w *store.Workspace, project, crew string, meta map[string]string) (live bool, err error) {
+	recorded := store.CrewRecorded(meta)
+	if recorded {
+		meta[MetaSessionID] = CrewHostSession(ctx, w, project, crew, meta)
+	}
+	ended, err := crewhost.End(ctx, w.CrewDir(project, crew), crewStopWait)
+	if err != nil {
+		return false, err
+	}
+	if recorded {
+		err = w.WriteCrewMeta(project, crew, haltedCrewMeta(meta))
+	}
+	return ended.Live, err
+}
+
+// holdDirectCrews ends what runs of a project's open direct crews after each
+// was stopped once: a relaunch that waited for that stop has started an agent
+// since. Their stop locks are held until release, so that one which waits now
+// finds the project gone. again are the crews of which an agent ran.
+func holdDirectCrews(ctx context.Context, w *store.Workspace, project string) (again []StoppedAgent, release func(), err error) {
+	var held []func()
+	release = func() {
+		for _, unlock := range held {
+			unlock()
 		}
 	}
-	return untakenLines(w, project, crew), false, nil
+	// In the order of their ids, so two removals do not wait for each other.
+	ids, err := w.CrewIDs(project)
+	if err != nil {
+		return nil, release, err
+	}
+	for _, id := range ids {
+		failed := func(err error) ([]StoppedAgent, func(), error) {
+			return again, release, fmt.Errorf("crew %s: %w", id, err)
+		}
+		meta, err := w.ReadCrewMeta(project, id)
+		if err != nil {
+			return failed(err)
+		}
+		if !store.CrewDirect(meta) || crewstate.State(meta[MetaState]).Closed() {
+			continue
+		}
+		unlock, err := w.LockCrewStop(ctx, project, id)
+		if err != nil {
+			return failed(err)
+		}
+		held = append(held, unlock)
+		if meta, err = w.ReadCrewMeta(project, id); err != nil {
+			return failed(err)
+		}
+		live, err := endDirectCrew(ctx, w, project, id, meta)
+		if err != nil {
+			return failed(err)
+		}
+		if live {
+			again = append(again, StoppedAgent{Crew: id, Stop: StopResult{Project: project, Agent: meta[MetaAgent],
+				State: meta[MetaState], Confirmed: true, Direct: true, Untaken: untakenLines(w, project, id)}})
+		}
+	}
+	return again, release, nil
 }
 
 // closeCrewHost ends what a host of the crew left, if any, and drops the

@@ -53,7 +53,8 @@ type StoppedAgent struct {
 type RemoveProjectResult struct {
 	Project string
 	// Stopped is every agent that was stopped or had its run meta cleared,
-	// crews first, the Mate last.
+	// crews first, then the Mate, then each direct crew that somebody had
+	// started again meanwhile.
 	Stopped []StoppedAgent
 	// Failed names every agent that could not be stopped, as `crew <id>` or
 	// `mate`, with the reason. When it is not empty the project is still
@@ -180,11 +181,19 @@ func RemoveProject(ctx context.Context, w *store.Workspace, deps Deps, project s
 		}
 	}
 
+	if len(out.Failed) == 0 {
+		progress("unregistering " + project)
+		again, release, err := holdDirectCrews(ctx, w, project)
+		defer release()
+		out.Stopped = append(out.Stopped, again...)
+		if err != nil {
+			out.Failed = append(out.Failed, err.Error())
+		}
+	}
 	if len(out.Failed) > 0 {
 		return out, fmt.Errorf("project remove %s: not removed, still registered; could not stop %s",
 			project, strings.Join(out.Failed, "; "))
 	}
-	progress("unregistering " + project)
 	if err := w.RemoveProject(project); err != nil {
 		return out, fmt.Errorf("project remove %s: %w", project, err)
 	}

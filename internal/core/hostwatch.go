@@ -297,6 +297,9 @@ func (h *hostWatch) checkOne(ctx context.Context, project, pid string) {
 	case !item.Resumed:
 		resumed = "started a fresh session"
 	}
+	if item.Warning != "" {
+		resumed += "; it " + item.Warning
+	}
 	h.say(fmt.Sprintf("%s: host pid %s died; started again (%d of %d in %dm), %s", h.of.name(project), pid,
 		len(h.limits[0].left(m.restarts, now)), h.limits[0].restarts, int(h.limits[0].within/time.Minute), resumed))
 }

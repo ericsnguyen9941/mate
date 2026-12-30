@@ -364,6 +364,55 @@ func TestRelaunchDirectCrewStillNamesAnInputNoAgentRead(t *testing.T) {
 	}
 }
 
+// Whoever asked for a fresh session that did not come up asks again: no other
+// start gives the crew that request too.
+func TestAFailedFreshRelaunchTakesItsRequestBack(t *testing.T) {
+	d := newDirectCrews(t)
+	d.spawn(t)
+	input := d.w.CrewSessionInput("shop", "k3", 2)
+	fresh := spawn.RelaunchOptions{Fresh: &spawn.FreshSession{Message: "fix the header"}}
+	d.Set(crewtest.NoStart)
+	if res, err := spawn.RelaunchCrew(context.Background(), d.w, d.deps, "shop", "k3", "", fresh); err == nil {
+		t.Fatalf("RelaunchCrew = %+v, with an agent that does not start", res)
+	}
+	if _, err := os.Stat(input); !os.IsNotExist(err) {
+		t.Errorf("%s stays: %v", input, err)
+	}
+	d.Unset(crewtest.NoStart)
+	d.relaunch(t, spawn.RelaunchOptions{Resume: true})
+	d.relaunch(t, fresh)
+	named := 0
+	for _, line := range d.Told() {
+		if strings.Contains(line, input) {
+			named++
+		}
+	}
+	if named != 1 {
+		t.Errorf("the request was given %d times: %q", named, d.Told())
+	}
+}
+
+// An agent that runs may still take the request, though mate could not write
+// down that it does.
+func TestAFreshRelaunchThatIsNotRecordedLeavesItsRequest(t *testing.T) {
+	d := newDirectCrews(t)
+	d.spawn(t)
+	d.Set(crewtest.Deaf)
+	d.deps.CrewHostTimeout = 2 * time.Second
+	d.OnStart(func(string) {
+		if err := errors.Join(os.Remove(d.w.CrewMeta("shop", "k3")), os.Mkdir(d.w.CrewMeta("shop", "k3"), 0o700)); err != nil {
+			t.Error(err)
+		}
+	})
+	_, err := spawn.RelaunchCrew(context.Background(), d.w, d.deps, "shop", "k3", "", spawn.RelaunchOptions{Fresh: &spawn.FreshSession{Message: "fix the header"}})
+	if err == nil || !d.alive(t) {
+		t.Fatalf("err = %v, alive = %v", err, d.alive(t))
+	}
+	if _, err := os.Stat(d.w.CrewSessionInput("shop", "k3", 2)); err != nil {
+		t.Error(err)
+	}
+}
+
 // A conversation that is gone shows as a host that ends. The crew gets one
 // fresh session and is told.
 func TestRelaunchDirectCrewGoesFreshWhenTheSessionIsGone(t *testing.T) {
@@ -822,12 +871,147 @@ func TestALostCrewThatWaitsGoesOnWaiting(t *testing.T) {
 	if _, err := d.say(context.Background(), "A"); err != nil {
 		t.Fatal(err)
 	}
-	if got := reopened(); strings.Contains(got, wait) || !strings.Contains(got, "Start now") {
+	if got := reopened(); strings.Contains(got, wait) || !strings.Contains(got, "Go on where you were") {
 		t.Errorf("answered: %q", got)
 	}
 	status("needs-decision: A or B\nworking: A\n")
 	if got := reopened(); strings.Contains(got, wait) {
 		t.Errorf("at work: %q", got)
+	}
+}
+
+// A crew in its second session was asked something the brief does not say.
+// Codex took the brief, named as an order in that same conversation, for one
+// that replaces the Mate's message, and reported the work done.
+func TestALostCrewGoesOnWithWhatItWasAskedLast(t *testing.T) {
+	const same, gone, unseen = "This is the same conversation", "your earlier conversation is not available", "no session of yours has seen it"
+	setup := func(t *testing.T) (d *directCrews, input, brief string, reopened func() string) {
+		d = newDirectCrews(t)
+		d.spawn(t)
+		return d, d.w.CrewSessionInput("shop", "k3", 2), d.w.CrewBrief("shop", "k3"), func() string {
+			t.Helper()
+			d.Kill(d.dir)
+			d.relaunch(t, spawn.RelaunchOptions{Resume: true, Lost: true})
+			told := d.Told()
+			return told[len(told)-1]
+		}
+	}
+	fresh := spawn.RelaunchOptions{Fresh: &spawn.FreshSession{Message: "fix the header"}}
+	t.Run("the same conversation", func(t *testing.T) {
+		d, _, brief, reopened := setup(t)
+		d.relaunch(t, fresh)
+		got := reopened()
+		if !strings.Contains(got, same) || !strings.Contains(got, "the last message included") || !strings.Contains(got, brief) {
+			t.Errorf("told %q", got)
+		}
+		if strings.Contains(got, "follow") || strings.Contains(got, "Start now") {
+			t.Errorf("an order: %q", got)
+		}
+	})
+	t.Run("the input not read", func(t *testing.T) {
+		d, input, _, reopened := setup(t)
+		d.Set(crewtest.Deaf)
+		patient := d.deps.CrewHostTimeout
+		d.deps.CrewHostTimeout = 2 * time.Second
+		d.relaunch(t, fresh)
+		d.Unset(crewtest.Deaf)
+		d.deps.CrewHostTimeout = patient
+		got := reopened()
+		if !strings.Contains(got, same) || !strings.Contains(got, "Read and follow "+input) || !strings.Contains(got, unseen) || strings.Contains(got, "follow the brief") {
+			t.Errorf("told %q", got)
+		}
+	})
+	t.Run("the brief not read", func(t *testing.T) {
+		d := newDirectCrews(t)
+		d.Set(crewtest.Deaf)
+		patient := d.deps.CrewHostTimeout
+		d.deps.CrewHostTimeout = 2 * time.Second
+		d.spawn(t)
+		d.Unset(crewtest.Deaf)
+		d.deps.CrewHostTimeout = patient
+		d.Kill(d.dir)
+		d.relaunch(t, spawn.RelaunchOptions{Resume: true, Lost: true})
+		if told := d.Told(); len(told) != 1 || told[0] != spawn.BriefPrompt(d.w.CrewBrief("shop", "k3")) {
+			t.Errorf("told %q", told)
+		}
+	})
+	t.Run("the conversation gone", func(t *testing.T) {
+		d, input, brief, reopened := setup(t)
+		d.relaunch(t, fresh)
+		d.Set(crewtest.NoResume)
+		got := reopened()
+		if !strings.Contains(got, gone) || !strings.Contains(got, "follow the brief at "+brief) || !strings.Contains(got, "Read and follow "+input) || strings.Contains(got, same) || strings.Contains(got, unseen) {
+			t.Errorf("told %q", got)
+		}
+	})
+	t.Run("the conversation gone of one that waits", func(t *testing.T) {
+		d, input, _, reopened := setup(t)
+		d.relaunch(t, fresh)
+		if err := os.WriteFile(d.w.CrewStatus("shop", "k3"), []byte("needs-decision: A or B\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		d.Set(crewtest.NoResume)
+		if got := reopened(); !strings.Contains(got, gone) || !strings.Contains(got, input) || !strings.Contains(got, "Keep waiting") || strings.Contains(got, "Start now") {
+			t.Errorf("told %q", got)
+		}
+	})
+	t.Run("an earlier crew's input", func(t *testing.T) {
+		d, input, _, reopened := setup(t)
+		if err := os.WriteFile(input, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		before := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+		if err := os.Chtimes(input, before, before); err != nil {
+			t.Fatal(err)
+		}
+		d.relaunch(t, spawn.RelaunchOptions{})
+		d.Set(crewtest.NoResume)
+		if got := reopened(); !strings.Contains(got, gone) || strings.Contains(got, input) {
+			t.Errorf("told %q", got)
+		}
+	})
+}
+
+// The agent took the answer, and the mate that gave it died before it wrote
+// that down.
+func TestALostCrewWhoseAnswerWasNotLoggedDoesNotWait(t *testing.T) {
+	d := newDirectCrews(t)
+	d.spawn(t)
+	crewtest.AwaitStatus(t, d.dir, crewhost.StatusIdle)
+	if err := os.WriteFile(d.w.CrewStatus("shop", "k3"), []byte("needs-decision: A or B\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	id := crewhost.NewID()
+	unlogged := func(at time.Time) {
+		t.Helper()
+		if err := d.w.WithCrewSay("shop", "k3", func(_ []store.CrewSayAttempt, save func([]store.CrewSayAttempt) error) error {
+			return save([]store.CrewSayAttempt{{ID: id, Text: "take A", Source: store.SourceMate, At: at}})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reopened := func() string {
+		t.Helper()
+		d.Kill(d.dir)
+		d.relaunch(t, spawn.RelaunchOptions{Resume: true, Lost: true})
+		told := d.Told()
+		return told[len(told)-1]
+	}
+	const wait = "Keep waiting for the answer"
+	// One from before the question answers nothing.
+	unlogged(time.Now().Add(-time.Hour))
+	if got := reopened(); !strings.Contains(got, wait) {
+		t.Errorf("told %q", got)
+	}
+	unlogged(time.Now())
+	if _, err := crewhost.Dial(d.dir).Say(context.Background(), id, "take A", crewtest.Patience); err != nil {
+		t.Fatal(err)
+	}
+	if got := reopened(); strings.Contains(got, wait) || !strings.Contains(got, "Go on where you were") {
+		t.Errorf("answered: %q", got)
+	}
+	if said, err := d.say(context.Background(), "take A"); err != nil || !said.Again || d.told("take A") != 1 {
+		t.Errorf("sent again: %+v, %v; told %q", said, err, d.Told())
 	}
 }
 
@@ -987,6 +1171,74 @@ func TestRemoveProjectEndsItsDirectCrews(t *testing.T) {
 		}
 		if err != nil || !res.Removed || d.alive(t) || len(res.Stopped) != 1 || res.Stopped[0].Cleared {
 			t.Errorf("RemoveProject = %+v, %v; alive %v", res, err, d.alive(t))
+		}
+	})
+	t.Run("started again by hand since", func(t *testing.T) {
+		d := newDirectCrews(t)
+		d.spawn(t)
+		d.Kill(d.dir)
+		res, err := spawn.RemoveProject(context.Background(), d.w, d.deps, "shop", spawn.RemoveProjectOptions{
+			Progress: func(step string) {
+				if step == "unregistering shop" {
+					d.relaunch(t, spawn.RelaunchOptions{Resume: true})
+					d.owe(t, "for later")
+				}
+			},
+		})
+		if err != nil || !res.Removed || d.alive(t) || len(res.Stopped) != 2 || !res.Stopped[0].Cleared || res.Stopped[1].Cleared {
+			t.Fatalf("RemoveProject = %+v, %v; alive %v", res, err, d.alive(t))
+		}
+		if line := res.Stopped[1].Stop.CrewLine("shop", "k3"); !strings.Contains(line, `(stopped); worktree and branch kept; state spawned; 1 line(s) its agent never took: "for later"`) {
+			t.Errorf("said %q", line)
+		}
+		if meta := d.meta(t); store.CrewRecorded(meta) || meta[spawn.MetaState] != spawn.CrewStateSpawned || meta[spawn.MetaSessionID] != session(1) {
+			t.Errorf("meta = %v", meta)
+		}
+	})
+	t.Run("a relaunch waits for its end", func(t *testing.T) {
+		d := newDirectCrews(t)
+		d.spawn(t)
+		crewtest.Spawn(t, d.w, d.deps, "shop", "k4", claude.KindClaude)
+		d.Kill(d.dir)
+		d.Kill(d.w.CrewDir("shop", "k4"))
+		here, err := store.Open(d.w.Root())
+		if err != nil {
+			t.Fatal(err)
+		}
+		// k4 holds the removal up once it is done with k3.
+		var unlock func()
+		looks, over := make(chan struct{}), make(chan error, 1)
+		go func() {
+			_, err := spawn.RemoveProject(context.Background(), d.w, d.deps, "shop", spawn.RemoveProjectOptions{
+				Progress: func(step string) {
+					if step == "unregistering shop" {
+						var err error
+						if unlock, err = d.w.LockCrewStop(context.Background(), "shop", "k4"); err != nil {
+							t.Error(err)
+						}
+						close(looks)
+					}
+				},
+			})
+			over <- err
+		}()
+		<-looks
+		crewtest.Eventually(t, "the removal holds k3", func() bool {
+			held, err := d.w.CrewStopping("shop", "k3")
+			return err == nil && held
+		})
+		relaunched := make(chan error, 1)
+		go func() {
+			_, err := spawn.RelaunchCrew(context.Background(), here, d.deps, "shop", "k3", "")
+			relaunched <- err
+		}()
+		time.Sleep(200 * time.Millisecond) // it waits by now
+		unlock()
+		if err := <-over; err != nil {
+			t.Errorf("RemoveProject: %v", err)
+		}
+		if err := <-relaunched; !errors.Is(err, store.ErrNoProject) || d.alive(t) || len(d.Starts()) != 2 {
+			t.Errorf("RelaunchCrew: %v; %d hosts", err, len(d.Starts()))
 		}
 	})
 	t.Run("halted with a line owed", func(t *testing.T) {

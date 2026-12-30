@@ -112,6 +112,23 @@ func TestHostWatchRestartsAHostFoundDeadTwiceInARow(t *testing.T) {
 	}
 }
 
+func TestHostWatchSaysWhatARestartMayHaveLost(t *testing.T) {
+	w := shopWorkspace(t)
+	recordHost(t, w, "shop", 100)
+	f, h := newFakeHosts(t, w)
+	restart := h.restart
+	h.restart = func(ctx context.Context, project, pid string) (recovery.Item, bool) {
+		it, acted := restart(ctx, project, pid)
+		it.Warning = "may have missed a line"
+		return it, acted
+	}
+	h.check(context.Background())
+	h.check(context.Background())
+	if !strings.Contains(f.log.String(), "resumed its session; it may have missed a line") {
+		t.Fatalf("log = %q", f.log.String())
+	}
+}
+
 // A stop drops the host from mate.meta (spawn.StopMate): a host whose
 // record went between the two looks is not started again, nor is one that
 // was never a host of its own, nor one a question could not reach.

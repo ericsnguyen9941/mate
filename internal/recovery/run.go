@@ -23,6 +23,9 @@ type Item struct {
 	// Note says why it did not when it was asked to.
 	Resumed bool
 	Note    string
+	// Warning is what else is to be known of a direct crew that came back,
+	// said of the crew.
+	Warning string
 	// Err is why the agent did not come back. It stays on the agent's row.
 	Err error
 }
@@ -256,7 +259,7 @@ func restart(ctx context.Context, ws *store.Workspace, deps spawn.Deps, it Item)
 		if errors.Is(err, spawn.ErrCrewNotLost) {
 			return it, false
 		}
-		it.Resumed, it.Note, it.Err = res.Resumed, res.ResumeNote, err
+		it.Resumed, it.Note, it.Warning, it.Err = res.Resumed, res.ResumeNote, res.RunnerNote, err
 		return it, true
 	}
 	// A host brought back opens its shell pane (CON-227) only where Herdr

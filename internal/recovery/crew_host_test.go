@@ -2,6 +2,9 @@ package recovery
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/nguyenngocanh94/mate/internal/crewhost"
@@ -92,6 +95,25 @@ func TestRestartCrewHostStartsOnlyTheHostFoundDead(t *testing.T) {
 	}
 	if _, acted := RestartCrewHost(ctx, w, d, "shop", "k3", pid, nil); acted || len(hosts.Starts()) != 2 {
 		t.Fatal("a stopped crew was started again")
+	}
+}
+
+// What the last host kept cannot be read: the crew comes back, and its item
+// says what it may lack.
+func TestRunSaysWhatADirectCrewMayHaveMissed(t *testing.T) {
+	t.Setenv(claude.ClaudeConfigDirEnv, "")
+	w := crewtest.Workspace(t, "shop")
+	fake := runtime.NewFake()
+	d := deps(t, fake, fake.Names)
+	hosts := crewtest.Play(t, &d, claude.KindClaude)
+	crewtest.Spawn(t, w, d, "shop", "k3", claude.KindClaude)
+	hosts.Kill(w.CrewDir("shop", "k3"))
+	if err := os.WriteFile(filepath.Join(w.CrewDir("shop", "k3"), crewhost.MessagesName), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res := Run(context.Background(), w, d, nil)
+	if len(res.Items) != 1 || res.Items[0].Err != nil || !strings.Contains(res.Items[0].Warning, "may have missed the first line of its last start") {
+		t.Fatalf("items = %+v", res.Items)
 	}
 }
 
