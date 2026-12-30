@@ -626,7 +626,13 @@ func spawnInWorktree(ctx context.Context, w *store.Workspace, deps Deps, saga *c
 	}
 	meta := spawnMeta(plan, relWorktree, started.sessionID, startedAt, started.launchedAt)
 	maps.Copy(meta, started.meta)
-	if err := w.WriteCrewMeta(plan.project, plan.crew, meta); err != nil {
+	write := w.WriteCrewMeta
+	if place != nil {
+		write = func(project, crew string, meta map[string]string) error {
+			return writeStartMeta(w, project, crew, meta)
+		}
+	}
+	if err := write(plan.project, plan.crew, meta); err != nil {
 		return CrewResult{}, err
 	}
 	return CrewResult{

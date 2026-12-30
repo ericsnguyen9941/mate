@@ -306,6 +306,11 @@ func RestartCrewHost(ctx context.Context, ws *store.Workspace, deps spawn.Deps, 
 		if err != nil || !store.CrewDirect(meta) || !store.CrewRecorded(meta) || meta[store.MetaCrewPID] != pid {
 			return false
 		}
+		// Asked for whatever holds recover.lock now holds up every other
+		// restart: a stop that has the crew may take its time.
+		if held, err := ws.CrewStopping(project, crew); err != nil || held {
+			return false
+		}
 		alive, asked := spawn.CrewHostAlive(ctx, ws, project, crew)
 		return asked && !alive
 	})

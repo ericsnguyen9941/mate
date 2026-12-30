@@ -75,6 +75,28 @@ type crewStopped struct {
 // name something that is gone.
 var runnerMetaKeys = []string{store.MetaCrewRunner, MetaAgent, MetaPane, MetaTab, MetaWorkspace, MetaSession, store.MetaCrewPID, store.MetaCrewSocket}
 
+// startMetaKeys are the keys a start of a crew writes.
+var startMetaKeys = append([]string{MetaSessionID, MetaTranscript, MetaSessions, MetaSessionStatusOffset, MetaStartedAt, MetaLaunchedAt, MetaResumed, MetaResumedFrom,
+	MetaState, MetaStoppedAt, MetaTeardown, MetaFailedReason}, runnerMetaKeys...)
+
+// writeStartMeta puts next's startMetaKeys into the crew's meta as it is now.
+// A direct crew is recorded before and after a start that may take a minute,
+// and others write to its meta meanwhile (the pull request watcher).
+func writeStartMeta(w *store.Workspace, project, crew string, next map[string]string) error {
+	meta, err := w.ReadCrewMeta(project, crew)
+	if err != nil {
+		return err
+	}
+	for _, key := range startMetaKeys {
+		if v, ok := next[key]; ok {
+			meta[key] = v
+		} else {
+			delete(meta, key)
+		}
+	}
+	return w.WriteCrewMeta(project, crew, meta)
+}
+
 // noPlaceError is a start that failed before there was anywhere to run the
 // agent. It says nothing about the harness session, so a relaunch that asked
 // to resume one does not give the conversation up over it.

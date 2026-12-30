@@ -560,7 +560,22 @@ func TestACrewWhoseRelaunchWasKilledIsRecordedInItsNewSession(t *testing.T) {
 	if meta := d.meta(t); meta[spawn.MetaSessionID] != session(2) || meta[spawn.MetaSessions] != "2" || meta["pid"] != strconv.Itoa(d.state(t).PID) {
 		t.Errorf("meta = %v", meta)
 	}
+	// What the host of that very pid says is so, whatever the start expected.
+	for pid, want := range map[string]string{d.meta(t)["pid"]: session(2), "1": session(1)} {
+		if err := d.w.UpdateCrewMeta("shop", "k3", map[string]string{spawn.MetaSessionID: session(1), "pid": pid}); err != nil {
+			t.Fatal(err)
+		}
+		if err := spawn.KeepCrewSession(ctx, d.w, "shop", "k3"); err != nil {
+			t.Fatal(err)
+		}
+		if got := d.meta(t)[spawn.MetaSessionID]; got != want {
+			t.Errorf("with pid %s recorded the session is %s, want %s", pid, got, want)
+		}
+	}
 	d.Kill(d.dir)
+	if err := d.w.UpdateCrewMeta("shop", "k3", map[string]string{spawn.MetaSessionID: session(2)}); err != nil {
+		t.Fatal(err)
+	}
 	if res := d.relaunch(t, spawn.RelaunchOptions{Resume: true}); res.SessionID != session(2) || res.Ordinal != 2 {
 		t.Errorf("result = %+v", res)
 	}
@@ -686,6 +701,132 @@ func TestRelaunchOfALostCrewLeavesOneThatIsNot(t *testing.T) {
 	}
 	if err := lost(); !errors.Is(err, spawn.ErrCrewNotLost) || d.alive(t) {
 		t.Fatalf("over a halted one: %v", err)
+	}
+	unlock, err := d.w.LockCrewStop(context.Background(), "shop", "k3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lost(); !errors.Is(err, spawn.ErrCrewNotLost) {
+		t.Fatalf("over one that is being stopped: %v", err)
+	}
+	unlock()
+	if _, err := spawn.StopCrew(context.Background(), d.w, d.deps, "shop", "k3", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := lost(); !errors.Is(err, spawn.ErrCrewNotLost) {
+		t.Fatalf("over a closed one: %v", err)
+	}
+}
+
+// A relaunch that waited while another process removed the project starts
+// nothing.
+func TestRelaunchThatWaitedLooksForItsProjectAgain(t *testing.T) {
+	d := newDirectCrews(t)
+	d.spawn(t)
+	d.Kill(d.dir)
+	unlock, err := d.w.LockCrewStop(context.Background(), "shop", "k3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	here, err := store.Open(d.w.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+	over := make(chan error, 1)
+	go func() {
+		_, err := spawn.RelaunchCrew(context.Background(), here, d.deps, "shop", "k3", "")
+		over <- err
+	}()
+	time.Sleep(200 * time.Millisecond) // it has looked once and waits
+	if err := d.w.RemoveProject("shop"); err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	if err := <-over; !errors.Is(err, store.ErrNoProject) || len(d.Starts()) != 1 {
+		t.Errorf("err = %v, %d hosts", err, len(d.Starts()))
+	}
+}
+
+// What others write to the meta while a start runs stays.
+func TestAStartKeepsWhatOthersWroteToTheMeta(t *testing.T) {
+	d := newDirectCrews(t)
+	note := func(value string) {
+		d.OnStart(func(string) {
+			if err := d.w.UpdateCrewMeta("shop", "k3", map[string]string{"pr_state": value}); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	note("open")
+	d.spawn(t)
+	if got := d.meta(t)["pr_state"]; got != "open" {
+		t.Errorf("pr_state = %q after the spawn", got)
+	}
+	note("merged")
+	d.relaunch(t, spawn.RelaunchOptions{Resume: true})
+	if got := d.meta(t)["pr_state"]; got != "merged" {
+		t.Errorf("pr_state = %q after the relaunch", got)
+	}
+	note("closed")
+	d.Set(crewtest.NoStart)
+	if _, err := spawn.RelaunchCrew(context.Background(), d.w, d.deps, "shop", "k3", ""); err == nil {
+		t.Fatal("the agent did not start and the relaunch did not fail")
+	}
+	if meta := d.meta(t); meta["pr_state"] != "closed" || meta[spawn.MetaSessionID] != session(1) || meta[spawn.MetaSessions] != "1" {
+		t.Errorf("meta after a relaunch that failed = %v", meta)
+	}
+}
+
+// A crew that asked and has no answer is not told to start when mate brings
+// it back.
+func TestALostCrewThatWaitsGoesOnWaiting(t *testing.T) {
+	d := newDirectCrews(t)
+	d.spawn(t)
+	status := func(lines string) {
+		t.Helper()
+		if err := os.WriteFile(d.w.CrewStatus("shop", "k3"), []byte(lines), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reopened := func() string {
+		t.Helper()
+		d.Kill(d.dir)
+		d.relaunch(t, spawn.RelaunchOptions{Resume: true, Lost: true})
+		told := d.Told()
+		return told[len(told)-1]
+	}
+	const wait = "Keep waiting for the answer"
+	status("working: x\nneeds-decision: A or B\n")
+	if got := reopened(); !strings.Contains(got, wait) || !strings.Contains(got, "needs-decision: A or B") || strings.Contains(got, "Start now") {
+		t.Errorf("told %q", got)
+	}
+	// Its conversation is lost, its question is not.
+	d.Set(crewtest.NoResume)
+	if got := reopened(); !strings.Contains(got, wait) || !strings.Contains(got, d.w.CrewBrief("shop", "k3")) {
+		t.Errorf("in a new session: %q", got)
+	}
+	d.Unset(crewtest.NoResume)
+	if got := reopened(); !strings.Contains(got, wait) {
+		t.Errorf("once more: %q", got)
+	}
+	// By hand it is to go on.
+	d.relaunch(t, spawn.RelaunchOptions{Resume: true})
+	if told := d.Told(); strings.Contains(told[len(told)-1], wait) {
+		t.Errorf("by hand: %q", told[len(told)-1])
+	}
+	status("pr-open: https://example.com/1\n")
+	if got := reopened(); !strings.Contains(got, wait) {
+		t.Errorf("with a pull request: %q", got)
+	}
+	if _, err := d.say(context.Background(), "A"); err != nil {
+		t.Fatal(err)
+	}
+	if got := reopened(); strings.Contains(got, wait) || !strings.Contains(got, "Start now") {
+		t.Errorf("answered: %q", got)
+	}
+	status("needs-decision: A or B\nworking: A\n")
+	if got := reopened(); strings.Contains(got, wait) {
+		t.Errorf("at work: %q", got)
 	}
 }
 

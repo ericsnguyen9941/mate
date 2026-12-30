@@ -308,40 +308,45 @@ func crewHostPID(meta map[string]string) string {
 }
 
 // KeepCrewSession records what a start of a direct crew did not see: the
-// session its agent opened after the wait for it was over, and the host of a
-// start that died itself. The host names the session only while it lives,
-// and its log is read from the end, so a crew that dies without this in its
-// meta may not find its conversation again.
+// session its agent opened after the wait for it was over, or another than
+// the start expected, and the host of a start that died itself. The host
+// names the session only while it lives, and its log is read from the end,
+// so a crew that dies without this in its meta may not find its conversation
+// again.
 func KeepCrewSession(ctx context.Context, w *store.Workspace, project, crew string) error {
-	missing := func() (map[string]string, bool) {
-		meta, err := w.ReadCrewMeta(project, crew)
-		return meta, err == nil && store.CrewDirect(meta) && store.CrewRecorded(meta) &&
-			(strings.TrimSpace(meta[MetaSessionID]) == "" || meta[store.MetaCrewPID] == "")
-	}
-	if _, ok := missing(); !ok {
-		return nil
-	}
 	ctx, cancel := context.WithTimeout(ctx, hostPingTimeout)
 	defer cancel()
+	lacks := func() (map[string]string, error) {
+		meta, err := w.ReadCrewMeta(project, crew)
+		if err != nil || !store.CrewDirect(meta) || !store.CrewRecorded(meta) {
+			return nil, err
+		}
+		s, err := crewhost.Dial(w.CrewDir(project, crew)).State(ctx)
+		if err != nil {
+			return nil, err
+		}
+		set := map[string]string{}
+		if pid := strconv.Itoa(s.PID); meta[store.MetaCrewPID] == "" {
+			set[store.MetaCrewPID] = pid
+		} else if meta[store.MetaCrewPID] != pid {
+			return nil, nil // the meta is of an earlier start; the next one is about to be
+		}
+		if s.SessionID != "" && s.SessionID != meta[MetaSessionID] {
+			set[MetaSessionID] = s.SessionID
+		}
+		return set, nil
+	}
+	if set, err := lacks(); err != nil || len(set) == 0 {
+		return err
+	}
 	unlock, err := w.LockCrewStop(ctx, project, crew)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	meta, ok := missing()
-	if !ok {
-		return nil
-	}
-	s, err := crewhost.Dial(w.CrewDir(project, crew)).State(ctx)
-	if err != nil {
+	set, err := lacks()
+	if err != nil || len(set) == 0 {
 		return err
-	}
-	set := map[string]string{store.MetaCrewPID: strconv.Itoa(s.PID)}
-	if s.SessionID != "" {
-		set[MetaSessionID] = s.SessionID
-	}
-	if set[store.MetaCrewPID] == meta[store.MetaCrewPID] && len(set) == 1 {
-		return nil // it has not opened one yet
 	}
 	return w.UpdateCrewMeta(project, crew, set)
 }
@@ -433,7 +438,10 @@ var ErrCrewNotLost = errors.New("the crew's agent is not lost")
 // checkLost refuses a relaunch over a direct crew that runs again, or that
 // was stopped meanwhile. The caller holds the crew's stop lock.
 func checkLost(ctx context.Context, w *store.Workspace, project, crew string, meta map[string]string) error {
-	if !store.CrewRecorded(meta) {
+	if _, ok := w.Project(project); !ok {
+		return fmt.Errorf("%w: project %s was removed", ErrCrewNotLost, project)
+	}
+	if !store.CrewRecorded(meta) || crewstate.State(meta[MetaState]).Closed() {
 		return fmt.Errorf("%w: crew %s/%s was stopped", ErrCrewNotLost, project, crew)
 	}
 	alive, err := hostRunner{w: w}.live(ctx, project, crew, meta)

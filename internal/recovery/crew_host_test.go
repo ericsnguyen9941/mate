@@ -73,6 +73,16 @@ func TestRestartCrewHostStartsOnlyTheHostFoundDead(t *testing.T) {
 	hosts.Kill(w.CrewDir("shop", "k3"))
 	left("the meta records another host", "1", nil)
 	left("somebody else holds the crew", pid, func() (func(), bool) { return nil, false })
+	unlock, err := w.LockCrewStop(ctx, "shop", "k3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	left("a stop of the crew takes its time", pid, nil)
+	// One that began after the last look.
+	if it, acted := restart(ctx, w, d, Item{Project: "shop", Crew: "k3"}); acted || len(hosts.Starts()) != 1 {
+		t.Fatalf("item = %+v, acted = %v", it, acted)
+	}
+	unlock()
 	it, acted := RestartCrewHost(ctx, w, d, "shop", "k3", pid, nil)
 	if !acted || it.Err != nil || !it.Resumed || len(hosts.Starts()) != 2 {
 		t.Fatalf("item = %+v, acted = %v", it, acted)
@@ -85,8 +95,7 @@ func TestRestartCrewHostStartsOnlyTheHostFoundDead(t *testing.T) {
 	}
 }
 
-// Whoever stops or restarts the crew holds its lock; recovery waits for that
-// and then has nothing to do.
+// Whoever stops or restarts the crew holds its lock, and sees to it.
 func TestRunLeavesADirectCrewSomebodyFasterStopped(t *testing.T) {
 	w := crewtest.Workspace(t, "shop")
 	meta := map[string]string{"runner": "direct", spawn.MetaAgent: "crew-k3", "pid": "1", spawn.MetaHarness: "claude", spawn.MetaState: spawn.CrewStateSpawned}

@@ -7,10 +7,12 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/nguyenngocanh94/mate/internal/box"
 	"github.com/nguyenngocanh94/mate/internal/brief"
 	"github.com/nguyenngocanh94/mate/internal/crewhost"
 	"github.com/nguyenngocanh94/mate/internal/crewstate"
@@ -90,8 +92,9 @@ type RelaunchOptions struct {
 	// (CON-73). It is a new conversation by definition, so Resume is
 	// ignored with it.
 	Fresh *FreshSession
-	// Lost starts a direct crew again only when its host is dead by the time
-	// it is this relaunch's turn, and is ErrCrewNotLost otherwise.
+	// Lost starts a direct crew again only when its host is dead and nobody
+	// else sees to it, and is ErrCrewNotLost otherwise. For a crew in a pane
+	// it changes nothing.
 	Lost bool
 }
 
@@ -151,13 +154,32 @@ func RelaunchCrew(ctx context.Context, w *store.Workspace, deps Deps, project, c
 		// Held from before the old agent is ended until the new one is in the
 		// meta: a relaunch beside this one waits, and the observer does not
 		// call the agent in between `runtime_lost`.
-		unlock, err := w.LockCrewStop(ctx, project, crew)
+		wait, cancel := context.WithCancel(ctx)
+		defer cancel()
+		if opt.Lost {
+			cancel() // whoever has the lock sees to the crew: one try
+		}
+		unlock, err := w.LockCrewStop(wait, project, crew)
+		if opt.Lost && errors.Is(err, context.Canceled) {
+			return RelaunchResult{}, fmt.Errorf("%w: crew %s/%s is being stopped or started", ErrCrewNotLost, project, crew)
+		}
 		if err != nil {
 			return RelaunchResult{}, err
 		}
 		defer unlock()
 		if meta, err = w.ReadCrewMeta(project, crew); err != nil {
 			return RelaunchResult{}, err
+		}
+		// The project may have been removed while this waited, by another
+		// process. A file that cannot be read says no such thing.
+		_ = w.LoadConfig()
+		if opt.Lost {
+			if err := checkLost(ctx, w, project, crew, meta); err != nil {
+				return RelaunchResult{}, err
+			}
+		}
+		if _, ok := w.Project(project); !ok {
+			return RelaunchResult{}, fmt.Errorf("%w: %s", store.ErrNoProject, project)
 		}
 	}
 	if len(meta) == 0 {
@@ -168,11 +190,6 @@ func RelaunchCrew(ctx context.Context, w *store.Workspace, deps Deps, project, c
 		return RelaunchResult{}, observability.NewError(observability.CodeStateConflict,
 			fmt.Sprintf("crew %s of %s is %s; a closed crew is not relaunched - spawn a new one if the task is not over",
 				crew, project, state))
-	}
-	if opt.Lost {
-		if err := checkLost(ctx, w, project, crew, meta); err != nil {
-			return RelaunchResult{}, err
-		}
 	}
 	return placeOf(w, deps, meta[store.MetaNode]).relaunch(ctx, project, crew, note, meta, opt)
 }
@@ -281,6 +298,22 @@ func (h thisMachine) relaunch(ctx context.Context, project, crew, note string, m
 		return RelaunchResult{}, err
 	}
 
+	place, err := runner.place(plan)
+	if err != nil {
+		return RelaunchResult{}, err
+	}
+	var untaken []string
+	waiting := ""
+	if store.CrewDirect(meta) {
+		// Read now: the launch to come replaces it.
+		if untaken, err = untakenInputs(w, project, crew, ordinal+1, inputPath); err != nil {
+			runnerNote = strings.TrimPrefix(runnerNote+"; may have missed the first line of its last start: "+oneLineErr(err), "; ")
+		}
+		if opt.Lost && len(untaken) == 0 {
+			waiting = waitingLine(w, project, crew, meta)
+		}
+	}
+
 	// record is the crew's meta with an agent that runs where run says.
 	// Everything that said where the old agent ran is replaced; the task,
 	// branch, worktree and repo are kept. `state=spawned` is not an override
@@ -309,7 +342,7 @@ func (h thisMachine) relaunch(ctx context.Context, project, crew, note string, m
 			next[MetaResumedFrom] = decision.SessionID
 		}
 		next[MetaSessions] = strconv.Itoa(ordinal)
-		if !decision.Resume {
+		if !decision.Resume && waiting == "" {
 			// A new conversation: a hand-back written before this byte belongs
 			// to the session that is gone, and the crew is not resting on it.
 			next[MetaSessionStatusOffset] = strconv.FormatInt(statusSize(w.CrewStatus(project, crew)), 10)
@@ -319,20 +352,26 @@ func (h thisMachine) relaunch(ctx context.Context, project, crew, note string, m
 		delete(next, MetaFailedReason)
 		return next
 	}
+	write := func(next map[string]string) error {
+		if place == nil {
+			return w.WriteCrewMeta(project, crew, next)
+		}
+		return writeStartMeta(w, project, crew, next)
+	}
 
 	// 3. The new agent.
-	place, err := runner.place(plan)
-	if err != nil {
-		return RelaunchResult{}, err
-	}
-	var untaken []string
-	if store.CrewDirect(meta) {
-		// Read now: the launch to come replaces it.
-		if untaken, err = untakenInputs(w, project, crew, ordinal+1, inputPath); err != nil {
-			runnerNote = strings.TrimPrefix(runnerNote+"; may have missed the first line of its last start: "+oneLineErr(err), "; ")
+	start := func() (crewStarted, error) {
+		var prompt string
+		switch {
+		case opt.Fresh != nil:
+			prompt = FreshSessionPrompt(inputPath, ordinal, note)
+		case waiting != "":
+			prompt = stillWaitingPrompt(briefPath, waiting, decision.Note)
+		case decision.Note != "":
+			prompt = resumeLostPrompt(briefPath, note, decision.Note)
+		default:
+			prompt = RelaunchPrompt(briefPath, note)
 		}
-	}
-	start := func(prompt string) (crewStarted, error) {
 		s := crewStart{plan: plan, prep: prep, launch: launch, prompt: withInputs(prompt, untaken), conversation: conversation(meta[MetaStartedAt], ordinal)}
 		if place != nil {
 			// As a spawn does: a mate that dies while it waits leaves the
@@ -341,26 +380,19 @@ func (h thisMachine) relaunch(ctx context.Context, project, crew, note string, m
 			if session == "" {
 				session = decision.SessionID
 			}
-			if err := w.WriteCrewMeta(project, crew, record(place, session, deps.now())); err != nil {
+			if err := write(record(place, session, deps.now())); err != nil {
 				return crewStarted{}, err
 			}
 		}
 		started, err := startCrewAgent(ctx, w, runner, s)
 		if err != nil && place != nil {
-			if werr := w.WriteCrewMeta(project, crew, meta); werr != nil {
+			if werr := write(meta); werr != nil {
 				err = errors.Join(err, werr)
 			}
 		}
 		return started, err
 	}
-	prompt := RelaunchPrompt(briefPath, note)
-	if decision.Note != "" {
-		prompt = resumeLostPrompt(briefPath, note, decision.Note)
-	}
-	if opt.Fresh != nil {
-		prompt = FreshSessionPrompt(inputPath, ordinal, note)
-	}
-	started, err := start(prompt)
+	started, err := start()
 	if err != nil {
 		var nowhere *noPlaceError
 		if !decision.Resume || ctx.Err() != nil || errors.As(err, &nowhere) {
@@ -383,7 +415,7 @@ func (h thisMachine) relaunch(ctx context.Context, project, crew, note string, m
 		if store.CrewDirect(meta) {
 			ordinal++ // its host tells one conversation from the next by it
 		}
-		if started, err = start(resumeLostPrompt(briefPath, note, decision.Note)); err != nil {
+		if started, err = start(); err != nil {
 			return RelaunchResult{}, err
 		}
 	}
@@ -415,7 +447,7 @@ func (h thisMachine) relaunch(ctx context.Context, project, crew, note string, m
 	result.Ordinal, result.InputPath = ordinal, inputPath
 
 	// 4. The meta, written last.
-	if err := w.WriteCrewMeta(project, crew, record(started.meta, result.SessionID, result.launchedAt)); err != nil {
+	if err := write(record(started.meta, result.SessionID, result.launchedAt)); err != nil {
 		return RelaunchResult{}, err
 	}
 	return result, nil
@@ -488,6 +520,52 @@ func resumeLostPrompt(briefPath, note, why string) string {
 	base := strings.TrimSuffix(RelaunchPrompt(briefPath, note), " Start now.")
 	return fmt.Sprintf("%s Note: %s; your earlier conversation is not available, so check the status file and the worktree for what is already done. Start now.",
 		base, strings.Join(strings.Fields(why), " "))
+}
+
+// stillWaitingPrompt is the first line of an agent started again by mate's
+// own hand for a crew that waits for somebody: line, its last status, asked
+// for an answer, and a start must not read as one. why, when not empty, is
+// why its conversation is gone.
+func stillWaitingPrompt(briefPath, line, why string) string {
+	gone := ""
+	if why != "" {
+		gone = fmt.Sprintf(" Note: %s; your earlier conversation is not available, so read the brief at %s, the status file and the worktree to know what is already done.",
+			strings.Join(strings.Fields(why), " "), briefPath)
+	}
+	return fmt.Sprintf("Your process ended and was started again.%s Keep waiting for the answer to your last status line: change nothing and do nothing until a message comes. That line is: %s",
+		gone, strings.Join(strings.Fields(line), " "))
+}
+
+// waitingLine is the status line on which the crew waits for somebody, empty
+// when it does not: when its last one asks for nothing, is an earlier
+// session's, or somebody has spoken to the crew since.
+func waitingLine(w *store.Workspace, project, crew string, meta map[string]string) string {
+	since, _ := strconv.ParseInt(strings.TrimSpace(meta[MetaSessionStatusOffset]), 10, 64)
+	lines, _, err := w.ReadStatus(project, crew, since)
+	if err != nil {
+		return ""
+	}
+	for _, l := range slices.Backward(lines) {
+		state := box.ParseStatus(l.Line).State
+		if state == box.StateUnknown {
+			continue
+		}
+		if state != box.StateNeedsDecision && state != box.StateWaitMate {
+			return ""
+		}
+		info, err := os.Stat(w.CrewStatus(project, crew))
+		if err != nil {
+			return ""
+		}
+		sent, _, err := w.ReadSent(project, 0)
+		if err != nil || slices.ContainsFunc(sent, func(e store.SentEntry) bool {
+			return e.Target == store.CrewTarget(crew) && !e.Time.Before(info.ModTime().Truncate(time.Second))
+		}) {
+			return ""
+		}
+		return l.Line
+	}
+	return ""
 }
 
 // crewResumeDecision is whether a relaunch can resume, and the note that says

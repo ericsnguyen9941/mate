@@ -1,8 +1,11 @@
 package core
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"testing"
 
@@ -63,5 +66,46 @@ func TestReplyAndPeekReachADirectCrew(t *testing.T) {
 	}
 	if len(rt.Calls) != 0 {
 		t.Errorf("Herdr was asked: %q", rt.Calls)
+	}
+}
+
+// brokenRelease cannot give a worktree back, or is killed at it.
+type brokenRelease struct {
+	spawn.Worktrees
+	killed bool
+}
+
+func (b brokenRelease) Release(context.Context, spawn.WorktreeLease, spawn.ReleaseParts) error {
+	if b.killed {
+		goruntime.Goexit()
+	}
+	return errors.New("git worktree remove: index.lock exists")
+}
+
+// A crew somebody was stopping stays stopped, even when the stop got no
+// further than its agent.
+func TestTheCoreLeavesACrewWhoseStopWasCutShort(t *testing.T) {
+	for _, killed := range []bool{false, true} {
+		w, deps, hosts, _ := directCrew(t)
+		broken := deps
+		broken.Worktrees = brokenRelease{spawn.GitWorktrees{}, killed}
+		over := make(chan struct{})
+		go func() {
+			defer close(over)
+			if _, err := spawn.StopCrew(context.Background(), w, broken, "shop", "k3", false); err == nil {
+				t.Error("the stop did not fail")
+			}
+		}()
+		<-over
+		e := New(Options{Workspace: w, Spawn: deps, Harnesses: testHarnesses, Stderr: &bytes.Buffer{}})
+		for range 3 {
+			e.crewHosts.check(context.Background())
+		}
+		e.Stop()
+		alive, _ := crewhost.Alive(context.Background(), w.CrewDir("shop", "k3"))
+		meta, err := w.ReadCrewMeta("shop", "k3")
+		if err != nil || alive || len(hosts.Starts()) != 1 || meta[spawn.MetaState] != spawn.CrewStateSpawned || meta[spawn.MetaSessions] != "1" {
+			t.Errorf("killed %v: alive %v, %d hosts, meta %v, %v", killed, alive, len(hosts.Starts()), meta, err)
+		}
 	}
 }

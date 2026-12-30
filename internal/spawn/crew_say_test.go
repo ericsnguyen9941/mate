@@ -268,7 +268,7 @@ func TestSayToADirectCrewThatCannotHear(t *testing.T) {
 	}
 
 	crewtest.Eventually(t, "the host is gone", func() bool { return !d.alive(t) })
-	refused("mate crew relaunch shop k3")
+	refused("a running core starts it again within seconds, on the same session: send the line then")
 
 	if _, err := spawn.HaltCrew(context.Background(), d.w, d.deps, "shop", "k3"); err != nil {
 		t.Fatal(err)
