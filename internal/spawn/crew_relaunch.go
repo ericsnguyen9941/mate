@@ -312,14 +312,17 @@ func (h thisMachine) relaunch(ctx context.Context, project, crew, note string, m
 		return RelaunchResult{}, err
 	}
 	var untaken []string
-	waiting := ""
+	waiting, asked, unread := "", "", false
 	if store.CrewDirect(meta) {
 		// Read now: the launch to come replaces it.
-		if untaken, err = untakenInputs(w, project, crew, ordinal+1, inputPath); err != nil {
+		if untaken, unread, err = untakenOrders(w, project, crew, ordinal+1, inputPath); err != nil {
 			runnerNote = strings.TrimPrefix(runnerNote+"; may have missed the first line of its last start: "+oneLineErr(err), "; ")
 		}
 		if opt.Lost && len(untaken) == 0 {
 			waiting = waitingLine(w, project, crew, meta)
+		}
+		if path := lastInput(w, project, crew, meta); !slices.Contains(untaken, path) {
+			asked = path
 		}
 	}
 
@@ -375,9 +378,11 @@ func (h thisMachine) relaunch(ctx context.Context, project, crew, note string, m
 		case opt.Fresh != nil:
 			prompt = FreshSessionPrompt(inputPath, ordinal, note)
 		case waiting != "":
-			prompt = stillWaitingPrompt(briefPath, waiting, decision.Note)
+			prompt = stillWaitingPrompt(briefPath, asked, waiting, decision.Note)
+		case decision.Resume && opt.Lost && store.CrewDirect(meta) && !unread:
+			prompt = goOnPrompt(briefPath)
 		case decision.Note != "":
-			prompt = resumeLostPrompt(briefPath, note, decision.Note)
+			prompt = withAsked(resumeLostPrompt(briefPath, note, decision.Note), asked)
 		default:
 			prompt = RelaunchPrompt(briefPath, note)
 		}
@@ -528,15 +533,27 @@ func resumeLostPrompt(briefPath, note, why string) string {
 		base, strings.Join(strings.Fields(why), " "))
 }
 
+// goOnPrompt is the first line of an agent started again by mate's own hand
+// in the conversation it was in. The brief is no order there: an agent takes
+// the newest one for the one that counts, and Codex, told to follow the brief
+// after a later session's input, found the brief done, reported it, and never
+// did what the Mate had asked last.
+func goOnPrompt(briefPath string) string {
+	return fmt.Sprintf("Your process ended and was started again. This is the same conversation; the command you were running ended with the process. Go on where you were, with everything you were asked, the last message included. Your task is written at %s, and what you were asked after it still counts.", briefPath)
+}
+
 // stillWaitingPrompt is the first line of an agent started again by mate's
 // own hand for a crew that waits for somebody: line, its last status, asked
 // for an answer, and a start must not read as one. why, when not empty, is
-// why its conversation is gone.
-func stillWaitingPrompt(briefPath, line, why string) string {
+// why its conversation is gone, and asked that conversation's input.
+func stillWaitingPrompt(briefPath, asked, line, why string) string {
 	gone := ""
 	if why != "" {
-		gone = fmt.Sprintf(" Note: %s; your earlier conversation is not available, so read the brief at %s, the status file and the worktree to know what is already done.",
-			strings.Join(strings.Fields(why), " "), briefPath)
+		if asked != "" {
+			asked = " what that conversation was asked after it at " + asked + ","
+		}
+		gone = fmt.Sprintf(" Note: %s; your earlier conversation is not available, so read the brief at %s,%s the status file and the worktree to know what is already done.",
+			strings.Join(strings.Fields(why), " "), briefPath, asked)
 	}
 	return fmt.Sprintf("Your process ended and was started again.%s Keep waiting for the answer to your last status line: change nothing and do nothing until a message comes. That line is: %s",
 		gone, strings.Join(strings.Fields(line), " "))
@@ -593,23 +610,48 @@ func crewResumeDecision(deps Deps, plan crewPlan, meta map[string]string, opt Re
 	return checkResume(plan.profile, decision)
 }
 
-// untakenInputs are the inputs of fresh sessions, up to session last, that
-// the first line of the crew's last start named and no agent took: what
-// opened such a session is written nowhere else. A line lost again names
-// them again. The input of the start to come, current, is not one.
-func untakenInputs(w *store.Workspace, project, crew string, last int, current string) ([]string, error) {
+// untakenOrders are what the first line of the crew's last start named when no
+// agent took it: the inputs of fresh sessions, up to session last, since what
+// opened such a session is written nowhere else, and whether it was the line
+// that points at the brief. A line lost again names them again. The input of
+// the start to come, current, is not one.
+func untakenOrders(w *store.Workspace, project, crew string, last int, current string) (inputs []string, brief bool, err error) {
 	prompt, err := crewhost.UntakenPrompt(w.CrewDir(project, crew))
 	if err != nil || prompt == "" {
-		return nil, err
+		return nil, false, err
 	}
-	var out []string
 	for n := 2; n <= last; n++ {
 		path := w.CrewSessionInput(project, crew, n)
 		if _, err := os.Stat(path); err == nil && path != current && strings.Contains(prompt, path) {
-			out = append(out, path)
+			inputs = append(inputs, path)
 		}
 	}
-	return out, nil
+	return inputs, strings.HasPrefix(prompt, strings.TrimSuffix(BriefPrompt(w.CrewBrief(project, crew)), " Start now.")), nil
+}
+
+// lastInput is the input that opened the conversation a crew is in, empty
+// when the brief alone did. One from before the crew began is an earlier
+// crew's of the same id.
+func lastInput(w *store.Workspace, project, crew string, meta map[string]string) string {
+	path := w.CrewSessionInput(project, crew, SessionOrdinal(meta))
+	began, err := time.Parse(time.RFC3339, meta[MetaStartedAt])
+	if err != nil {
+		return ""
+	}
+	if info, err := os.Stat(path); err != nil || info.ModTime().Before(began) {
+		return ""
+	}
+	return path
+}
+
+// withAsked points the first line of a crew whose conversation is gone at
+// what that one was asked: beside the brief it is written nowhere else.
+func withAsked(prompt, asked string) string {
+	if asked == "" {
+		return prompt
+	}
+	return fmt.Sprintf("%s Read and follow %s too: it is what that conversation was asked after the brief. Start now.",
+		strings.TrimSuffix(prompt, " Start now."), asked)
 }
 
 // withInputs points a first line at inputs as well.
