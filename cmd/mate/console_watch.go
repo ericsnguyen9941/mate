@@ -49,6 +49,7 @@ func consoleWatcher(dir string, deps spawn.Deps) (*watch.Watcher, error) {
 		Runtime:  deps.Runtime,
 		Handle:   consoleCrewHandle(ws, deps),
 		Session:  consoleSession(ws, deps),
+		Direct:   spawn.CrewHostWatch(ws),
 		Observer: deps.Observer,
 	}), nil
 }
@@ -90,6 +91,7 @@ func engineWatcher(ws *store.Workspace, deps spawn.Deps, stats *loopstat.Recorde
 			Runtime:  deps.Runtime,
 			Handle:   consoleCrewHandle(ws, deps),
 			Session:  consoleSession(ws, deps),
+			Direct:   spawn.CrewHostWatch(ws),
 			Observer: deps.Observer,
 			Pass:     round,
 
@@ -114,6 +116,7 @@ func engineWatcher(ws *store.Workspace, deps spawn.Deps, stats *loopstat.Recorde
 		Runtime:  deps.Runtime,
 		Handle:   consoleCrewHandle(ws, deps),
 		Session:  consoleSession(ws, deps),
+		Direct:   spawn.CrewHostWatch(ws),
 		Observer: deps.Observer,
 		Timeline: timedIngest{ingest, stats.Loop(core.LoopIngest)},
 		// The same *timeline.Ingester is also the budget check (mvp.md M5
@@ -181,9 +184,12 @@ func roundScope(round watch.Round) timeline.Scope {
 // `agent_session.value` Herdr records for a crew's agent, which for Codex is
 // the rollout id and for Claude is nothing at all (measured 2026-09-20,
 // Herdr 0.8.2). It lives here for the reason consoleCrewHandle does:
-// internal/timeline may not reach Herdr.
+// internal/timeline may not reach Herdr. A direct crew's own host says it.
 func consoleSessionRef(ws *store.Workspace, deps spawn.Deps) timeline.SessionRefFunc {
 	return func(ctx context.Context, project, crew string) (string, error) {
+		if meta, err := ws.ReadCrewMeta(project, crew); err == nil && store.CrewDirect(meta) {
+			return spawn.CrewHostSession(ctx, ws, project, crew, meta), nil
+		}
 		handle, _, err := spawn.CrewHandle(ctx, ws, deps, project, crew)
 		if err != nil {
 			return "", err
