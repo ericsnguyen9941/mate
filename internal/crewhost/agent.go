@@ -179,7 +179,7 @@ func (h *Host) reap() {
 	}
 	h.mu.Lock()
 	h.why = why
-	h.record(Item{At: time.Now(), Kind: ItemExit, Text: why, Failed: err != nil && !stopping})
+	h.record(Item{At: time.Now(), Kind: ItemExit, Text: why, Failed: h.unopened || err != nil && !stopping})
 	_ = h.log.Close()
 	h.log = nil
 	switch {

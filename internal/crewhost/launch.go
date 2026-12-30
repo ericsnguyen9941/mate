@@ -27,7 +27,7 @@ const (
 	// SocketName is the host's control socket.
 	SocketName = "host.sock"
 	// LogName is what the agent did, one Item per line, over every session
-	// of the Crew.
+	// of the Crew. Forget leaves it, and OutputName.
 	LogName = "agent.jsonl"
 	// MessagesName holds the messages the agent has not taken yet and the
 	// ids of the last ones it took.

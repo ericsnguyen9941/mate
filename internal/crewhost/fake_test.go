@@ -156,8 +156,10 @@ func (c *fakeConn) Read(line []byte) ([]harness.DirectEvent, [][]byte) {
 //	stubborn  it ignores interrupts
 //	slow      it opens its session only after half a second
 //	late      a turn starts only a while after its message was taken
+//	shut      it does not open its session, runs on and refuses every message
 //
-// and "holds" is a word for its conn (fakeConn).
+// It refuses a message that starts with "refuse" until heal was called, and
+// "holds" is a word for its conn (fakeConn).
 func fakeAgent() int {
 	session := os.Args[1]
 	if f, err := os.OpenFile(session+".ran", os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
@@ -181,6 +183,10 @@ func fakeAgent() int {
 			if mode("slow") {
 				time.Sleep(500 * time.Millisecond)
 			}
+			if mode("shut") {
+				out("refused  the session is gone")
+				continue
+			}
 			out("opened s1")
 		case "interrupt":
 			if turning && !mode("stubborn") {
@@ -195,7 +201,11 @@ func fakeAgent() int {
 			if told > 1 && mode("deaf") {
 				continue
 			}
-			if text == "refuse" {
+			if mode("shut") {
+				out("refused %s no session", id)
+				continue
+			}
+			if _, err := os.Stat(session + ".healed"); err != nil && strings.HasPrefix(text, "refuse") {
 				out("refused %s not today", id)
 				continue
 			}
@@ -207,7 +217,7 @@ func fakeAgent() int {
 			if err != nil {
 				return 3
 			}
-			fmt.Fprintf(f, "%s %s %s\n", id, again, text)
+			fmt.Fprintf(f, "%s %s %s\n", id, again, strings.ReplaceAll(text, "\n", " "))
 			f.Close()
 			if mode("mute") {
 				continue
@@ -463,6 +473,14 @@ func (c *crew) told() []string {
 		out = append(out, rest)
 	}
 	return out
+}
+
+// heal makes the agents of the Crew take what they refused.
+func (c *crew) heal() {
+	c.t.Helper()
+	if err := os.WriteFile(c.session+".healed", nil, 0o600); err != nil {
+		c.t.Fatal(err)
+	}
 }
 
 // kept is what messages.json holds for the next host.

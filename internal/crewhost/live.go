@@ -185,6 +185,53 @@ func End(ctx context.Context, crewDir string, wait time.Duration) (Ended, error)
 	return out, nil
 }
 
+// Forget drops what only a next host of the Crew in crewDir would read: the
+// launch, the messages the agent never took, the record of its process and
+// the socket. It is for a Crew that is closed for good, after End; one that
+// is only stopped is still owed its messages. What the agent did (LogName)
+// and what the host said (OutputName) stay for people to read, and so does
+// the lock's file, which another process may have open. A Crew that has a
+// host is ErrHeld, and one whose agent, or a command of it, still runs is an
+// error too: nothing is dropped then.
+func Forget(crewDir string) error {
+	if !exists(crewDir, LockName) && !exists(crewDir, LaunchName) {
+		return nil
+	}
+	unlock, err := takeLock(crewDir, lockHolder{Version: ProtocolVersion})
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	rec, err := readAgentRecord(crewDir)
+	if err != nil {
+		return err
+	}
+	if rec != nil {
+		t, err := listProcs()
+		if err != nil {
+			return fmt.Errorf("crewhost: look for the agent an earlier host left (pid %d): %w", rec.PID, err)
+		}
+		if left := t.family(append([]proc{rec.proc}, rec.Running...)); len(left) > 0 {
+			return fmt.Errorf("crewhost: the crew is not over: of what its agent ran, %s still run", pids(left))
+		}
+	}
+	// The launch first: without it no host starts, whatever else is left.
+	for _, name := range []string{LaunchName, MessagesName, agentName} {
+		for _, path := range []string{filepath.Join(crewDir, name), filepath.Join(crewDir, name+".tmp")} {
+			if rerr := os.Remove(path); rerr != nil && !os.IsNotExist(rerr) {
+				err = errors.Join(err, rerr)
+			}
+		}
+	}
+	if rerr := os.Remove(SocketPath(crewDir)); rerr != nil && !os.IsNotExist(rerr) {
+		err = errors.Join(err, rerr)
+	}
+	if err != nil {
+		return fmt.Errorf("crewhost: forget the crew: %w", err)
+	}
+	return nil
+}
+
 func exists(dir, name string) bool {
 	_, err := os.Lstat(filepath.Join(dir, name))
 	return !os.IsNotExist(err)

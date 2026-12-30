@@ -2,6 +2,7 @@ package crewhost
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -262,6 +263,192 @@ func TestARefusedMessageIsNotKept(t *testing.T) {
 	}
 	if got := c.told(); slices.Contains(got, "false unkept") {
 		t.Errorf("the agent has %q", got)
+	}
+}
+
+// refusedUnheard is a Crew whose agent refused a message after its sender
+// was told Kept, and then ended the turn the message had waited for.
+func refusedUnheard(t *testing.T) (c *crew, h hosted, id string) {
+	t.Helper()
+	c = newCrew(t)
+	h = c.hold(nil, "work", "holds")
+	eventually(t, "the turn runs", func() bool { return h.State().Status == StatusWorking })
+	id = NewID()
+	if got, err := h.Say(id, "refuse this\nat first", 0); err != nil || got != Kept {
+		t.Fatalf("Say = %q, %v, want kept", got, err)
+	}
+	h.Interrupt()
+	eventually(t, "the refusal shows", func() bool { return len(h.State().RefusedMessages) > 0 })
+	return c, h, id
+}
+
+func TestAMessageRefusedUnheardStaysUntilItIsTaken(t *testing.T) {
+	t.Parallel()
+	c, h, id := refusedUnheard(t)
+	// A later turn clears the reason, not the message.
+	if _, err := h.Say(NewID(), "another", patience); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the other turn ends", func() bool { return h.State().Status == StatusIdle })
+	s, err := c.state()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.RefusedMessages) != 1 || s.Unsent != 1 || s.Refused != "" {
+		t.Fatalf("state = %+v", s)
+	}
+	if m := s.RefusedMessages[0]; m.ID != id || m.Text != "refuse this\nat first" || m.Why != "not today" || m.At.IsZero() {
+		t.Errorf("refused message = %+v", m)
+	}
+	if got, want := c.kept(), []string{"refuse this\nat first"}; !slices.Equal(got, want) {
+		t.Errorf("on disk: %q, want %q", got, want)
+	}
+	items, err := Tail(c.dir, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := Text(items[len(items)-5:], 0); !strings.Contains(text, "!! refused: not today\n") || !strings.Contains(text, "the message: refuse this\n") || !strings.Contains(text, "at first\n") {
+		t.Errorf("the log does not say what was refused:\n%s", text)
+	}
+
+	// Said again with somebody listening, it is given again. A refusal that
+	// is heard is the end of it.
+	if _, err := c.say(id, "", patience); err == nil {
+		t.Error("an empty message was taken")
+	}
+	c.heal()
+	if got, err := c.say(id, "refuse this\nat first", patience); err != nil || got != Took {
+		t.Errorf("Say again = %q, %v", got, err)
+	}
+	if s := h.State(); len(s.RefusedMessages) != 0 || s.Unsent != 0 {
+		t.Errorf("state after it was taken = %+v", s)
+	}
+	if got := c.kept(); len(got) != 0 {
+		t.Errorf("still on disk: %q", got)
+	}
+	if got, want := c.told(), []string{"false work", "false another", "false refuse this at first"}; !slices.Equal(got, want) {
+		t.Errorf("the agent has %q, want %q", got, want)
+	}
+}
+
+func TestARefusalThatIsHeardAtLastDropsTheMessage(t *testing.T) {
+	t.Parallel()
+	c, h, id := refusedUnheard(t)
+	if _, err := h.Say(id, "refuse this\nat first", patience); err == nil || !strings.Contains(err.Error(), "not today") {
+		t.Errorf("Say again = %v, want the agent's own words", err)
+	}
+	if s := h.State(); len(s.RefusedMessages) != 0 || s.Unsent != 0 || len(c.kept()) != 0 {
+		t.Errorf("state = %+v, on disk %q", s, c.kept())
+	}
+}
+
+// A refusal that races the sender's patience: who was told Kept has the
+// message on disk, who heard the refusal has not.
+func TestARefusalIsHeardOrTheMessageKept(t *testing.T) {
+	t.Parallel()
+	c := newCrew(t)
+	h := c.hold(nil, "hello")
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	kept, heard := []string{}, 0
+	for i := range 40 {
+		wg.Go(func() {
+			text := fmt.Sprintf("refuse %d", i)
+			got, err := h.Say(NewID(), text, time.Duration(i)*2*time.Millisecond)
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case err != nil:
+				heard++
+			case got == Kept:
+				kept = append(kept, text)
+			default:
+				t.Errorf("Say = %q for a message the agent refuses", got)
+			}
+		})
+	}
+	wg.Wait()
+	eventually(t, "every message is refused", func() bool { return len(h.State().RefusedMessages) == h.State().Unsent })
+	got := c.kept()
+	slices.Sort(got)
+	slices.Sort(kept)
+	if !slices.Equal(got, kept) {
+		t.Errorf("on disk: %q, want what was said to be kept: %q (%d refusals heard)", got, kept, heard)
+	}
+}
+
+func TestTheNextHostGivesARefusedMessage(t *testing.T) {
+	t.Parallel()
+	c, h, id := refusedUnheard(t)
+	within(t, "Stop", func() {
+		if forced := h.Stop(patience); forced != "" {
+			t.Errorf("Stop forced: %s", forced)
+		}
+	})
+	<-h.ended
+	c.heal()
+	h = c.hold(nil, "back", "holds")
+	eventually(t, "nothing is unsent", func() bool { return h.State().Unsent == 0 })
+	if got, err := h.Say(id, "refuse this\nat first", patience); err != nil || got != Took {
+		t.Errorf("Say again = %q, %v", got, err)
+	}
+	if got, want := c.told(), []string{"false work", "false back", "true refuse this at first"}; !slices.Equal(got, want) || len(c.kept()) != 0 {
+		t.Errorf("the agents have %q, want %q; on disk %q", got, want, c.kept())
+	}
+}
+
+// The launch's first message has no sender to hear that it was refused.
+func TestARefusedFirstMessageShows(t *testing.T) {
+	t.Parallel()
+	c := newCrew(t)
+	h := c.hold(nil, "refuse the brief")
+	eventually(t, "the refusal shows", func() bool { return len(h.State().RefusedMessages) > 0 })
+	s := h.State()
+	if s.Briefed || s.RefusedMessages[0].Text != "refuse the brief" {
+		t.Errorf("state = %+v", s)
+	}
+	c.heal()
+	if got, err := h.Say(s.RefusedMessages[0].ID, "refuse the brief", patience); err != nil || got != Took || !h.State().Briefed {
+		t.Errorf("Say again = %q, %v; state %+v", got, err, h.State())
+	}
+}
+
+// An agent that could not open its session runs on, as Codex does, and is of
+// no use: it is ended, and the messages it had no session for are not lost
+// as refused.
+func TestASessionThatDoesNotOpenEndsTheHostAndKeepsTheMessages(t *testing.T) {
+	t.Parallel()
+	c := newCrew(t)
+	h := c.hold(nil, "hello", "deaf")
+	id := NewID()
+	if got, err := h.Say(id, "left over", 0); err != nil || got != Kept {
+		t.Fatalf("Say = %q, %v, want kept", got, err)
+	}
+	h.Stop(patience)
+	<-h.ended
+
+	h = c.hold(nil, "again", "shut", "stay")
+	agent := h.agent
+	within(t, "the host of an agent with no session", func() { <-h.ended })
+	wantGone(t, "the agent", agent)
+	if got, want := c.kept(), []string{"left over"}; !slices.Equal(got, want) {
+		t.Errorf("on disk: %q, want %q", got, want)
+	}
+	items, _ := Tail(c.dir, 100)
+	if last := items[len(items)-1]; last.Kind != ItemExit || !last.Failed || !strings.Contains(Text(items, 0), "refused: the session is gone") {
+		t.Errorf("the log does not say why:\n%s", Text(items, 0))
+	}
+	out, _ := os.ReadFile(OutputPath(c.dir))
+	if !strings.Contains(string(out), "did not open: the session is gone") {
+		t.Errorf("host.log does not say why:\n%s", out)
+	}
+
+	h = c.hold(nil, "once more")
+	if got, err := h.Say(id, "left over", patience); err != nil || got != Took {
+		t.Errorf("Say again = %q, %v", got, err)
+	}
+	if got, want := c.told(), []string{"false hello", "false once more", "true left over"}; !slices.Equal(got, want) {
+		t.Errorf("the agents have %q, want %q", got, want)
 	}
 }
 

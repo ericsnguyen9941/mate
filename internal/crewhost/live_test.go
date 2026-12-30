@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -511,5 +513,55 @@ func TestCheckSocketPathRefusesWhatTheKernelWould(t *testing.T) {
 	}
 	if err := CheckSocketPath("/tmp/crew"); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestForgetLeavesOnlyWhatPeopleRead(t *testing.T) {
+	t.Parallel()
+	c := newCrew(t)
+	if err := Forget(c.dir); err != nil || exists(c.dir, LockName) {
+		t.Errorf("Forget of a crew no host ever held: %v, or it left a lock", err)
+	}
+	p := c.run("run soft", "deaf")
+	command := c.sleeper(1)
+	c.recorded(command)
+	if got, err := c.say(NewID(), "never taken", 0); err != nil || got != Kept {
+		t.Fatalf("Say = %q, %v, want kept", got, err)
+	}
+	whole := []string{LaunchName, MessagesName, agentName, SocketName, LogName, OutputName}
+	want := func(when string, names ...string) {
+		t.Helper()
+		for _, name := range whole {
+			if there := exists(c.dir, name); there != slices.Contains(names, name) {
+				t.Errorf("%s: %s is there: %v", when, name, there)
+			}
+		}
+	}
+	if err := Forget(c.dir); !errors.Is(err, ErrHeld) {
+		t.Errorf("Forget of a held crew: %v, want ErrHeld", err)
+	}
+	want("held", whole...)
+
+	p.kill(t)
+	if err := Forget(c.dir); err == nil || !strings.Contains(err.Error(), strconv.Itoa(command.PID)) {
+		t.Errorf("Forget while the agent's command runs: %v, want its pid", err)
+	}
+	want("with a command left", whole...)
+
+	if _, err := End(context.Background(), c.dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	want("stopped", MessagesName, LogName, OutputName)
+	if err := os.WriteFile(filepath.Join(c.dir, MessagesName+".tmp"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := Forget(c.dir); err != nil {
+			t.Fatal(err)
+		}
+		want("forgotten", LogName, OutputName)
+	}
+	if exists(c.dir, MessagesName+".tmp") {
+		t.Error("a half-written file is left")
 	}
 }

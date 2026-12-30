@@ -69,6 +69,22 @@ type State struct {
 	// Refused is the agent's last refusal of a message or a session, until
 	// a turn starts.
 	Refused string `json:"refused,omitempty"`
+	// RefusedMessages are the messages the agent refused with nobody there
+	// to hear it, oldest first: their senders were told Kept, or it is the
+	// launch's first one. Each counts as unsent and stays here until the
+	// agent takes it, which it is asked to when the message is said again
+	// under its id, and by the Crew's next host.
+	RefusedMessages []RefusedMessage `json:"refused_messages,omitempty"`
+}
+
+// RefusedMessage is one the agent did not take. The log has all of its text
+// (Item.Message).
+type RefusedMessage struct {
+	ID string `json:"id"`
+	// Text is how the message begins.
+	Text string    `json:"text"`
+	Why  string    `json:"why"`
+	At   time.Time `json:"at"`
 }
 
 // message is one the agent has not taken yet.
@@ -81,9 +97,13 @@ type message struct {
 	first bool
 	// again is a message an earlier host left (harness.DirectMessage).
 	again bool
-	done  chan struct{}
-	// refused is why the agent did not take it; read after done.
-	refused string
+	// done is closed when the agent took or refused it. refused is why it
+	// was, at refusedAt.
+	done      chan struct{}
+	refused   string
+	refusedAt time.Time
+	// waiters are the callers who hear that.
+	waiters int
 }
 
 // messages is MessagesName: what the next host must know of the messages
@@ -150,8 +170,10 @@ type Host struct {
 	// yet, and those owed an answer.
 	reading, answering int
 
-	state      State
-	opened     bool
+	state  State
+	opened bool
+	// unopened: the session did not open, so the agent can take nothing.
+	unopened   bool
 	turning    bool
 	background int
 	// steps are the running calls, oldest first.
@@ -176,6 +198,9 @@ type Host struct {
 
 // errWithdrawn is a launch that is not the Crew's any more.
 var errWithdrawn = errors.New("crewhost: the crew was stopped, or launched anew, before this host held it")
+
+// errStopping refuses a message to an agent that is being ended.
+var errStopping = errors.New("the agent is stopping")
 
 // Start takes the Crew's host lock, starts the agent and says the launch's
 // first message, then what an earlier host of the Crew could not hand over.
@@ -266,9 +291,12 @@ func start(opts Options, direct harness.DirectLaunch, unlock func()) (_ *Host, e
 
 	h.mu.Lock()
 	h.send(h.conn.Open())
-	h.give(&message{ID: NewID(), Text: opts.Launch.Prompt, At: now, first: true})
+	h.unsent = append(h.unsent, &message{ID: NewID(), Text: opts.Launch.Prompt, At: now, first: true})
 	for _, m := range left.Unsent {
 		m.again = true
+		h.unsent = append(h.unsent, m)
+	}
+	for _, m := range h.unsent {
 		h.give(m)
 	}
 	h.mu.Unlock()
@@ -366,6 +394,11 @@ func (h *Host) State() State {
 	defer h.mu.Unlock()
 	s := h.state
 	s.Unsent, s.Background = len(h.unsent), h.background
+	for _, m := range h.unsent {
+		if m.refused != "" {
+			s.RefusedMessages = append(s.RefusedMessages, RefusedMessage{ID: m.ID, Text: cut(m.Text, maxTextLine), Why: cut(m.refused, maxTextLine), At: m.refusedAt})
+		}
+	}
 	if n := len(h.steps); n > 0 {
 		s.Step = strings.TrimSpace(h.steps[n-1].Name + " " + h.steps[n-1].Detail)
 	}
@@ -374,8 +407,9 @@ func (h *Host) State() State {
 
 // Say gives the agent a message and waits up to wait for it to be taken.
 // The message is on disk before the agent gets it, so a host that dies
-// leaves it for the next one, and an id said before is not given again. On
-// an error nothing was kept.
+// leaves it for the next one, and an id said before is not given again,
+// unless the agent refused it (State.RefusedMessages): then it is, with the
+// text it first had. On an error nothing was kept.
 func (h *Host) Say(id, text string, wait time.Duration) (Delivery, error) {
 	if strings.TrimSpace(text) == "" {
 		return "", errors.New("the message is empty")
@@ -392,28 +426,41 @@ func (h *Host) Say(id, text string, wait time.Duration) (Delivery, error) {
 	if m == nil {
 		if h.closing || h.released {
 			h.mu.Unlock()
-			return "", errors.New("the agent is stopping")
+			return "", errStopping
 		}
 		m = &message{ID: id, Text: text, At: time.Now()}
 		if err := h.keep(append(slices.Clone(h.unsent), m)); err != nil {
 			h.mu.Unlock()
 			return "", fmt.Errorf("the message could not be kept: %w", err)
 		}
+		h.unsent = append(h.unsent, m)
+		h.give(m)
+	} else if m.refused != "" && !h.closing && !h.released {
 		h.give(m)
 	}
+	m.waiters++
+	done := m.done
 	h.mu.Unlock()
 
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	select {
-	case <-m.done:
+	case <-done:
 	case <-h.exited:
 	case <-timer.C:
 	}
-	if !closed(m.done, 0) {
+	// Under mu, so that a refusal is either heard here or known to have been
+	// heard by nobody (settle).
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	m.waiters--
+	switch {
+	case h.waiting(id) == m:
+		if m.first && h.closing {
+			return "", errStopping // no later host has it (message.first)
+		}
 		return Kept, nil
-	}
-	if m.refused != "" {
+	case m.refused != "":
 		return "", errors.New("the agent refused the message: " + m.refused)
 	}
 	return Took, nil
@@ -495,18 +542,19 @@ const turnWait = time.Second
 func (h *Host) busy(began time.Time) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.turning || len(h.unsent) > 0 && (!h.opened || time.Since(began) < killWait) ||
+	given := !h.unopened && slices.ContainsFunc(h.unsent, func(m *message) bool { return m.refused == "" })
+	return h.turning || given && (!h.opened || time.Since(began) < killWait) ||
 		!h.tookAt.IsZero() && time.Since(h.tookAt) < turnWait
 }
 
-// give queues m for the agent; the caller holds mu.
+// give queues m, one of unsent, for the agent; the caller holds mu.
 func (h *Host) give(m *message) {
-	m.done = make(chan struct{})
-	h.unsent = append(h.unsent, m)
+	m.done, m.refused = make(chan struct{}), ""
 	h.record(Item{At: time.Now(), Kind: ItemAsked, ID: m.ID, Text: m.Text})
 	h.send(h.conn.Say(harness.DirectMessage{ID: m.ID, Text: m.Text, Again: m.again}))
 }
 
+// waiting is the message id among those the agent has not taken.
 func (h *Host) waiting(id string) *message {
 	for _, m := range h.unsent {
 		if m.ID == id {
@@ -516,26 +564,30 @@ func (h *Host) waiting(id string) *message {
 	return nil
 }
 
-// settle ends m's wait, refused empty when the agent took it.
-func (h *Host) settle(id, refused string) {
-	for i, m := range h.unsent {
-		if m.ID != id {
-			continue
-		}
-		h.unsent = append(h.unsent[:i:i], h.unsent[i+1:]...)
-		m.refused = refused
-		if refused == "" {
-			h.taken = append(h.taken, id)
-			if n := len(h.taken); n > maxTaken {
-				h.taken = slices.Clone(h.taken[n-maxTaken:])
-			}
-			h.state.Briefed = h.state.Briefed || m.first
-		}
-		if err := h.keep(h.unsent); err != nil {
-			h.logf("keep the messages: %v", err)
-		}
-		close(m.done)
+// settle ends the wait for the message id, refused empty when the agent took
+// it. A refusal somebody hears is the end of the message; one that nobody
+// does leaves it among the unsent, for State to show and the next host to
+// give.
+func (h *Host) settle(now time.Time, id, refused string) {
+	m := h.waiting(id)
+	if m == nil {
 		return
+	}
+	if m.refused, m.refusedAt = refused, now; refused == "" || m.waiters > 0 {
+		h.unsent = slices.DeleteFunc(slices.Clone(h.unsent), func(o *message) bool { return o == m })
+	}
+	if refused == "" {
+		h.taken = append(h.taken, id)
+		if n := len(h.taken); n > maxTaken {
+			h.taken = slices.Clone(h.taken[n-maxTaken:])
+		}
+		h.state.Briefed = h.state.Briefed || m.first
+	}
+	if err := h.keep(h.unsent); err != nil {
+		h.logf("keep the messages: %v", err)
+	}
+	if !closed(m.done, 0) {
+		close(m.done)
 	}
 }
 
@@ -576,7 +628,7 @@ func (h *Host) apply(now time.Time, e harness.DirectEvent) {
 		h.state.SessionID, h.state.Model = e.SessionID, e.Model
 	case harness.DirectTook:
 		// ItemAsked is the message's line in the log.
-		h.settle(e.ID, "")
+		h.settle(now, e.ID, "")
 		if !h.turning {
 			h.tookAt = now
 		}
@@ -613,12 +665,34 @@ func (h *Host) apply(now time.Time, e harness.DirectEvent) {
 			h.state.Need, h.state.NeedText = e.Need, e.Text
 		}
 	case harness.DirectRefused:
-		h.state.Refused = e.Text
-		if e.ID != "" {
-			h.settle(e.ID, e.Text)
-		}
+		h.refused(now, e)
+		return
 	}
 	h.record(itemOf(now, e))
+}
+
+// refused is a DirectRefused: of a message, of the session, or of something
+// else mate asked for. An agent whose session did not open may run on, and
+// refuse every message for ever: it is ended, as one that exits over the
+// same ends its host.
+func (h *Host) refused(now time.Time, e harness.DirectEvent) {
+	why := e.Text
+	if why == "" {
+		why = "it did not say why"
+	}
+	h.state.Refused = why
+	it := itemOf(now, e)
+	it.Text = why
+	if m := h.waiting(e.ID); m != nil {
+		it.Message = m.Text
+	}
+	h.record(it)
+	h.settle(now, e.ID, why)
+	if e.ID == "" && !h.opened && !h.unopened {
+		h.unopened = true
+		h.logf("the agent's session did not open: %s; ending the agent", why)
+		go h.Stop(killWait)
+	}
 }
 
 func (h *Host) settleStatus(now time.Time) {

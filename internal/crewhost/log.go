@@ -29,10 +29,13 @@ type Item struct {
 	Kind string `json:"kind"`
 	ID   string `json:"id,omitempty"`
 	// Name is a step's tool, a need, or an opened session's model.
-	Name   string `json:"name,omitempty"`
-	Text   string `json:"text,omitempty"`
-	Failed bool   `json:"failed,omitempty"`
-	Count  int    `json:"count,omitempty"`
+	Name string `json:"name,omitempty"`
+	Text string `json:"text,omitempty"`
+	// Message is the text of the message a refusal, whose words are Text,
+	// is about.
+	Message string `json:"message,omitempty"`
+	Failed  bool   `json:"failed,omitempty"`
+	Count   int    `json:"count,omitempty"`
 }
 
 // itemOf is the Item an event leaves in the log.
@@ -160,7 +163,11 @@ func Text(items []Item, lines int) string {
 		case string(harness.DirectNeeds):
 			add(it, "!! ", fmt.Sprintf("needs %s: %s", it.Name, it.Text))
 		case string(harness.DirectRefused):
-			add(it, "!! ", "refused: "+it.Text)
+			text := "refused: " + it.Text
+			if it.Message != "" {
+				text += "\nthe message: " + it.Message
+			}
+			add(it, "!! ", text)
 		case string(harness.DirectTurnEnd):
 			if it.Failed {
 				add(it, "-- ", "turn ended: "+it.Text)
