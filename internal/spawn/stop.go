@@ -143,8 +143,8 @@ func (res StopResult) CrewLine(project, crew string) string {
 		return fmt.Sprintf("%s/%s: agent %s (%s)%s; worktree%s and branch removed with --discard (%d commit(s) ahead, %d dirty file(s) discarded); state %s%s",
 			project, crew, agent, stopped, tab, orphan, res.Ahead, res.DirtyFiles, res.State, res.Cleanup.Note()+res.UntakenNote())
 	default:
-		return fmt.Sprintf("%s/%s: agent %s (%s)%s; worktree and branch kept; state %s",
-			project, crew, agent, stopped, tab, res.State)
+		return fmt.Sprintf("%s/%s: agent %s (%s)%s; worktree and branch kept; state %s%s",
+			project, crew, agent, stopped, tab, res.State, res.UntakenNote())
 	}
 }
 

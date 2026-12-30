@@ -989,6 +989,74 @@ func TestRemoveProjectEndsItsDirectCrews(t *testing.T) {
 			t.Errorf("RemoveProject = %+v, %v; alive %v", res, err, d.alive(t))
 		}
 	})
+	t.Run("started again by hand since", func(t *testing.T) {
+		d := newDirectCrews(t)
+		d.spawn(t)
+		d.Kill(d.dir)
+		res, err := spawn.RemoveProject(context.Background(), d.w, d.deps, "shop", spawn.RemoveProjectOptions{
+			Progress: func(step string) {
+				if step == "unregistering shop" {
+					d.relaunch(t, spawn.RelaunchOptions{Resume: true})
+					d.owe(t, "for later")
+				}
+			},
+		})
+		if err != nil || !res.Removed || d.alive(t) || len(res.Stopped) != 2 || !res.Stopped[0].Cleared || res.Stopped[1].Cleared {
+			t.Fatalf("RemoveProject = %+v, %v; alive %v", res, err, d.alive(t))
+		}
+		if line := res.Stopped[1].Stop.CrewLine("shop", "k3"); !strings.Contains(line, `(stopped); worktree and branch kept; state spawned; 1 line(s) its agent never took: "for later"`) {
+			t.Errorf("said %q", line)
+		}
+		if meta := d.meta(t); store.CrewRecorded(meta) || meta[spawn.MetaState] != spawn.CrewStateSpawned || meta[spawn.MetaSessionID] != session(1) {
+			t.Errorf("meta = %v", meta)
+		}
+	})
+	t.Run("a relaunch waits for its end", func(t *testing.T) {
+		d := newDirectCrews(t)
+		d.spawn(t)
+		crewtest.Spawn(t, d.w, d.deps, "shop", "k4", claude.KindClaude)
+		d.Kill(d.dir)
+		d.Kill(d.w.CrewDir("shop", "k4"))
+		here, err := store.Open(d.w.Root())
+		if err != nil {
+			t.Fatal(err)
+		}
+		// k4 holds the removal up once it is done with k3.
+		var unlock func()
+		looks, over := make(chan struct{}), make(chan error, 1)
+		go func() {
+			_, err := spawn.RemoveProject(context.Background(), d.w, d.deps, "shop", spawn.RemoveProjectOptions{
+				Progress: func(step string) {
+					if step == "unregistering shop" {
+						var err error
+						if unlock, err = d.w.LockCrewStop(context.Background(), "shop", "k4"); err != nil {
+							t.Error(err)
+						}
+						close(looks)
+					}
+				},
+			})
+			over <- err
+		}()
+		<-looks
+		crewtest.Eventually(t, "the removal holds k3", func() bool {
+			held, err := d.w.CrewStopping("shop", "k3")
+			return err == nil && held
+		})
+		relaunched := make(chan error, 1)
+		go func() {
+			_, err := spawn.RelaunchCrew(context.Background(), here, d.deps, "shop", "k3", "")
+			relaunched <- err
+		}()
+		time.Sleep(200 * time.Millisecond) // it waits by now
+		unlock()
+		if err := <-over; err != nil {
+			t.Errorf("RemoveProject: %v", err)
+		}
+		if err := <-relaunched; !errors.Is(err, store.ErrNoProject) || d.alive(t) || len(d.Starts()) != 2 {
+			t.Errorf("RelaunchCrew: %v; %d hosts", err, len(d.Starts()))
+		}
+	})
 	t.Run("halted with a line owed", func(t *testing.T) {
 		d := newDirectCrews(t)
 		d.spawn(t)
