@@ -1,0 +1,34 @@
+{}
+{"write":{"id":1,"jsonrpc":"2.0","method":"initialize","params":{"clientCapabilities":{},"clientInfo":{"name":"mate","title":"mate","version":"1"},"protocolVersion":1}}}
+{"say":{"ID":"11111111-0000-4000-8000-000000000001","Text":"Start `sleep 6` as a daemon (run_command with IsDaemon true) and end your turn saying UP. When it ends, run `sleep 5` in the foreground and say AWAKE."}}
+{"read":{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}}
+{"write":{"id":2,"jsonrpc":"2.0","method":"session/new","params":{"cwd":"/repo","mcpServers":[]}}}
+{"read":{"jsonrpc":"2.0","id":2,"result":{"sessionId":"22222222-3333-4444-5555-666666666666","models":{"availableModels":[{"modelId":"gemini-4-hydrogen-high","name":"Gemini Hydrogen (High)"},{"modelId":"gemini-4-hydrogen-xhigh","name":"Gemini Hydrogen (XHigh)"},{"modelId":"gemini-4-hydrogen-medium","name":"Gemini Hydrogen (Medium)"},{"modelId":"gemini-4-hydrogen-low","name":"Gemini Hydrogen (Low)"}],"currentModelId":"gemini-4-neon-high"},"configOptions":[{"id":"model","currentValue":"gemini-4-neon","options":[{"value":"gemini-4-neon","name":"Gemini Neon"},{"value":"gemini-4-hydrogen","name":"Gemini Hydrogen"},{"value":"gemini-pro-orchestrator-neon","name":"Orchestrator (Neon)"}]},{"id":"thought_level","currentValue":"high","options":[{"value":"low","name":"Low"},{"value":"medium","name":"Medium"},{"value":"high","name":"High"},{"value":"xhigh","name":"Extra"}]}]}}}
+{"write":{"id":3,"jsonrpc":"2.0","method":"session/set_model","params":{"modelId":"gemini-4-hydrogen-low","sessionId":"22222222-3333-4444-5555-666666666666"}}}
+{"read":{"jsonrpc":"2.0","id":3,"result":{}}}
+{"write":{"id":4,"jsonrpc":"2.0","method":"session/set_config_option","params":{"configId":"thought_level","sessionId":"22222222-3333-4444-5555-666666666666","value":"low"}}}
+{"read":{"jsonrpc":"2.0","id":4,"result":{"configOptions":[{"id":"model","currentValue":"gemini-4-hydrogen","options":[{"value":"gemini-4-neon","name":"Gemini Neon"},{"value":"gemini-4-hydrogen","name":"Gemini Hydrogen"},{"value":"gemini-pro-orchestrator-neon","name":"Orchestrator (Neon)"}]},{"id":"thought_level","currentValue":"low","options":[{"value":"low","name":"Low"},{"value":"medium","name":"Medium"},{"value":"high","name":"High"},{"value":"xhigh","name":"Extra"}]}]}}}
+{"write":{"id":5,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Start `sleep 6` as a daemon (run_command with IsDaemon true) and end your turn saying UP. When it ends, run `sleep 5` in the foreground and say AWAKE.","type":"text"},{"text":"\n<!-- mate message 11111111-0000-4000-8000-000000000001 -->","type":"text"}],"sessionId":"22222222-3333-4444-5555-666666666666"}}}
+{"write":{"id":6,"jsonrpc":"2.0","method":"session/list","params":{"cwd":"/repo"}}}
+{"read":{"jsonrpc":"2.0","id":6,"result":{"sessions":[]}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"usage_update","used":0}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"usage_update","used":17916,"_meta":{"antigravity":{"turnUsage":{}}}}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"tool_call","toolCallId":"call-1","name":"run_command","args":{"CommandLine":"sleep 6","IsDaemon":true,"WaitMsBeforeAsync":500},"status":"in_progress"}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"UP"},"messageId":"step-3"}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"usage_update","used":18120,"_meta":{"antigravity":{"turnUsage":{}}}}}}}
+{"read":{"jsonrpc":"2.0","id":5,"result":{"stopReason":"end_turn"}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"tool_call_update","toolCallId":"call-1","name":"run_command","args":{"CommandLine":"sleep 6","IsDaemon":true,"WaitMsBeforeAsync":500},"status":"completed"}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"usage_update","used":20373}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"tool_call","toolCallId":"call-2","name":"run_command","args":{"CommandLine":"sleep 5","IsDaemon":false,"WaitMsBeforeAsync":10000},"status":"in_progress"}}}}
+{"say":{"ID":"11111111-0000-4000-8000-000000000002","Text":"Say also LION."}}
+{"write":{"id":7,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Say also LION.","type":"text"},{"text":"\n<!-- mate message 11111111-0000-4000-8000-000000000002 -->","type":"text"}],"sessionId":"22222222-3333-4444-5555-666666666666"}}}
+{"write":{"id":8,"jsonrpc":"2.0","method":"session/list","params":{"cwd":"/repo"}}}
+{"say":{"ID":"11111111-0000-4000-8000-000000000003","Text":"Say also TIGER."}}
+{"read":{"jsonrpc":"2.0","id":8,"result":{"sessions":[]}}}
+{"write":{"id":9,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Say also TIGER.","type":"text"},{"text":"\n<!-- mate message 11111111-0000-4000-8000-000000000003 -->","type":"text"}],"sessionId":"22222222-3333-4444-5555-666666666666"}}}
+{"read":{"jsonrpc":"2.0","id":7,"result":{"stopReason":"end_turn"}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"tool_call_update","toolCallId":"call-2","name":"run_command","args":{"CommandLine":"sleep 5","IsDaemon":false,"WaitMsBeforeAsync":10000},"status":"completed"}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"AWAKE L"},"messageId":"step-9"}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ION TIGER"},"messageId":"step-9"}}}}
+{"read":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"22222222-3333-4444-5555-666666666666","update":{"sessionUpdate":"usage_update","used":20650,"_meta":{"antigravity":{"turnUsage":{}}}}}}}
+{"read":{"jsonrpc":"2.0","id":9,"result":{"stopReason":"end_turn"}}}

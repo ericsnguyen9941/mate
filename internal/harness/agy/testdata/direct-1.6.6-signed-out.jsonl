@@ -1,0 +1,11 @@
+{}
+{"write":{"id":1,"jsonrpc":"2.0","method":"initialize","params":{"clientCapabilities":{},"clientInfo":{"name":"mate","title":"mate","version":"1"},"protocolVersion":1}}}
+{"say":{"ID":"11111111-0000-4000-8000-000000000001","Text":"Say only UNO."}}
+{"say":{"ID":"11111111-0000-4000-8000-000000000002","Text":"Say only DOS."}}
+{"read":{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}}
+{"write":{"id":2,"jsonrpc":"2.0","method":"session/new","params":{"cwd":"/repo","mcpServers":[]}}}
+{"read":{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"Authentication required"}}}
+{"write":{"id":3,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Say only UNO.","type":"text"},{"text":"\n<!-- mate message 11111111-0000-4000-8000-000000000001 -->","type":"text"}],"sessionId":""}}}
+{"read":{"jsonrpc":"2.0","id":3,"error":{"code":-32000,"message":"Authentication required"}}}
+{"write":{"id":4,"jsonrpc":"2.0","method":"session/prompt","params":{"prompt":[{"text":"Say only DOS.","type":"text"},{"text":"\n<!-- mate message 11111111-0000-4000-8000-000000000002 -->","type":"text"}],"sessionId":""}}}
+{"read":{"jsonrpc":"2.0","id":4,"error":{"code":-32000,"message":"Authentication required"}}}

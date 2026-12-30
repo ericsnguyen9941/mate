@@ -214,10 +214,6 @@ func Start(opts Options) (*Host, error) {
 	if err := CheckSocketPath(opts.CrewDir); err != nil {
 		return nil, err
 	}
-	direct, err := opts.Agent.Direct(harness.DirectSpec{Launch: opts.Launch.Args, Cwd: opts.Launch.Dir})
-	if err != nil {
-		return nil, err
-	}
 	self, err := thisProc()
 	if err != nil {
 		return nil, fmt.Errorf("crewhost: %w", err)
@@ -226,7 +222,7 @@ func Start(opts Options) (*Host, error) {
 	if err != nil {
 		return nil, err
 	}
-	h, err := start(opts, direct, unlock)
+	h, err := start(opts, unlock)
 	if err != nil {
 		unlock()
 		return nil, err
@@ -236,7 +232,7 @@ func Start(opts Options) (*Host, error) {
 
 // start is Start under the lock. The socket comes first: a stop that finds
 // the lock held finds somebody to ask.
-func start(opts Options, direct harness.DirectLaunch, unlock func()) (_ *Host, err error) {
+func start(opts Options, unlock func()) (_ *Host, err error) {
 	if err := launchStands(opts.CrewDir, opts.Launch); err != nil {
 		return nil, err
 	}
@@ -244,7 +240,7 @@ func start(opts Options, direct harness.DirectLaunch, unlock func()) (_ *Host, e
 		opts.Stderr = io.Discard
 	}
 	h := &Host{
-		opts: opts, conn: direct.Conn, unlock: unlock, stderr: &sharedWriter{w: opts.Stderr},
+		opts: opts, unlock: unlock, stderr: &sharedWriter{w: opts.Stderr},
 		done: make(chan struct{}), died: make(chan struct{}), exited: make(chan struct{}), readAll: make(chan struct{}),
 		looks: make(chan struct{}, 1), outReady: make(chan struct{}, 1),
 	}
@@ -274,6 +270,13 @@ func start(opts Options, direct harness.DirectLaunch, unlock func()) (_ *Host, e
 	if ended.any {
 		h.logf("ended what an earlier host had left running")
 	}
+	// Only now: what a harness keeps of the session is still the earlier
+	// agent's to write while that runs.
+	direct, err := opts.Agent.Direct(harness.DirectSpec{Launch: opts.Launch.Args, Cwd: opts.Launch.Dir})
+	if err != nil {
+		return nil, err
+	}
+	h.conn = direct.Conn
 	env := launchEnv(opts.Env, opts.Launch, direct.Env)
 	program, err := lookProgram(opts.Launch.Program, opts.Launch.Dir, env)
 	if err != nil {
