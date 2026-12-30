@@ -23,11 +23,14 @@ type directFixture struct {
 	*fixture
 	mu    sync.Mutex
 	hosts map[string]func(ctx context.Context) (watch.DirectState, error)
+	// patience is how long a round waits for the hosts.
+	patience time.Duration
 }
 
 func newDirectFixture(t *testing.T) *directFixture {
 	t.Helper()
-	f := &directFixture{fixture: newFixture(t), hosts: map[string]func(context.Context) (watch.DirectState, error){}}
+	f := &directFixture{fixture: newFixture(t), hosts: map[string]func(context.Context) (watch.DirectState, error){},
+		patience: testHerdrTimeout}
 	// Only d1 speaks, unless a test says otherwise.
 	f.appendStatus("k3", "wait-mate: done")
 	f.recordDirect("d1", nil)
@@ -38,7 +41,7 @@ func newDirectFixture(t *testing.T) *directFixture {
 
 func (f *directFixture) directDeps() watch.Deps {
 	deps := f.deps()
-	deps.HostTimeout = testHerdrTimeout
+	deps.HostTimeout = f.patience
 	// Every question to Herdr about a crew begins with its handle.
 	pane := deps.Handle
 	deps.Handle = func(ctx context.Context, project, crew string) (runtime.AgentHandle, harness.ScreenProfile, error) {
@@ -399,6 +402,124 @@ func TestWatchTellsOfARefusalWhileADirectCrewIsStale(t *testing.T) {
 	f.after(5 * time.Second)
 	f.assertIncidents("d1 stale open", "d1 stale resolved", "d1 stale open")
 	f.lastText("no turn for 4m5s", `"go on" (not signed in)`)
+}
+
+// ---------- a host that runs and says nothing ----------
+
+// newSilentFixture is a direct crew that waits for the Mate, so that only its
+// host can be amiss, under a round that has time to find out: what a slow
+// machine cuts short is no silence.
+func newSilentFixture(t *testing.T) *directFixture {
+	t.Helper()
+	f := newDirectFixture(t)
+	f.patience = 2 * time.Second
+	f.w = watch.New(f.ws, f.directDeps())
+	f.appendStatus("d1", "wait-mate: done")
+	f.poll()
+	return f
+}
+
+// hangs has d1's host run and give no answer.
+func (f *directFixture) hangs() {
+	f.host("d1", func(context.Context) (watch.DirectState, error) {
+		return watch.DirectState{Alive: true}, errors.New("no answer")
+	})
+}
+
+// silentAfter is after for a round in which d1's host cannot be read.
+func (f *directFixture) silentAfter(d time.Duration) {
+	f.clock.advance(d)
+	f.pollIgnoringErrors()
+}
+
+func TestWatchOpensStaleForAHostThatDoesNotAnswer(t *testing.T) {
+	f := newSilentFixture(t)
+	f.hangs()
+	f.silentAfter(5 * time.Second)
+	f.silentAfter(2*time.Minute + 59*time.Second)
+	f.assertIncidents()
+	f.silentAfter(time.Second)
+	f.assertIncidents("d1 stale open")
+	f.lastText("host does not answer", "pid 100", "for 3m0s", "mate crew relaunch shop d1")
+	f.silentAfter(time.Hour)
+	f.assertIncidents("d1 stale open")
+
+	// The next observer waits for the answer too.
+	f.w = watch.New(f.ws, f.directDeps())
+	f.silentAfter(time.Hour)
+	f.assertIncidents("d1 stale open")
+	f.idle()
+	f.after(5 * time.Second)
+	f.assertIncidents("d1 stale open", "d1 stale resolved")
+}
+
+func TestWatchCountsAHostsSilenceFromItsLastAnswer(t *testing.T) {
+	f := newSilentFixture(t)
+	silent := func(d time.Duration) {
+		f.hangs()
+		f.silentAfter(5 * time.Second)
+		f.silentAfter(d)
+	}
+	silent(2 * time.Minute)
+	f.idle()
+	f.after(5 * time.Second)
+	silent(2 * time.Minute)
+	f.w = watch.New(f.ws, f.directDeps()) // which starts the count anew
+	silent(2 * time.Minute)
+	f.assertIncidents()
+
+	// Nor does a stop, or a relaunch, of a host that hangs.
+	unlock, err := f.ws.LockCrewStop(context.Background(), "shop", "d1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.silentAfter(2 * time.Minute)
+	unlock()
+	silent(2 * time.Minute)
+	f.assertIncidents()
+	f.silentAfter(time.Minute)
+	f.assertIncidents("d1 stale open")
+}
+
+// A question that the round itself cut short says nothing about the host.
+func TestWatchDoesNotCountAQuestionItCutShortAsSilence(t *testing.T) {
+	f := newSilentFixture(t)
+	f.hangs()
+	f.silentAfter(5 * time.Second)
+	f.silentAfter(2 * time.Minute)
+	f.host("d1", func(ctx context.Context) (watch.DirectState, error) {
+		<-ctx.Done()
+		return watch.DirectState{Alive: true}, ctx.Err()
+	})
+	f.silentAfter(time.Hour)
+	f.silentAfter(time.Hour)
+	f.hangs()
+	f.silentAfter(time.Hour)
+	f.silentAfter(59 * time.Second)
+	f.assertIncidents()
+	f.silentAfter(time.Second)
+	f.assertIncidents("d1 stale open")
+}
+
+// What to do about a host that hangs is not what an open stale says, and
+// what is wrong once it answers is not what the silence said.
+func TestWatchSaysAnewWhyADirectCrewIsStaleWhenItsHostHangs(t *testing.T) {
+	f := newDirectFixture(t)
+	f.patience = 2 * time.Second
+	f.w = watch.New(f.ws, f.directDeps())
+	f.poll()
+	f.after(4 * time.Minute)
+	f.assertIncidents("d1 stale open")
+	idle := f.hosts["d1"]
+	f.hangs()
+	f.silentAfter(5 * time.Second)
+	f.silentAfter(3 * time.Minute)
+	f.assertIncidents("d1 stale open", "d1 stale resolved", "d1 stale open")
+	f.lastText("host does not answer")
+	f.host("d1", idle)
+	f.after(5 * time.Second)
+	f.assertIncidents("d1 stale open", "d1 stale resolved", "d1 stale open", "d1 stale resolved", "d1 stale open")
+	f.lastText("no status line and no turn for 7m10s")
 }
 
 // ---------- one runtime does not hold the other ----------

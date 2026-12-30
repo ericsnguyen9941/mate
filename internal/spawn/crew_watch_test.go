@@ -71,8 +71,8 @@ func TestCrewHostWatchNamesTheMessagesTheAgentRefused(t *testing.T) {
 	}
 }
 
-// A host that takes the question and says nothing is not dead, and holds
-// nobody for longer than the caller has.
+// A host that takes the question and says nothing is not dead: it runs and
+// gives no answer. It holds nobody for longer than the caller has.
 func TestCrewHostWatchGivesUpOnAHostThatHangs(t *testing.T) {
 	d := newDirectCrews(t)
 	if err := os.MkdirAll(d.dir, 0o755); err != nil {
@@ -102,6 +102,9 @@ func TestCrewHostWatchGivesUpOnAHostThatHangs(t *testing.T) {
 	}
 	if took := time.Since(start); took > 5*time.Second {
 		t.Errorf("it took %s", took)
+	}
+	if s, err := spawn.CrewHostWatch(d.w)(context.Background(), "shop", "k3"); err == nil || !s.Alive {
+		t.Errorf("a host that hangs, given all the time = %+v, %v; want one that runs, and an error", s, err)
 	}
 }
 

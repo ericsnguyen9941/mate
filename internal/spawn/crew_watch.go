@@ -13,7 +13,7 @@ func CrewHostWatch(w *store.Workspace) watch.DirectFunc {
 	return func(ctx context.Context, project, crew string) (watch.DirectState, error) {
 		s, alive, err := CrewHostState(ctx, w, project, crew)
 		if err != nil || !alive {
-			return watch.DirectState{}, err
+			return watch.DirectState{Alive: alive}, err
 		}
 		out := watch.DirectState{
 			Alive: true,

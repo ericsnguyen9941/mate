@@ -435,6 +435,11 @@ type observation struct {
 	// working ceiling (CON-281), on a pane that read as working: a busy
 	// composer does not resolve it, only the pane or the status moving.
 	staleWorking bool
+	// silentFor is how long a direct crew's host has run and given no round
+	// an answer, and silentAt the last round if that was one of them
+	// (direct.go's silentDirect).
+	silentFor time.Duration
+	silentAt  time.Time
 }
 
 // New builds an observer over a workspace. It does not poll until Start or

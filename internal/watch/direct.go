@@ -2,6 +2,7 @@ package watch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"strings"
@@ -19,15 +20,18 @@ import (
 // it would read a pane, and writes the same incidents from the answer.
 
 // DefaultHostTimeout bounds what a round waits for the hosts of one
-// project's direct crews, which it asks all at once.
+// project's direct crews, which it asks all at once. It leaves room for the
+// two questions of a second each after which spawn calls a host silent: a
+// round that ends first has learned nothing.
 const DefaultHostTimeout = 3 * time.Second
 
 // DirectFunc asks a direct crew's host how its agent is. It is a seam for
 // the reason HandleFunc is; spawn.CrewHostWatch is the one cmd/mate wires.
 //
-// An error means that nobody could say, which is not a finding. A host that
-// is dead is an answer: DirectState.Alive is false. It returns when ctx ends,
-// and is called from several goroutines at once.
+// An error means that nobody could say, which is not a finding, unless
+// DirectState.Alive is true beside it: a host runs and gives no answer. One
+// that is dead is no error, and Alive is false. It returns when ctx ends, and
+// is called from several goroutines at once.
 type DirectFunc func(ctx context.Context, project, crew string) (DirectState, error)
 
 // DirectState is what a direct crew's host said of its agent.
@@ -73,7 +77,13 @@ func (w *Watcher) askHosts(ctx context.Context, project string, direct map[strin
 		if !a.asked {
 			continue
 		}
-		wg.Go(func() { a.state, a.err = w.deps.Direct(ctx, project, crew) })
+		wg.Go(func() {
+			a.state, a.err = w.deps.Direct(ctx, project, crew)
+			// The deadline passes a moment before ctx says so.
+			if end, _ := ctx.Deadline(); a.err != nil && (ctx.Err() != nil || !time.Now().Before(end)) {
+				a.state.Alive = false // cut short here, which is no silence of the host's
+			}
+		})
 	}
 	wg.Wait()
 	return answers
@@ -89,12 +99,20 @@ func (w *Watcher) askHosts(ctx context.Context, project string, direct map[strin
 func (w *Watcher) pollDirect(ref CrewRef, obs *observation, a *hostAnswer, statusMoved bool, now time.Time,
 	open map[incidentKey]bool, results map[CrewRef]Health) error {
 
-	if !a.asked || a.err != nil {
+	s := a.state
+	if a.err != nil {
+		if s.Alive {
+			return errors.Join(a.err, w.silentDirect(ref, obs, a.meta, now, open))
+		}
+		obs.silentAt = time.Time{}
 		return a.err
 	}
-	s := a.state
+	obs.silentAt, obs.silentFor = time.Time{}, 0
+	if !a.asked {
+		return nil
+	}
 	if !s.Alive {
-		if lost, err := w.hostLost(ref, a.meta); err != nil || !lost {
+		if settled, err := w.settled(ref, a.meta); err != nil || !settled {
 			return err
 		}
 		if err := w.openIncident(ref, box.IncidentRuntimeLost, now, open,
@@ -139,17 +157,45 @@ func (w *Watcher) pollDirect(ref CrewRef, obs *observation, a *hostAnswer, statu
 	return nil
 }
 
-// hostLost reports whether a direct crew whose host is dead has lost it. A
-// stop and a relaunch hold the crew's stop lock while no host runs, and
-// rewrite the meta before they let it go: a free lock and then the meta the
-// host was asked under say that neither was at work. Any other change of the
-// meta costs a round.
-func (w *Watcher) hostLost(ref CrewRef, was map[string]string) (bool, error) {
+// settled reports whether what a direct crew's host was found to be stands:
+// nobody was stopping the crew or starting it again. Both hold its stop lock
+// while they end the host, and rewrite the meta before they let it go: a free
+// lock and then the meta the host was asked under say that neither was at
+// work. Any other change of the meta costs a round.
+func (w *Watcher) settled(ref CrewRef, was map[string]string) (bool, error) {
 	if stopping, err := w.ws.CrewStopping(ref.Project, ref.Crew); err != nil || stopping {
 		return false, err
 	}
 	meta, err := w.ws.ReadCrewMeta(ref.Project, ref.Crew)
 	return err == nil && maps.Equal(meta, was), err
+}
+
+// silentHost begins the `stale` of a host that gives no answer.
+const silentHost = "the crew's host does not answer"
+
+// silentDirect opens `stale` for a direct crew whose host runs and has given
+// no round an answer for the threshold. It is not dead, so nothing starts it
+// again, and nobody else would ever hear of it. A round that was cut short
+// adds nothing to the wait. The next answer resolves it (staleDirect).
+func (w *Watcher) silentDirect(ref CrewRef, obs *observation, meta map[string]string, now time.Time, open map[incidentKey]bool) error {
+	if settled, err := w.settled(ref, meta); err != nil || !settled {
+		obs.silentAt, obs.silentFor = time.Time{}, 0
+		return err
+	}
+	if !obs.silentAt.IsZero() {
+		obs.silentFor += now.Sub(obs.silentAt)
+	}
+	obs.silentAt = now
+	key := incidentKey{ref, box.IncidentStale}
+	if obs.silentFor < w.deps.staleAfter() || open[key] && strings.HasPrefix(w.logs[ref.Project].text[key], silentHost) {
+		return nil
+	}
+	if err := w.resolveIncident(ref, box.IncidentStale, now, open, "its host stopped answering"); err != nil {
+		return err
+	}
+	return w.openIncident(ref, box.IncidentStale, now, open,
+		fmt.Sprintf("%s: it runs (pid %s) but said nothing for %s; `mate crew relaunch %s %s` replaces it",
+			silentHost, meta[store.MetaCrewPID], obs.silentFor.Round(time.Second), ref.Project, ref.Crew))
 }
 
 // staleDirect opens and resolves `stale` for a direct crew: one whose agent
@@ -170,11 +216,12 @@ func (w *Watcher) staleDirect(ref CrewRef, obs *observation, s DirectState, stat
 		return !busy || d >= w.staleWorkingAfter(ref.Project)
 	}
 
-	if open[incidentKey{ref, box.IncidentStale}] {
-		reason := ""
+	if key := (incidentKey{ref, box.IncidentStale}); open[key] {
+		told, reason := w.logs[ref.Project].text[key], ""
 		switch {
+		case strings.HasPrefix(told, silentHost):
+			reason = "its host answers again"
 		case len(s.Refused) > 0:
-			told := w.logs[ref.Project].text[incidentKey{ref, box.IncidentStale}]
 			for _, refusal := range s.Refused {
 				if !strings.Contains(told, refusal) {
 					reason = "the agent refused another message"
