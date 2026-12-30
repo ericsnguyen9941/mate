@@ -239,6 +239,9 @@ type directConn struct {
 	// cancelling holds every message back until the turn has ended. hold does
 	// after a prompt was refused in mid-turn.
 	cancelling, hold bool
+	// cut: the last turn was interrupted, and a cancel that came too late for
+	// it can still hit the next.
+	cut bool
 	// quit is Stop: no message is given any more.
 	quit bool
 
@@ -365,7 +368,7 @@ func (c *directConn) next() [][]byte {
 const directGoOn = "Go on with the messages you have not answered yet. If there is none, end your turn."
 
 func (c *directConn) prompt(m harness.DirectMessage) [][]byte {
-	p := &directPrompt{DirectMessage: m, starts: len(c.open) == 0 && !c.turning}
+	p := &directPrompt{DirectMessage: m, starts: len(c.open) == 0 && !c.turning && !c.working}
 	p.next = p.starts
 	blocks := []any{map[string]any{"type": "text", "text": m.Text}}
 	if m.ID != "" {
@@ -702,11 +705,14 @@ func (c *directConn) responded() []harness.DirectEvent {
 }
 
 // stepped: a response or the call it waited for has ended, so what agy has by
-// now is in the conversation before the next one begins.
-func (c *directConn) stepped() {
+// now is in the conversation before the next one begins. With such a message
+// agy asks the model again at once.
+func (c *directConn) stepped() (again bool) {
 	for _, p := range c.given {
 		p.next = p.next || p.has
+		again = again || p.next
 	}
+	return again
 }
 
 // counted reports the work left behind when its count changed.
@@ -795,8 +801,7 @@ func (c *directConn) updated(params json.RawMessage) (out []harness.DirectEvent,
 			break
 		}
 		out = append(c.responded(), c.flush()...)
-		c.working = false
-		c.stepped()
+		c.working = c.stepped()
 		if len(c.open) == 0 {
 			answer = append(answer, c.ending())
 		}
@@ -871,8 +876,8 @@ func (c *directConn) callUpdated(u directUpdate) (out []harness.DirectEvent, ans
 		c.question = ""
 	}
 	out = c.callEnded(u)
-	if len(out) > 0 && len(c.open) == 0 && c.turning && c.cancelling {
-		answer = append(answer, c.ending())
+	if len(out) > 0 && len(c.open) == 0 && c.turning && (c.cancelling || c.cut) {
+		answer = append(answer, c.ending()) // No response may follow.
 	}
 	return out, answer
 }
@@ -885,10 +890,17 @@ func (c *directConn) callEnded(u directUpdate) []harness.DirectEvent {
 	if status != "completed" && status != "failed" {
 		return nil
 	}
-	behind := c.calls[u.Update.CallID].behind
+	call := c.calls[u.Update.CallID]
 	delete(c.calls, u.Update.CallID)
-	if !behind {
-		c.stepped()
+	if !call.behind && !call.daemon {
+		c.stepped() // The model waited for it.
+	} else {
+		// This wakes the agent, in a turn of its own if none runs, and a
+		// prompt still open may have come too late for the response to it.
+		c.working = true
+		for _, p := range c.open {
+			p.starts, p.next = p.starts && c.turning, false
+		}
 	}
 	return append([]harness.DirectEvent{{Kind: harness.DirectStepEnd, Result: harness.ToolResult{ID: u.Update.CallID, IsError: status == "failed"}}}, c.counted()...)
 }
@@ -1023,6 +1035,7 @@ func (c *directConn) end(why string) []harness.DirectEvent {
 	for _, call := range c.calls {
 		call.behind = true
 	}
+	c.cut = c.cancelling
 	c.turning, c.working, c.cancelling, c.hold = false, false, false, false
 	c.question, c.trouble, c.rest = "", "", 0
 	c.loose = c.loose && len(c.given) > 0

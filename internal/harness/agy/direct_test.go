@@ -524,6 +524,59 @@ func TestDirectMessageDuringAResponse(t *testing.T) {
 	d.want("said yes", "turn_end failed=false")
 }
 
+// With a message waiting agy asks the model again as soon as a response has
+// ended, so one that comes after that end is too late for the next response.
+// The same holds for one that comes as a daemon's end wakes the agent.
+func TestDirectMessageAfterTheModelWasAsked(t *testing.T) {
+	d := openDirect(t)
+	one := d.turn(1, "one")
+	two := d.say(2, "two")
+	d.answerID(one, endTurn)
+	d.text(1, "first")
+	d.responded()
+	three := d.say(3, "three")
+	d.answerID(two, endTurn)
+	d.text(3, "second")
+	d.want("took 1", "said first", "took 2")
+	d.responded()
+	d.text(5, "third")
+	d.want("said second", "took 3")
+	d.update(`"sessionUpdate":"tool_call","toolCallId":"d","name":"run_command","args":{"CommandLine":"serve","IsDaemon":true},"status":"in_progress"`)
+	d.text(7, "up")
+	d.responded()
+	d.answerID(three, endTurn)
+	d.want("said third", "step run_command serve", "background 1", "said up", "turn_end failed=false")
+
+	d.say(4, "four")
+	d.called("d", "completed")
+	d.answer("session/list", `{}`)
+	d.text(9, "it ended")
+	d.want("step_end error=false", "background 0", "turn")
+	d.responded()
+	d.text(11, "four it is")
+	d.want("said it ended", "took 4")
+}
+
+// A repeated cancel can come too late for its turn and hit the next, which
+// agy started itself. Then nothing follows the end of its command.
+func TestDirectLateCancelHitsATurnAgyStarted(t *testing.T) {
+	d := openDirect(t)
+	one := d.turn(1, "one")
+	d.text(1, "almost ")
+	d.write(d.conn.Interrupt())
+	d.text(1, "done")
+	d.responded()
+	d.answerID(one, endTurn)
+	d.lines("session/cancel", "session/cancel", "session/cancel")
+	d.call("c", "sleep 9", "in_progress")
+	d.lines()
+	d.called("c", "failed")
+	d.lines("session/list")
+	d.answer("session/list", `{}`)
+	d.want("took 1", "said almost done", "turn_end failed=false", "turn", "step run_command sleep 9", "step_end error=true", "turn_end failed=false")
+	d.turn(2, "two")
+}
+
 // agy loses a cancel that comes before it has begun the turn.
 func TestDirectInterruptBeforeTheTurn(t *testing.T) {
 	d := openDirect(t)
