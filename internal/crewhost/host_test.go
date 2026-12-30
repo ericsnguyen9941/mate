@@ -115,9 +115,7 @@ func TestStartRefusesWhatItCannotRunBeforeAnyAgentDoes(t *testing.T) {
 			c := newCrew(t)
 			l := c.launch("hello")
 			change(c, &l)
-			if err := WriteLaunch(c.dir, l); err != nil {
-				t.Fatal(err)
-			}
+			l = c.written(l)
 			if _, err := Start(Options{CrewDir: c.dir, Launch: l, Agent: fakeDirect{}, Env: os.Environ()}); err == nil {
 				t.Fatal("it started")
 			}
@@ -300,7 +298,7 @@ func TestAMessageRefusedUnheardStaysUntilItIsTaken(t *testing.T) {
 	if len(s.RefusedMessages) != 1 || s.Unsent != 1 || s.Refused != "" {
 		t.Fatalf("state = %+v", s)
 	}
-	if m := s.RefusedMessages[0]; m.ID != id || m.Text != "refuse this\nat first" || m.Why != "not today" || m.At.IsZero() {
+	if m := s.RefusedMessages[0]; m.ID != id || m.Text != "refuse this\nat first" || m.Sum != Sum(m.Text) || m.Why != "not today" || m.At.IsZero() {
 		t.Errorf("refused message = %+v", m)
 	}
 	if got, want := c.kept(), []string{"refuse this\nat first"}; !slices.Equal(got, want) {
@@ -506,6 +504,44 @@ func TestStopEndsWhatTheAgentRunsInASessionOfItsOwn(t *testing.T) {
 	wantGone(t, "a command that ignores SIGTERM", tough)
 }
 
+// A daemon the agent's command started and left to init is nobody's by the
+// time the agent ends, whatever an earlier look saw below the command: it may
+// be a build server, or the captain's core.
+func TestADaemonOutlivesTheCrew(t *testing.T) {
+	t.Parallel()
+	for name, end := range map[string]func(c *crew, h hosted, daemon proc){
+		"a stop right after its command ended": func(_ *crew, h hosted, _ proc) { h.Stop(patience) },
+		"the agent exits later": func(c *crew, h hosted, daemon proc) {
+			eventually(c.t, "agent.json has let the daemon go", func() bool {
+				rec, err := readAgentRecord(c.dir)
+				return err == nil && rec != nil && !slices.ContainsFunc(rec.Running, func(p proc) bool { return p.PID == daemon.PID })
+			})
+			if _, err := h.Say(NewID(), "exit 0", patience); err != nil {
+				c.t.Error(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := newCrew(t)
+			h := c.hold(nil, "daemon soft")
+			daemon := c.sleeper(1)
+			c.recorded(daemon)
+			if err := os.WriteFile(filepath.Join(c.dir, "ready"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "the command ends", func() bool { return h.State().Status == StatusIdle })
+			within(t, "the end", func() {
+				end(c, h, daemon)
+				<-h.ended
+			})
+			if !running(t, daemon) {
+				t.Error("the daemon was ended with the crew")
+			}
+		})
+	}
+}
+
 func TestStopEndsAnAgentThatWillNot(t *testing.T) {
 	t.Parallel()
 	c := newCrew(t)
@@ -691,4 +727,95 @@ func TestStatusFollowsTheEvents(t *testing.T) {
 	if got := h.State().Need; got != "" {
 		t.Errorf("a question already answered leaves the need %q", got)
 	}
+}
+
+// What spawn asks before it says a line again: whether this conversation has
+// it, whether a host still owes it, or neither.
+func TestFindTellsWhoHasAMessage(t *testing.T) {
+	t.Parallel()
+	c := newCrew(t)
+	in := func(conversation, prompt string, mode ...string) hosted {
+		l := c.launch(prompt, mode...)
+		l.Conversation = conversation
+		h, err := Start(Options{CrewDir: c.dir, Launch: c.written(l), Agent: fakeDirect{}, Env: os.Environ()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := hosted{Host: h, ended: make(chan struct{})}
+		go func() { defer close(r.ended); _ = h.Run(context.Background()) }()
+		return r
+	}
+	client := Dial(c.dir)
+	find := func(when, id string, want Delivery) {
+		t.Helper()
+		if got, err := client.Find(context.Background(), id); err != nil || got != want {
+			t.Errorf("%s: Find = %q, %v, want %q", when, got, err, want)
+		}
+	}
+	stop := func(h hosted) {
+		t.Helper()
+		within(t, "Stop", func() { h.Stop(patience); <-h.ended })
+	}
+	took, kept := NewID(), NewID()
+
+	h := in("one", "work", "holds")
+	eventually(t, "the turn runs", func() bool { return h.State().Status == StatusWorking })
+	if got, err := client.Say(context.Background(), kept, "later", 0); err != nil || got != Kept {
+		t.Fatalf("Say = %q, %v", got, err)
+	}
+	find("unsent", kept, Kept)
+	find("never said", took, "")
+	stop(h)
+	if got, err := Unsent(c.dir); err != nil || !slices.Equal(got, []string{"later"}) {
+		t.Errorf("Unsent = %q, %v", got, err)
+	}
+
+	h = in("one", "hello")
+	if got, err := client.Say(context.Background(), took, "more", patience); err != nil || got != Took {
+		t.Fatalf("Say = %q, %v", got, err)
+	}
+	eventually(t, "nothing is unsent", func() bool { return h.State().Unsent == 0 })
+	stop(h)
+	h = in("one", "resumed")
+	find("taken from an earlier host of the conversation", took, Took)
+	stop(h)
+	h = in("two", "fresh")
+	find("taken in another conversation", took, "")
+	stop(h)
+	if got, err := Unsent(c.dir); err != nil || got != nil {
+		t.Errorf("Unsent = %q, %v, want none", got, err)
+	}
+}
+
+func TestAnUntakenPromptIsToldUntilAnAgentTakesOne(t *testing.T) {
+	t.Parallel()
+	c := newCrew(t)
+	want := func(when, prompt string) {
+		t.Helper()
+		if got, err := UntakenPrompt(c.dir); err != nil || got != prompt {
+			t.Errorf("%s: UntakenPrompt = %q, %v, want %q", when, got, err, prompt)
+		}
+	}
+	end := func() {
+		t.Helper()
+		if _, err := End(context.Background(), c.dir, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want("no launch", "")
+	c.launch("one")
+	want("a launch no host held", "one")
+	end()
+	want("after its stop", "one")
+	h := c.hold(nil, "two", "mute")
+	want("while the agent does not take it", "two")
+	end()
+	<-h.ended
+	want("after its host", "two")
+	h = c.hold(nil, "three")
+	eventually(t, "the agent has it", func() bool { return h.State().Briefed })
+	want("taken", "")
+	end()
+	<-h.ended
+	want("after the stop of an agent that had it", "")
 }

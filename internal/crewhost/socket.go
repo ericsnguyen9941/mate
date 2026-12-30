@@ -36,6 +36,7 @@ const (
 const (
 	opState     = "state"
 	opSay       = "say"
+	opFind      = "find"
 	opInterrupt = "interrupt"
 	opStop      = "stop"
 )
@@ -55,7 +56,7 @@ type response struct {
 	OK    bool   `json:"ok"`
 	Error string `json:"error,omitempty"`
 	State *State `json:"state,omitempty"`
-	// Delivery is what became of the message a say gave.
+	// Delivery is what became of the message a say gave, or a find is about.
 	Delivery Delivery `json:"delivery,omitempty"`
 	// Interrupted is whether an interrupt found a turn.
 	Interrupted bool `json:"interrupted,omitempty"`
@@ -109,7 +110,7 @@ func (h *Host) count(reading, answering int) {
 
 func (h *Host) answer(req request) response {
 	wait := time.Duration(req.WaitMS) * time.Millisecond
-	if (req.Op == opSay || req.Op == opInterrupt) && req.Version != ProtocolVersion {
+	if (req.Op == opSay || req.Op == opFind || req.Op == opInterrupt) && req.Version != ProtocolVersion {
 		return response{Error: otherVersion(ProtocolVersion, req.Version)}
 	}
 	switch req.Op {
@@ -123,6 +124,8 @@ func (h *Host) answer(req request) response {
 		}
 		s := h.State()
 		return response{OK: true, Delivery: delivery, State: &s}
+	case opFind:
+		return response{OK: true, Delivery: h.Find(req.ID)}
 	case opInterrupt:
 		return response{OK: true, Interrupted: h.Interrupt()}
 	case opStop:
@@ -239,6 +242,17 @@ func (c Client) Say(ctx context.Context, id, text string, wait time.Duration) (D
 		return "", err
 	}
 	resp, err := c.do(ctx, request{Op: opSay, ID: id, Text: text, WaitMS: wait.Milliseconds()})
+	return resp.Delivery, err
+}
+
+// Find asks what became of the message id: Kept when the agent has not taken
+// it, Took when it took it in the conversation it is in now
+// (Launch.Conversation), empty when neither.
+func (c Client) Find(ctx context.Context, id string) (Delivery, error) {
+	if err := c.speaks(ctx); err != nil {
+		return "", err
+	}
+	resp, err := c.do(ctx, request{Op: opFind, ID: id})
 	return resp.Delivery, err
 }
 

@@ -165,6 +165,9 @@ func End(ctx context.Context, crewDir string, wait time.Duration) (Ended, error)
 		}
 	}
 	defer unlock()
+	if err := carryPrompt(crewDir); err != nil {
+		return out, fmt.Errorf("crewhost: keep the first message of the crew's launch: %w", err)
+	}
 	if err := os.Remove(filepath.Join(crewDir, LaunchName)); err != nil && !os.IsNotExist(err) {
 		return out, fmt.Errorf("crewhost: withdraw the crew's launch: %w", err)
 	}

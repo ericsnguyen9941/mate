@@ -466,7 +466,7 @@ withdraws the messages (`crewhost.Forget`).
 | `host.sock` | the control socket | removed; one a killed host left is removed by the next | a new one | removed |
 | `host.lock` | flock, held as long as the host lives; JSON `pid`, `started`, `version` | the file stays, free | held by the new host | the file stays, free |
 | `agent.json` | the agent's pid and start time and what ran below it, for whoever finds a host that was killed | removed once all of it is gone | a new one | removed |
-| `messages.json` | the messages the agent has not taken, and the ids of the last ones it took | kept | kept: the new host gives them again | removed |
+| `messages.json` | the messages the agent has not taken, the ids of the last ones it took, and the launch's first message until it is taken | kept | kept: the new host gives them again, but not the first message: spawn asks for that one (`crewhost.UntakenPrompt`) and names it in the new one | removed |
 | `agent.jsonl` | what the agent was told, said and ran, one JSON line each, over every session; `mate peek` prints its end | kept | appended to | kept |
 | `host.log`, `host.log.1` | the host's output and the agent's stderr; a start moves a log of `spawn.HostLogMax` (1 MiB) or more to `host.log.1` | kept | appended to | kept |
 
@@ -484,6 +484,15 @@ leaves them to the next one, which offers them marked `Again`, and the
 harness's conn looks for each in the resumed session first. A line the agent
 turned down after it was kept stays in the host's state until it is sent
 again.
+
+**The observer** (`internal/watch`) asks the host instead of reading a pane
+(`watch.Deps.Direct`, `spawn.CrewHostWatch`): the hosts of a project all at
+once, within `watch.DefaultHostTimeout`, whether Herdr answers or not. It files
+the same incident kinds. `runtime_lost` is a host known to be dead while the
+stop lock is free and the meta has not changed since it was read; `stale` is an
+idle agent, one that needs a sign-in or quota, one that works or waits on a
+background task and has said nothing past the working limit, a line the agent
+refused after it was kept, and a host that does not answer.
 
 **One agent per Crew.** Two locks cover its life. `crews/<c>.stop.lock`
 (`store.Workspace.LockCrewStop`) is held by a stop, a halt and every relaunch

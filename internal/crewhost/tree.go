@@ -19,8 +19,10 @@ import (
 // look; a pid and the second it started in are one process's, and nothing
 // here signals a process on less.
 type proc struct {
-	PID        int       `json:"pid"`
-	Started    time.Time `json:"started"`
+	PID     int       `json:"pid"`
+	Started time.Time `json:"started"`
+	// Start is platform.ProcessStart, where that says more than Started.
+	Start      string `json:"start,omitempty"`
 	ppid, pgid int
 }
 
@@ -59,6 +61,7 @@ func listProcs() (procs, error) {
 		if err != nil {
 			return nil, fmt.Errorf("list the processes: ps printed %q: %w", strings.TrimSpace(line), err)
 		}
+		p.Start = platform.ProcessStart(p.PID)
 		all[p.PID] = p
 	}
 	if _, ok := all[os.Getpid()]; !ok {
@@ -86,10 +89,13 @@ func parseProc(f []string) (p proc, err error) {
 	return p, err
 }
 
-// runs reports whether p itself still runs. Linux works a start out from the
-// clock of the boot, which may step by one second between two looks.
+// runs reports whether p itself still runs. Where Started is all there is to
+// go by, two looks may round it to seconds that are one apart.
 func (t procs) runs(p proc) bool {
 	q, ok := t[p.PID]
+	if ok && p.Start != "" && q.Start != "" {
+		return p.Start == q.Start
+	}
 	return ok && q.Started.Sub(p.Started).Abs() <= time.Second
 }
 

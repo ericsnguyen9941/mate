@@ -320,7 +320,9 @@ func TestStartRefusesAWithdrawnLaunch(t *testing.T) {
 	if err := start(first); !errors.Is(err, errWithdrawn) {
 		t.Errorf("Start after the stop: %v", err)
 	}
-	c.launch("second")
+	// Word for word the same, it is another launch: this host is late, and
+	// whoever wrote that one waits for its own.
+	c.launch("first")
 	if err := start(first); !errors.Is(err, errWithdrawn) {
 		t.Errorf("Start of the launch before the last: %v", err)
 	}
