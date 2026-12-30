@@ -209,6 +209,9 @@ type Deps struct {
 	// only for a crew's Herdr call that ran out HerdrTimeout (a build or
 	// test that predates it).
 	Session SessionFunc
+	// Direct answers for the crews that have no terminal (direct.go). Nil
+	// means nobody can, and such a crew is left alone.
+	Direct  DirectFunc
 	Clock   Clock
 	Sleeper Sleeper
 	// Timeline records what the files say into `.mate/mate.db`. Nil
@@ -240,6 +243,9 @@ type Deps struct {
 	// HerdrTimeout bounds each Herdr call of a round; zero means
 	// DefaultHerdrTimeout.
 	HerdrTimeout time.Duration
+	// HostTimeout bounds what a round waits for the hosts of a project's
+	// direct crews; zero means DefaultHostTimeout.
+	HostTimeout time.Duration
 	// Observer reads each pane snapshot that differs from the last one it
 	// read; the health column is its Observation's composer, kept while the
 	// pane does not change. It is asked in the background, so a slow answer
@@ -336,6 +342,13 @@ func (d Deps) herdrTimeout() time.Duration {
 	return DefaultHerdrTimeout
 }
 
+func (d Deps) hostTimeout() time.Duration {
+	if d.HostTimeout > 0 {
+		return d.HostTimeout
+	}
+	return DefaultHostTimeout
+}
+
 // Watcher observes the open crews of a workspace.
 //
 // One Watcher polls from one goroutine: Start owns it, and a caller driving
@@ -422,6 +435,11 @@ type observation struct {
 	// working ceiling (CON-281), on a pane that read as working: a busy
 	// composer does not resolve it, only the pane or the status moving.
 	staleWorking bool
+	// silentFor is how long a direct crew's host has run and given no round
+	// an answer, and silentAt the last round if that was one of them
+	// (direct.go's silentDirect).
+	silentFor time.Duration
+	silentAt  time.Time
 }
 
 // New builds an observer over a workspace. It does not poll until Start or
@@ -684,12 +702,13 @@ func (w *Watcher) pollProject(ctx context.Context, project string, sweep bool, n
 	if err != nil {
 		return true, fmt.Errorf("watch: read incidents of %s: %w", project, err)
 	}
-	crews, err := w.openCrews(project, sweep)
+	crews, direct, err := w.openCrews(project, sweep)
 	if err != nil {
 		return true, fmt.Errorf("watch: list crews of %s: %w", project, err)
 	}
 	listed[project] = true
 	busy := len(crews) > 0 || w.mateLive(project)
+	hosts := w.askHosts(ctx, project, direct)
 
 	var errs []error
 	for _, crew := range crews {
@@ -698,7 +717,7 @@ func (w *Watcher) pollProject(ctx context.Context, project string, sweep bool, n
 		}
 		ref := CrewRef{Project: project, Crew: crew}
 		seen[ref] = true
-		if err := w.pollCrew(ctx, ref, now, open, results); err != nil {
+		if err := w.pollCrew(ctx, ref, hosts[crew], now, open, results); err != nil {
 			errs = append(errs, fmt.Errorf("watch: observe crew %s of %s: %w", crew, project, err))
 		}
 	}
@@ -779,8 +798,9 @@ func (w *Watcher) resolveClosed(project string, watched []string, now time.Time,
 	return errors.Join(errs...)
 }
 
-// pollCrew is the whole contract of mvp.md section 4b for one crew.
-func (w *Watcher) pollCrew(ctx context.Context, ref CrewRef, now time.Time,
+// pollCrew is the whole contract of mvp.md section 4b for one crew. host is
+// what a direct crew's host answered, and nil for a crew in a Herdr pane.
+func (w *Watcher) pollCrew(ctx context.Context, ref CrewRef, host *hostAnswer, now time.Time,
 	open map[incidentKey]bool, results map[CrewRef]Health) error {
 
 	obs := w.observation(ref)
@@ -802,6 +822,9 @@ func (w *Watcher) pollCrew(ctx context.Context, ref CrewRef, now time.Time,
 		obs.changedAt = now
 	} else if statusMoved {
 		obs.changedAt = now
+	}
+	if host != nil {
+		return w.pollDirect(ref, obs, host, statusMoved, now, open, results)
 	}
 
 	// Every Herdr call is bounded on its own (Deps.HerdrTimeout): the
@@ -1171,7 +1194,7 @@ type incidentKey struct {
 func (w *Watcher) openIncidents(project string, sweep bool) (map[incidentKey]bool, error) {
 	log := w.logs[project]
 	if log == nil || sweep {
-		log = &incidentLog{open: make(map[incidentKey]bool)}
+		log = &incidentLog{open: make(map[incidentKey]bool), text: make(map[incidentKey]string)}
 	}
 	entries, next, err := w.ws.ReadIncidents(project, log.at)
 	if err != nil {
@@ -1179,7 +1202,7 @@ func (w *Watcher) openIncidents(project string, sweep bool) (map[incidentKey]boo
 	}
 	for _, e := range entries {
 		key := incidentKey{CrewRef{Project: project, Crew: e.Crew}, box.IncidentKind(e.Kind)}
-		log.open[key] = e.Open()
+		log.open[key], log.text[key] = e.Open(), e.Text
 	}
 	log.at = next
 	w.logs[project] = log
@@ -1189,10 +1212,12 @@ func (w *Watcher) openIncidents(project string, sweep bool) (map[incidentKey]boo
 // incidentLog is what the rounds have read of a project's incidents.log:
 // up to where, and which incidents it says are open. Its map is the one a
 // round hands its rules, so what they append is in it at once, and is read
-// back, to the same effect, by the next round.
+// back, to the same effect, by the next round. text is each one's last line,
+// as of the round's start.
 type incidentLog struct {
 	at   int64
 	open map[incidentKey]bool
+	text map[incidentKey]string
 }
 
 func (w *Watcher) openIncident(ref CrewRef, kind box.IncidentKind, now time.Time,
@@ -1250,20 +1275,22 @@ func (w *Watcher) appendIncident(ref CrewRef, kind box.IncidentKind, state strin
 // reopens a crew - `mate crew relaunch`, a person's edit - rewrites the
 // file whole. A sweep reads every meta. On the captain's workspace a busy
 // project holds hundreds of closed crews and a handful of open ones.
-func (w *Watcher) openCrews(project string, sweep bool) ([]string, error) {
+//
+// direct has the metas of the direct crews among them.
+func (w *Watcher) openCrews(project string, sweep bool) (out []string, direct map[string]map[string]string, err error) {
 	entries, err := os.ReadDir(w.ws.CrewsDir(project))
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, nil
+			return nil, nil, nil
 		}
-		return nil, err
+		return nil, nil, err
 	}
+	direct = make(map[string]map[string]string)
 	closed := w.closed[project]
 	if closed == nil || sweep {
 		closed = make(map[string]metaStat)
 	}
 	next := make(map[string]metaStat, len(closed))
-	var out []string
 	for _, e := range entries {
 		if e.IsDir() {
 			continue
@@ -1290,10 +1317,13 @@ func (w *Watcher) openCrews(project string, sweep bool) ([]string, error) {
 			continue
 		}
 		out = append(out, id)
+		if store.CrewDirect(meta) {
+			direct[id] = meta
+		}
 	}
 	w.closed[project] = next
 	sort.Strings(out)
-	return out, nil
+	return out, direct, nil
 }
 
 // metaStat is a crew meta's size and modification time.

@@ -84,3 +84,23 @@ func TestAFailedLookIsNotAnEmptyOne(t *testing.T) {
 		t.Errorf("listProcs = %v with a ps that prints nothing", got)
 	}
 }
+
+// Where the system says which boot and tick a process started at, a clock
+// that stepped since the last look does not make it another one.
+func TestAStartOutlivesAStepOfTheClock(t *testing.T) {
+	t.Parallel()
+	then := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	all := procs{7: {PID: 7, Started: then.Add(time.Hour), Start: "boot/42"}}
+	for name, tc := range map[string]struct {
+		known proc
+		want  bool
+	}{
+		"the same, by a clock an hour behind": {proc{PID: 7, Started: then, Start: "boot/42"}, true},
+		"another in the same second":          {proc{PID: 7, Started: then.Add(time.Hour), Start: "boot/43"}, false},
+		"known by the clock alone":            {proc{PID: 7, Started: then.Add(time.Hour)}, true},
+	} {
+		if got := all.runs(tc.known); got != tc.want {
+			t.Errorf("%s: runs = %v, want %v", name, got, tc.want)
+		}
+	}
+}

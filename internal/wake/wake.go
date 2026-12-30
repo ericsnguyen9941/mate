@@ -183,9 +183,9 @@ func writeWakeItem(ctx context.Context, out *strings.Builder, w *store.Workspace
 	case autopilot.ItemNoTurn:
 		// The observer's text is "no turn in the ledger <d> after launch".
 		// The crew is not blocked, it never started: look once, and
-		// relaunch it if the pane shows nothing or a sign-in screen.
+		// relaunch it if that shows nothing or a sign-in screen.
 		fmt.Fprintf(out, "no turn %s: %s, open for %s\n", crew, it.Text, formatAge(it.QuietFor))
-		fmt.Fprintf(out, "  next: mate peek %s; if the pane is empty or at a sign-in screen, mate crew relaunch %s\n", crew, crew)
+		fmt.Fprintf(out, "  next: mate peek %s; if it shows nothing or a sign-in screen, mate crew relaunch %s\n", crew, crew)
 	case autopilot.ItemBudget:
 		// The observer's text is "<used> tokens of <budget> tokens"; the
 		// half-budget one (CON-76) carries box.BudgetHalfPrefix and the

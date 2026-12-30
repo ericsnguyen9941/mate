@@ -139,7 +139,7 @@ That is a refusal to destroy work: get the branch merged, or ask the captain whe
 
 **`brief append` / `brief revise`** refuse a Crew with no live agent and leaves the brief alone.
 A revision file is a complete task with the existing captain words unchanged; `append --revision` saves it together with new words. Neither command changes the worker rules outside `# Task`.
-When the brief changed but the send was refused, stderr prints the exact `mate send` line to run once the Crew is free: run that, never `brief append` again, or the words land twice.
+When the brief changed but the send was refused, stderr prints the exact `mate send` line to run once the Crew can take it: run that, never `brief append` again, or the words land twice.
 
 **`mate send`** refusals are in `crew-recovery`.
 

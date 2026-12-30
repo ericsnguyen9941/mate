@@ -180,7 +180,7 @@ func TestWakePrintsANoTurnIncidentWithTheBlocked(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := run(t, w)
-	want := "no turn busy-k5: no turn in the ledger 6m0s after launch, open for 6m\n  next: mate peek busy-k5; if the pane is empty or at a sign-in screen, mate crew relaunch busy-k5\n"
+	want := "no turn busy-k5: no turn in the ledger 6m0s after launch, open for 6m\n  next: mate peek busy-k5; if it shows nothing or a sign-in screen, mate crew relaunch busy-k5\n"
 	if !strings.Contains(text, want) {
 		t.Fatalf("wake lacks %q:\n%s", want, text)
 	}

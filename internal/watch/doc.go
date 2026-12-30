@@ -36,6 +36,17 @@
 //   - `runtime_lost`: Herdr answered that it does not have that agent, and
 //     no `crew stop` of it is in flight or has closed it.
 //
+// A direct crew (store.CrewDirect) has no pane and Herdr knows nothing of it:
+// the round asks the crew's own host instead (Deps.Direct, direct.go), and
+// no question to Herdr is made or awaited for it. The incidents are the same
+// two. `runtime_lost` is a host that is dead while nobody stops the crew or
+// starts it again. `stale` is an agent that has been idle for the threshold,
+// or at work without a line for the working ceiling, under the same verbs; one
+// that has needed a person for the threshold - a sign-in, a quota - whatever
+// the verb; at once, one that refused a message after its sender was told
+// that it was kept; and a host that runs but has not answered for the
+// threshold.
+//
 // Two more are filed through this package's seams at the end of a poll by
 // the timeline's ledger checks (internal/timeline): `budget`, a crew past
 // its token budget, and `no_turn` (CON-74), a working crew launched more

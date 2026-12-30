@@ -29,11 +29,12 @@ import (
 // command an agent runs, a host to kill -9, and what a login shell prints
 // its environment with.
 const (
-	roleEnv    = "MATE_CREWHOST_TEST"
-	roleAgent  = "agent"
-	roleHost   = "host"
-	roleSleep  = "sleep"
-	roleOrphan = "orphan"
+	roleEnv      = "MATE_CREWHOST_TEST"
+	roleAgent    = "agent"
+	roleHost     = "host"
+	roleSleep    = "sleep"
+	roleOrphan   = "orphan"
+	roleLauncher = "launcher"
 )
 
 func TestMain(m *testing.M) {
@@ -59,6 +60,13 @@ func TestMain(m *testing.M) {
 	case roleOrphan:
 		// Starts a sleeper and leaves it to init.
 		_ = startSleeper(os.Args[1], os.Stdout, os.Stderr)
+		os.Exit(0)
+	case roleLauncher:
+		// Starts a sleeper and leaves it to init once the test says so.
+		_ = startSleeper(os.Args[1], nil, nil)
+		for deadline := time.Now().Add(patience); !exists(filepath.Dir(os.Getenv("FAKE_PIDS")), "ready") && time.Now().Before(deadline); {
+			time.Sleep(5 * time.Millisecond)
+		}
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
@@ -247,6 +255,12 @@ func fakeAgent() int {
 				cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 				_ = platform.StartNewSession(cmd)
 				_ = cmd.Wait()
+			case "daemon": // a command that starts another and ends once that is ready
+				out("step c1")
+				cmd := exec.Command(os.Args[0], arg)
+				cmd.Env = append(os.Environ(), roleEnv+"="+roleLauncher)
+				_ = platform.StartNewSession(cmd)
+				_ = cmd.Wait()
 			case "exit":
 				code, _ := strconv.Atoi(arg)
 				return code
@@ -372,7 +386,17 @@ func (c *crew) launch(prompt string, mode ...string) Launch {
 	if slices.Contains(mode, "holds") {
 		l.Args = append(l.Args, "--holds")
 	}
+	return c.written(l)
+}
+
+// written is l as WriteLaunch leaves it for the host.
+func (c *crew) written(l Launch) Launch {
+	c.t.Helper()
 	if err := WriteLaunch(c.dir, l); err != nil {
+		c.t.Fatal(err)
+	}
+	l, err := ReadLaunch(c.dir)
+	if err != nil {
 		c.t.Fatal(err)
 	}
 	return l

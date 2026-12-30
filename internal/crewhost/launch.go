@@ -59,6 +59,9 @@ func OutputPath(crewDir string) string { return filepath.Join(crewDir, OutputNam
 
 // Launch is one agent to hold, as spawn prepared it.
 type Launch struct {
+	// ID is this launch's own (WriteLaunch): another one of the same words
+	// is not it.
+	ID      string `json:"id"`
 	Project string `json:"project"`
 	Crew    string `json:"crew"`
 	// Harness is the harness kind whose Direct capability reads the agent.
@@ -75,6 +78,10 @@ type Launch struct {
 	UnsetEnv []string `json:"unset_env,omitempty"`
 	// Prompt is the first message.
 	Prompt string `json:"prompt"`
+	// Conversation names the conversation the launch opens or goes on with,
+	// in words of spawn's own: a message the agent took in another one is
+	// not in this (Client.Find).
+	Conversation string `json:"conversation,omitempty"`
 }
 
 func (l Launch) valid() error {
@@ -93,11 +100,13 @@ func (l Launch) valid() error {
 	return nil
 }
 
-// WriteLaunch writes the launch into crewDir, replacing the last one.
+// WriteLaunch writes the launch into crewDir under an ID of its own,
+// replacing the last one.
 func WriteLaunch(crewDir string, l Launch) error {
 	if err := l.valid(); err != nil {
 		return err
 	}
+	l.ID = NewID()
 	return writeJSON(filepath.Join(crewDir, LaunchName), l)
 }
 

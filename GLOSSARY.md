@@ -23,7 +23,7 @@ _Avoid_: dùng "headless" cho mate core hay cho bất kỳ process nào khác
 _Trong code_: `spawn.ModeHeadless`; `internal/matehost`; `store.MateHostDetached`
 
 **Crew**:
-Agent thực thi một phần việc do Mate giao. Vòng đời Crew tách khỏi trạng thái việc mà công cụ theo dõi task của project ghi.
+Agent thực thi một phần việc do Mate giao. Vòng đời Crew tách khỏi trạng thái việc mà công cụ theo dõi task của project ghi. Crew chạy trong pane Herdr hoặc trong Crew host, tùy Crew runner.
 
 **Jev**:
 Mô hình ngoài (TypeSafe) mà mate hỏi để gọi tên điều một pane đang hiện, khi bộ đọc fixture không đọc ra. Lời Jev chỉ là gợi ý, không tự cho phép hành động nào.
@@ -84,7 +84,7 @@ Lời mate nhắc Mate ghi lại những gì chỉ có trong hội thoại, ngay
 _Trong code_: `memory.StowLine`; `outbox.Sender.Stow`
 
 **Settle**:
-Bước ngay sau khi một agent khởi động: trả lời các hộp thoại khởi động của harness cho tới khi pane sẵn sàng nhận lệnh.
+Bước ngay sau khi một agent khởi động: trả lời các hộp thoại khởi động của harness cho tới khi pane sẵn sàng nhận lệnh. Crew direct không có pane nên không có bước này: spawn chờ agent nhận brief.
 _Avoid_: dùng "settle" cho việc outbox đánh dấu một dòng đã giao
 _Trong code_: `spawn.Settlement`; `settleStartupPrompt` (`internal/spawn/settle.go`)
 
@@ -99,6 +99,15 @@ _Trong code_: `core.Engine` (`internal/core`)
 Lúc session của một Mate headless được mở trong TUI gốc của harness (`./tui` trong pane shell của Mate, tức `mate mate-agent tui`). Trong lúc đó host của Mate đó không chạy lượt nào, và Office, Agent City, console chỉ được xem; cờ là của cả workspace và tắt khi TUI tắt.
 _Avoid_: dùng "TUI" cho console hay REPL của mate
 _Trong code_: `store.TUIHolder` (`.mate/tui.lock`); `query.TUIStatus`; `matehost.RunTUI`; `coreapi.ErrTUI`
+
+**Crew runner**:
+Nơi agent của một Crew chạy: `herdr`, mặc định, là TUI của harness trong một pane Herdr; `direct` là một Crew host, không có terminal. Đặt cho cả Project bằng `mate project crew-runner <project> [herdr|direct]` và chỉ áp cho Crew spawn sau đó; mỗi Crew giữ kiểu của nó tới khi đóng. Harness chưa chạy được direct, và Crew trên node, vẫn chạy trong pane.
+_Avoid_: gọi Crew direct là headless (chữ đó chỉ kiểu chạy của Mate)
+_Trong code_: `store.CrewRunnerHerdr`, `store.CrewRunnerDirect`; `runner=direct` trong meta của Crew (`store.CrewDirect`), không có key là Herdr
+
+**Crew host**:
+Process nền riêng của một Crew direct (`mate crew host`): giữ stdin và stdout của agent, nhận dòng gửi cho Crew kể cả khi agent đang bận, và trả lời trên `host.sock` trong thư mục của Crew. Sống qua lúc core hay console tắt; agent kết thúc thì host kết thúc. Khác host của Mate headless.
+_Trong code_: `internal/crewhost`; `hostRunner` (`internal/spawn/crew_direct.go`)
 
 **Hub**:
 Máy giữ workspace chính của một cụm: Mate, core, review và merge đều ở đây. Hub gọi sang node qua SSH, node không gọi ngược.

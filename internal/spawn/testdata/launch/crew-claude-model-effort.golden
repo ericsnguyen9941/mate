@@ -133,8 +133,8 @@ worktree=.worktrees/shop-k3
 (empty)
 --- end {{WORKSPACE}}/.mate/projects/shop/crews/k3.status ---
 
---- created {{WORKSPACE}}/.mate/projects/shop/crews/k3/brief.md mode=-rw-r--r-- bytes=9817 ---
-(rendered asset) sha256=9cb8c8dca53218cd376ffcc0bd4e8dd5046a4524346a02ea4af606a4e17bede0
+--- created {{WORKSPACE}}/.mate/projects/shop/crews/k3/brief.md mode=-rw-r--r-- bytes=9816 ---
+(rendered asset) sha256=d3d52b43df57cb4807eebf00b3faf98ba9081c4f67dbe7a2272e056f053b028d
 --- end {{WORKSPACE}}/.mate/projects/shop/crews/k3/brief.md ---
 
 --- created {{WORKSPACE}}/.mate/projects/shop/crews/k3/harness-profile.json mode=-rw------- bytes=2541 ---
@@ -226,12 +226,12 @@ worktree=.worktrees/shop-k3
     {
       "path": "embedded:crew/brief.md.tmpl",
       "role": "crew_prompt_template",
-      "sha256": "c14ed42a6d0bca88a89af78a49291c2b22b66a436038fcdfd5bc185caa79cb95",
-      "bytes": 16755,
+      "sha256": "f9901cad68a7eed83c90d26af9f43059993db5306f0464ad60756efcfadf111b",
+      "bytes": 16754,
       "state": "configured"
     }
   ],
-  "fingerprint": "60a19329ed40937b4e240af0334adbc9cf59d732deb62d283306e5f24d2fac66"
+  "fingerprint": "75e0cdd58c41b332aeb2232f0851ade17d11c2a1480c6a29f89acd84b1a0ff08"
 }
 --- end {{WORKSPACE}}/.mate/projects/shop/crews/k3/harness-profile.json ---
 

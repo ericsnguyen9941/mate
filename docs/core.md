@@ -112,6 +112,7 @@ snapshot               15    10ms   20ms   75ms   1%    2.05s ago
 recovery               1     18ms   18ms   18ms   0%    35.71s ago
 workspace.yaml reload  17    0.1ms  0.2ms  0.6ms  0%    1.71s ago
 host watch             8     0.0ms  0.0ms  0.0ms  0%    702ms ago
+crew host watch        8     0.0ms  0.0ms  0.0ms  0%    702ms ago
 notifications          0     -      -      -      -     never
 
 heap        3.3 MB live · 18.5 MB mapped by Go · peak RSS 29.9 MB
@@ -292,6 +293,25 @@ open long opens no `wedged` incident.
 
 The flag goes up before the wait for the turn in flight, so the UIs only
 look during that wait too.
+
+## The direct Crews' hosts
+
+A Crew spawned under `crew_runner: direct` has a host of its own too, and the
+core treats it the same way: stopping or restarting the core sends it
+nothing, and while the core runs it looks at each of them every 5 seconds,
+starts one found dead twice in a row under the same `pid` again on its
+session, and gives up at the fourth death within 10 minutes, saying so in the
+same places (`Crew shop/k3: host died 4 times in 10m; not restarting`; the
+Crew's row instead of the Mate's). What differs:
+
+| Case | What the core does |
+| -- | -- |
+| Anyone stops, halts or relaunches the Crew, from a shell too | Leaves it alone: they hold `crews/<c>.stop.lock` until its meta is right, and the core takes that lock itself before it restarts a host. |
+| The Crew is closed, or its meta records no agent | Nothing. |
+| A Crew in a Herdr pane | Nothing: Herdr reports it, and nothing starts it again by itself. |
+
+`mate core stats` counts it as `crew host watch`. The Crew side is in
+`docs/architecture.md` section 2, "A Crew without a terminal".
 
 ## After installing a new mate
 

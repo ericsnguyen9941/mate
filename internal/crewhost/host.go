@@ -3,6 +3,8 @@ package crewhost
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -81,10 +83,17 @@ type State struct {
 // (Item.Message).
 type RefusedMessage struct {
 	ID string `json:"id"`
-	// Text is how the message begins.
+	// Text is how the message begins, Sum the Sum of all of it.
 	Text string    `json:"text"`
+	Sum  string    `json:"sum"`
 	Why  string    `json:"why"`
 	At   time.Time `json:"at"`
+}
+
+// Sum tells one message's text from another's.
+func Sum(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:])
 }
 
 // message is one the agent has not taken yet.
@@ -92,8 +101,8 @@ type message struct {
 	ID   string    `json:"id"`
 	Text string    `json:"text"`
 	At   time.Time `json:"at"`
-	// first is the launch's own message. It is not kept past this host: a
-	// relaunch brings its own.
+	// first is the launch's own message. No later host gives it, since a
+	// relaunch brings its own; UntakenPrompt still tells what it was.
 	first bool
 	// again is a message an earlier host left (harness.DirectMessage).
 	again bool
@@ -111,9 +120,24 @@ type message struct {
 type messages struct {
 	// Unsent are the messages the agent has not taken, oldest first.
 	Unsent []*message `json:"unsent"`
-	// Taken are the ids of the last maxTaken it has, oldest first: a
-	// caller that never heard so says the message again.
-	Taken []string `json:"taken"`
+	// Taken are the last maxTaken it has, oldest first: a caller that never
+	// heard so says the message again.
+	Taken []taken `json:"taken"`
+	// Launch is the ID of the last launch a host held, Prompt its first
+	// message while the agent has not taken it (UntakenPrompt).
+	Launch string `json:"launch,omitempty"`
+	Prompt string `json:"prompt,omitempty"`
+}
+
+// taken is a message the agent has, and the Launch.Conversation it took it
+// in.
+type taken struct {
+	ID string `json:"id"`
+	In string `json:"in,omitempty"`
+}
+
+func (b messages) took(id string) bool {
+	return slices.ContainsFunc(b.Taken, func(t taken) bool { return t.ID == id })
 }
 
 // maxTaken is how many taken ids are kept. A caller repeats a message
@@ -179,9 +203,9 @@ type Host struct {
 	// steps are the running calls, oldest first.
 	steps  []harness.ToolCall
 	unsent []*message
-	// taken are the ids of the messages the agent has, so one said again is
-	// not given twice.
-	taken    []string
+	// taken are the messages the agent has, so one said again is not given
+	// twice.
+	taken    []taken
 	out      [][]byte
 	outReady chan struct{}
 	// tookAt is when the agent took a message that no turn has followed yet.
@@ -277,6 +301,15 @@ func start(opts Options, unlock func()) (_ *Host, err error) {
 		return nil, err
 	}
 	h.conn = direct.Conn
+	now := time.Now()
+	h.unsent = append(h.unsent, &message{ID: NewID(), Text: opts.Launch.Prompt, At: now, first: true})
+	for _, m := range left.Unsent {
+		m.again = true
+		h.unsent = append(h.unsent, m)
+	}
+	if err := h.keep(h.unsent); err != nil {
+		return nil, fmt.Errorf("crewhost: keep the messages: %w", err)
+	}
 	env := launchEnv(opts.Env, opts.Launch, direct.Env)
 	program, err := lookProgram(opts.Launch.Program, opts.Launch.Dir, env)
 	if err != nil {
@@ -285,7 +318,6 @@ func start(opts Options, unlock func()) (_ *Host, err error) {
 	if err := h.startAgent(program, direct.Args, env); err != nil {
 		return nil, err
 	}
-	now := time.Now()
 	h.state = State{Version: ProtocolVersion, PID: os.Getpid(), AgentPID: h.agent.PID, Status: StatusStarting, Since: now, LastLineAt: now}
 	h.logf("pid %d holds %s, pid %d", os.Getpid(), program, h.agent.PID)
 	if len(direct.Omitted) > 0 {
@@ -294,11 +326,6 @@ func start(opts Options, unlock func()) (_ *Host, err error) {
 
 	h.mu.Lock()
 	h.send(h.conn.Open())
-	h.unsent = append(h.unsent, &message{ID: NewID(), Text: opts.Launch.Prompt, At: now, first: true})
-	for _, m := range left.Unsent {
-		m.again = true
-		h.unsent = append(h.unsent, m)
-	}
 	for _, m := range h.unsent {
 		h.give(m)
 	}
@@ -399,7 +426,7 @@ func (h *Host) State() State {
 	s.Unsent, s.Background = len(h.unsent), h.background
 	for _, m := range h.unsent {
 		if m.refused != "" {
-			s.RefusedMessages = append(s.RefusedMessages, RefusedMessage{ID: m.ID, Text: cut(m.Text, maxTextLine), Why: cut(m.refused, maxTextLine), At: m.refusedAt})
+			s.RefusedMessages = append(s.RefusedMessages, RefusedMessage{ID: m.ID, Text: cut(m.Text, maxTextLine), Sum: Sum(m.Text), Why: cut(m.refused, maxTextLine), At: m.refusedAt})
 		}
 	}
 	if n := len(h.steps); n > 0 {
@@ -421,7 +448,7 @@ func (h *Host) Say(id, text string, wait time.Duration) (Delivery, error) {
 		return "", errors.New("the message has no id")
 	}
 	h.mu.Lock()
-	if slices.Contains(h.taken, id) {
+	if (messages{Taken: h.taken}).took(id) {
 		h.mu.Unlock()
 		return Took, nil
 	}
@@ -469,6 +496,19 @@ func (h *Host) Say(id, text string, wait time.Duration) (Delivery, error) {
 	return Took, nil
 }
 
+// Find is Client.Find.
+func (h *Host) Find(id string) Delivery {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	switch {
+	case h.waiting(id) != nil:
+		return Kept
+	case slices.Contains(h.taken, taken{ID: id, In: h.opts.Launch.Conversation}):
+		return Took
+	}
+	return ""
+}
+
 // Interrupt ends the running turn.
 func (h *Host) Interrupt() bool {
 	h.mu.Lock()
@@ -483,13 +523,14 @@ func (h *Host) Interrupt() bool {
 // signalled. forced says why it did not exit on its own. Any number may run
 // at once, and each is told how it went; the least patient sets the pace.
 func (h *Host) Stop(wait time.Duration) (forced string) {
+	// What runs now must be gone at the end, whoever the interrupted turn or
+	// the agent's own exit leaves it to; what the last look saw and the agent
+	// has left to init since must not.
+	h.look()
 	h.mu.Lock()
 	first := !h.closing
 	h.closing = true
 	h.mu.Unlock()
-	// What runs now must be gone at the end, whoever the interrupted turn or
-	// the agent's own exit leaves it to.
-	h.look()
 	deadline := time.Now().Add(wait)
 	h.mu.Lock()
 	if first {
@@ -580,7 +621,7 @@ func (h *Host) settle(now time.Time, id, refused string) {
 		h.unsent = slices.DeleteFunc(slices.Clone(h.unsent), func(o *message) bool { return o == m })
 	}
 	if refused == "" {
-		h.taken = append(h.taken, id)
+		h.taken = append(h.taken, taken{ID: id, In: h.opts.Launch.Conversation})
 		if n := len(h.taken); n > maxTaken {
 			h.taken = slices.Clone(h.taken[n-maxTaken:])
 		}
@@ -644,6 +685,7 @@ func (h *Host) apply(now time.Time, e harness.DirectEvent) {
 		h.steps = append(h.steps, e.Call)
 		h.wantLook()
 	case harness.DirectStepEnd:
+		h.wantLook()
 		for i, c := range h.steps {
 			if c.ID == e.Result.ID {
 				h.steps = append(h.steps[:i:i], h.steps[i+1:]...)
@@ -655,6 +697,7 @@ func (h *Host) apply(now time.Time, e harness.DirectEvent) {
 		}
 	case harness.DirectTurnEnd:
 		h.turning, h.steps = false, nil
+		h.wantLook()
 		if e.Failed {
 			h.state.Failed = e.Text
 		}
@@ -735,9 +778,11 @@ func (h *Host) keep(unsent []*message) error {
 	if h.released {
 		return errors.New("the host has let the crew go")
 	}
-	box := messages{Unsent: []*message{}, Taken: h.taken}
+	box := messages{Unsent: []*message{}, Taken: h.taken, Launch: h.opts.Launch.ID}
 	for _, m := range unsent {
-		if !m.first {
+		if m.first {
+			box.Prompt = m.Text
+		} else {
 			box.Unsent = append(box.Unsent, m)
 		}
 	}
@@ -749,23 +794,82 @@ func (h *Host) keep(unsent []*message) error {
 // that never starts again loses more than it.
 func (h *Host) readMessages() (messages, error) {
 	path := filepath.Join(h.opts.CrewDir, MessagesName)
-	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return messages{}, nil
-	}
-	if err != nil {
-		return messages{}, err
-	}
-	var box messages
-	if err := json.Unmarshal(data, &box); err != nil {
+	box, err := readMessages(h.opts.CrewDir)
+	if errors.Is(err, errDamaged) {
 		if rerr := os.Rename(path, path+".bad"); rerr != nil {
 			return messages{}, fmt.Errorf("crewhost: %s: %w", MessagesName, errors.Join(err, rerr))
 		}
 		h.logf("%s could not be read (%v); it is now %s.bad, and a message in it was not given", MessagesName, err, MessagesName)
 		return messages{}, nil
 	}
-	box.Unsent = slices.DeleteFunc(box.Unsent, func(m *message) bool { return m == nil || m.ID == "" || slices.Contains(box.Taken, m.ID) })
+	return box, err
+}
+
+// errDamaged is a MessagesName that does not parse.
+var errDamaged = errors.New("it is not what a host writes")
+
+// readMessages is what MessagesName in crewDir says, nothing when there is
+// none.
+func readMessages(crewDir string) (messages, error) {
+	var box messages
+	data, err := os.ReadFile(filepath.Join(crewDir, MessagesName))
+	if os.IsNotExist(err) {
+		return box, nil
+	}
+	if err != nil {
+		return box, err
+	}
+	if err := json.Unmarshal(data, &box); err != nil {
+		return messages{}, fmt.Errorf("%w: %w", errDamaged, err)
+	}
+	box.Unsent = slices.DeleteFunc(box.Unsent, func(m *message) bool { return m == nil || m.ID == "" || box.took(m.ID) })
 	return box, nil
+}
+
+// Unsent are the messages the agent of the Crew in crewDir never took,
+// oldest first, without the launch's own: what a Forget drops.
+func Unsent(crewDir string) ([]string, error) {
+	box, err := readMessages(crewDir)
+	var out []string
+	for _, m := range box.Unsent {
+		out = append(out, m.Text)
+	}
+	return out, err
+}
+
+// UntakenPrompt is the first message of the Crew's last launch when no agent
+// took it, empty when one did. A relaunch asks, since no host gives it again.
+func UntakenPrompt(crewDir string) (string, error) {
+	box, err := readMessages(crewDir)
+	if err != nil {
+		return "", err
+	}
+	// A launch no host has held is there until its Crew is stopped (End).
+	if l, err := ReadLaunch(crewDir); err == nil && l.ID != box.Launch {
+		return l.Prompt, nil
+	}
+	return box.Prompt, nil
+}
+
+// carryPrompt keeps the prompt of a launch no host has held for
+// UntakenPrompt, before the launch goes. The caller holds the host lock.
+func carryPrompt(crewDir string) error {
+	l, err := ReadLaunch(crewDir)
+	if err != nil {
+		return nil // no launch, or none that could have run
+	}
+	box, err := readMessages(crewDir)
+	if errors.Is(err, errDamaged) {
+		return nil // the next host sets it aside
+	}
+	if err != nil || l.ID == box.Launch {
+		return err
+	}
+	box.Launch, box.Prompt = l.ID, l.Prompt
+	if box.Unsent == nil {
+		box.Unsent = []*message{}
+	}
+	return writeJSON(filepath.Join(crewDir, MessagesName), box)
 }
 
 // NewID is a random UUID for a message (harness.DirectMessage).
