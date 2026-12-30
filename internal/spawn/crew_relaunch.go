@@ -2,7 +2,9 @@ package spawn
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -235,44 +237,21 @@ func (h thisMachine) relaunch(ctx context.Context, project, crew, note string, m
 	if err != nil {
 		return RelaunchResult{}, err
 	}
-	sessionSpec, err := deps.sessionSpec(w)
+	runner, err := h.newRunner(plan)
 	if err != nil {
 		return RelaunchResult{}, err
 	}
 
-	// 2. The old agent, if Herdr still has one. A restart of a live crew
+	// 2. The old agent, if there still is one, ended where it runs. A restart of a live crew
 	// stops it first so the recorded name is free and no second pane is
 	// left pointing at the same task; a crew whose agent is already gone
 	// pays only the inspect that establishes it.
-	stopped, err := stopCrewAgentForRelaunch(ctx, w, deps, project, crew, meta)
+	stopped, err := h.runner(meta).stop(ctx, project, crew, meta)
 	if err != nil {
 		return RelaunchResult{}, err
 	}
 
-	// 3. Herdr: EnsureSession starts a server that a machine restart left
-	// gone, which is the whole point of this path.
-	session, err := deps.Runtime.EnsureSession(ctx, sessionSpec)
-	if err != nil {
-		return RelaunchResult{}, err
-	}
-	mateDir := w.MateDir(project)
-	if err := os.MkdirAll(mateDir, 0o755); err != nil {
-		return RelaunchResult{}, err
-	}
-	wsHandle, err := ensureProjectWorkspace(ctx, deps, session, project, mateDir)
-	if err != nil {
-		return RelaunchResult{}, err
-	}
-	tab, err := deps.Runtime.CreateAgentTab(ctx, runtime.TabSpec{
-		Workspace: wsHandle,
-		Label:     CrewTabLabelPrefix + crew,
-		Cwd:       worktree,
-		Env:       crewPaneEnv(plan, session, w.CrewStatus(project, crew)),
-	})
-	if err != nil {
-		return RelaunchResult{}, err
-	}
-	saga := &crewRelaunchSaga{deps: deps, session: session, tab: tab, madeTab: true}
+	// 3. The new agent.
 	prompt := RelaunchPrompt(briefPath, note)
 	if decision.Note != "" {
 		prompt = resumeLostPrompt(briefPath, note, decision.Note)
@@ -280,15 +259,16 @@ func (h thisMachine) relaunch(ctx context.Context, project, crew, note string, m
 	if opt.Fresh != nil {
 		prompt = FreshSessionPrompt(inputPath, ordinal, note)
 	}
-	if _, err := relaunchInTab(ctx, w, deps, saga, plan, briefPath, prep.SessionID, launch, prompt); err != nil {
-		saga.compensate(ctx)
-		if !decision.Resume || ctx.Err() != nil {
+	started, err := startCrewAgent(ctx, w, deps, runner, crewStart{plan: plan, prep: prep, launch: launch, prompt: prompt})
+	if err != nil {
+		var nowhere *noPlaceError
+		if !decision.Resume || ctx.Err() != nil || errors.As(err, &nowhere) {
 			return RelaunchResult{}, err
 		}
 		// A resume that did not come up is not a reason to leave the crew
 		// without an agent: the conversation is a convenience, the brief
-		// and `.status` are the memory. One fresh attempt, in a tab of its
-		// own, and the prompt says the earlier conversation is gone.
+		// and `.status` are the memory. One fresh attempt, and the prompt
+		// says the earlier conversation is gone.
 		decision = resumeDecision{Note: fmt.Sprintf(
 			"resuming the %s session %s failed (%v); started a fresh session instead",
 			kind, decision.SessionID, oneLineErr(err))}
@@ -299,46 +279,48 @@ func (h thisMachine) relaunch(ctx context.Context, project, crew, note string, m
 		if launch, err = buildCrewLaunchSpec(ctx, plan, prep); err != nil {
 			return RelaunchResult{}, err
 		}
-		tab, err = deps.Runtime.CreateAgentTab(ctx, runtime.TabSpec{
-			Workspace: wsHandle,
-			Label:     CrewTabLabelPrefix + crew,
-			Cwd:       worktree,
-			Env:       crewPaneEnv(plan, session, w.CrewStatus(project, crew)),
-		})
+		prompt = resumeLostPrompt(briefPath, note, decision.Note)
+		started, err = startCrewAgent(ctx, w, deps, runner, crewStart{plan: plan, prep: prep, launch: launch, prompt: prompt})
 		if err != nil {
 			return RelaunchResult{}, err
 		}
-		saga = &crewRelaunchSaga{deps: deps, session: session, tab: tab, madeTab: true}
-		prompt = resumeLostPrompt(briefPath, note, decision.Note)
-		if _, err := relaunchInTab(ctx, w, deps, saga, plan, briefPath, prep.SessionID, launch, prompt); err != nil {
-			saga.compensate(ctx)
-			return RelaunchResult{}, err
-		}
 	}
-	result := saga.result
+	result := RelaunchResult{
+		Agent:           started.meta[MetaAgent],
+		Session:         started.meta[MetaSession],
+		Workspace:       started.meta[MetaWorkspace],
+		Tab:             started.meta[MetaTab],
+		Pane:            started.meta[MetaPane],
+		SessionID:       started.sessionID,
+		TrustDialog:     started.settled.TrustDialogAnswered,
+		UpdateDialog:    started.settled.UpdateDialogAnswered,
+		BriefDelivered:  started.delivered,
+		DeliveryWarning: started.warning,
+		PaneTail:        started.tail,
+		launchedAt:      started.launchedAt,
+	}
 	result.Resumed, result.ResumeNote = decision.Resume, decision.Note
 	if decision.Resume {
 		result.ResumedFrom = decision.SessionID
 	}
 	result.Project, result.Crew, result.Harness = project, crew, kind
 	result.Model, result.Effort = plan.model, plan.effort
-	result.Stopped, result.AlreadyGone = stopped, !stopped
+	result.Stopped, result.AlreadyGone = stopped.live, !stopped.live
 	result.Repo, result.Branch, result.Worktree, result.BriefPath = repoCfg.Name, meta[MetaBranch], worktree, briefPath
 	result.Ordinal, result.InputPath = ordinal, inputPath
 
-	// 4. The meta, written last. Everything that named a live pane is
-	// replaced; the task, branch, worktree and repo are kept. `state=spawned`
+	// 4. The meta, written last. Everything that said where the old agent
+	// ran is replaced; the task, branch, worktree and repo are kept. `state=spawned`
 	// is not an override (mvp.md section 4b): the crew's own last status
 	// verb, or an open incident, still decides what the console shows.
 	next := make(map[string]string, len(meta)+4)
 	for k, v := range meta {
 		next[k] = v
 	}
-	next[MetaAgent] = result.Agent
-	next[MetaPane] = result.Pane
-	next[MetaTab] = result.Tab
-	next[MetaWorkspace] = result.Workspace
-	next[MetaSession] = result.Session
+	for _, key := range runnerMetaKeys {
+		delete(next, key)
+	}
+	maps.Copy(next, started.meta)
 	next[MetaSessionID] = result.SessionID
 	next[MetaTranscript] = ""
 	next[MetaLaunchedAt] = result.launchedAt.Format(time.RFC3339)
@@ -412,153 +394,6 @@ func relaunchHarness(w *store.Workspace, deps Deps, meta map[string]string) (har
 		return deps.Harnesses.Parse(raw)
 	}
 	return deps.defaultHarness(w.Defaults().CrewHarness, harness.RoleCrew)
-}
-
-// stopCrewAgentForRelaunch stops whatever Herdr still has for the crew and
-// closes its tab, so the relaunch can create a new tab under the same
-// label. It reports whether a live agent was actually stopped. A session
-// that is not running, or an agent Herdr does not know, is not an error:
-// that is the crash shape this path exists for.
-func stopCrewAgentForRelaunch(ctx context.Context, w *store.Workspace, deps Deps, project, crew string, meta map[string]string) (bool, error) {
-	name := meta[MetaAgent]
-	spec, err := deps.sessionSpec(w)
-	if err != nil {
-		return false, err
-	}
-	session, running, err := deps.Runtime.LookupSession(ctx, spec)
-	if err != nil {
-		return false, err
-	}
-	if !running {
-		return false, nil
-	}
-	tab := runtime.TabHandle{
-		Session:     session,
-		WorkspaceID: meta[MetaWorkspace],
-		TabID:       meta[MetaTab],
-		PaneID:      meta[MetaPane],
-		Label:       CrewTabLabelPrefix + crew,
-	}
-	if name == "" {
-		// No recorded agent, but a tab may still be there from a partial
-		// record. Closing it keeps the label free for the new one.
-		if err := deps.Runtime.RemoveTab(ctx, tab); err != nil && !runtime.IsTabGone(err) {
-			return false, err
-		}
-		return false, nil
-	}
-	kind, _ := deps.Harnesses.Parse(meta[MetaHarness])
-	handle := runtime.AgentHandle{Session: session, Name: name, RawID: crew, Kind: kind, Tab: tab}
-	live, err := agentLive(ctx, deps, handle)
-	if err != nil {
-		return false, err
-	}
-	stopped := false
-	if live {
-		// How the old agent ended is not part of a relaunch's report: it
-		// is replaced either way, and nothing reads its transcript as
-		// finished.
-		if _, err := stopLiveAgent(ctx, deps, handle, false, ""); err != nil {
-			return false, err
-		}
-		stopped = true
-	}
-	if err := confirmGone(ctx, deps, handle); err != nil {
-		return false, err
-	}
-	deps.Names.Release(session.Name, handle.Name)
-	if tab.PaneID != "" || tab.TabID != "" {
-		if err := deps.Runtime.RemoveTab(ctx, tab); err != nil && !runtime.IsTabGone(err) {
-			return false, err
-		}
-	}
-	return stopped, nil
-}
-
-// crewRelaunchSaga records what a relaunch created after the old agent was
-// stopped, so a failure undoes the new tab and agent while the crew's own
-// branch and worktree are never touched.
-type crewRelaunchSaga struct {
-	deps         Deps
-	session      runtime.SessionHandle
-	tab          runtime.TabHandle
-	madeTab      bool
-	agentName    string
-	startedAgent bool
-	result       RelaunchResult
-}
-
-func (s *crewRelaunchSaga) compensate(ctx context.Context) {
-	ctx, cancel := cleanupContext(ctx)
-	defer cancel()
-	if s.startedAgent && s.agentName != "" {
-		handle := runtime.AgentHandle{Session: s.session, Name: s.agentName, Tab: s.tab}
-		_ = s.deps.Runtime.StopAgent(ctx, handle, runtime.StopForce)
-	}
-	if s.madeTab {
-		// Best effort: the relaunch already failed and that error is the one
-		// the caller reports. A tab left behind is closed by the next
-		// relaunch, which removes the recorded tab before creating its own.
-		_ = s.deps.Runtime.RemoveTab(ctx, s.tab)
-	}
-	if s.agentName != "" && s.session.Name != "" {
-		s.deps.Names.Release(s.session.Name, s.agentName)
-	}
-}
-
-// relaunchInTab is everything after the tab exists that a failure has to
-// compensate: the agent, its startup screen, readiness, the prompt and the
-// result. The meta is deliberately not written here; the caller writes it
-// in one place after this returns.
-func relaunchInTab(ctx context.Context, w *store.Workspace, deps Deps, saga *crewRelaunchSaga, plan crewPlan, briefPath, sessionID string, launch harness.LaunchSpec, prompt string) (RelaunchResult, error) {
-	reservation, err := runtime.AllocateAgentName(deps.Names, saga.session.Name, CrewAgentNamePrefix, plan.crew, runtime.FailOnCollision)
-	if err != nil {
-		return RelaunchResult{}, err
-	}
-	saga.agentName = reservation.Name()
-	spec, err := runtime.NewAgentStartSpec(saga.tab, reservation, launch, deps.startTimeout())
-	if err != nil {
-		return RelaunchResult{}, err
-	}
-	if err := captureCrewHarnessProfile(ctx, w, deps, plan, launch, deps.now()); err != nil {
-		return RelaunchResult{}, fmt.Errorf("capture crew harness profile: %w", err)
-	}
-	launchedAt := deps.now()
-	handle, err := deps.Runtime.StartAgent(ctx, spec)
-	if err != nil {
-		return RelaunchResult{}, err
-	}
-	saga.startedAgent = true
-	settled, err := settleStartupPrompt(ctx, deps.Runtime, handle, plan.profile, deps.observer(), deps.startupPromptTimeout(), deps.sleep())
-	if err != nil {
-		return RelaunchResult{}, err
-	}
-	observed, err := deps.Runtime.WaitAgent(ctx, handle, runtime.DefaultWait(deps.readinessTimeout()))
-	if err != nil {
-		return RelaunchResult{}, err
-	}
-	if readiness := runtime.ClassifyObservation(observed); readiness.Kind == runtime.ReadinessFailed {
-		return RelaunchResult{}, readiness.Err
-	}
-	delivered, warning, tail, err := deliverPrompt(ctx, deps, handle, prompt, plan.profile)
-	if err != nil {
-		return RelaunchResult{}, err
-	}
-	saga.result = RelaunchResult{
-		Agent:           handle.Name,
-		Session:         saga.session.Name,
-		Workspace:       saga.tab.WorkspaceID,
-		Tab:             saga.tab.TabID,
-		Pane:            saga.tab.PaneID,
-		SessionID:       sessionID,
-		TrustDialog:     settled.TrustDialogAnswered,
-		UpdateDialog:    settled.UpdateDialogAnswered,
-		BriefDelivered:  delivered,
-		DeliveryWarning: warning,
-		PaneTail:        tail,
-	}
-	saga.result.launchedAt = launchedAt
-	return saga.result, nil
 }
 
 // RelaunchPrompt is the one line a relaunched crew is sent. It is the

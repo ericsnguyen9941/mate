@@ -227,56 +227,20 @@ func (h thisMachine) stop(ctx context.Context, project, crew string, meta map[st
 			WithDetails(map[string]any{"branch": branch, "ahead": ahead, "dirty_files": dirty, "orphaned_worktree": out.OrphanedWorktree})
 	}
 
-	// 2 & 3. Stop the agent (if Herdr still has one) and close the tab. A
+	// 2 & 3. Stop the agent (if it still runs) and close what it ran in. A
 	// meta with no recorded agent is not an error here: it is either a crew
-	// that was already stopped by a previous call or one whose Herdr record
-	// never survived a crash.
+	// that was already stopped by a previous call or one whose record never
+	// survived a crash.
 	stoppedMeta := meta
 	if out.Agent == "" {
 		out.AlreadyGone, out.TabClosed = true, true
 	} else {
-		spec, err := deps.sessionSpec(w)
+		stopped, err := h.runner(meta).stop(ctx, project, crew, meta)
 		if err != nil {
 			return StopResult{}, err
 		}
-		session, running, err := deps.Runtime.LookupSession(ctx, spec)
-		if err != nil {
-			return StopResult{}, err
-		}
-		tab := runtime.TabHandle{
-			Session:     session,
-			WorkspaceID: meta[MetaWorkspace],
-			TabID:       meta[MetaTab],
-			PaneID:      meta[MetaPane],
-			Label:       CrewTabLabelPrefix + crew,
-		}
-		if !running {
-			out.AlreadyGone, out.TabClosed = true, true
-		} else {
-			kind, _ := deps.Harnesses.Parse(meta[MetaHarness])
-			handle := runtime.AgentHandle{Session: session, Name: out.Agent, RawID: crew, Kind: kind, Tab: tab}
-			live, err := agentLive(ctx, deps, handle)
-			if err != nil {
-				return StopResult{}, err
-			}
-			out.AlreadyGone = !live
-			if live {
-				if out.Forced, err = stopLiveAgent(ctx, deps, handle, false, ""); err != nil {
-					return StopResult{}, err
-				}
-			}
-			if err := confirmGone(ctx, deps, handle); err != nil {
-				return StopResult{}, err
-			}
-			out.Confirmed = true
-			deps.Names.Release(session.Name, handle.Name)
-			if tab.PaneID != "" || tab.TabID != "" {
-				if err := deps.Runtime.RemoveTab(ctx, tab); err != nil && !runtime.IsTabGone(err) {
-					return StopResult{}, err
-				}
-			}
-			out.TabClosed = true
-		}
+		out.AlreadyGone, out.Forced, out.Confirmed = !stopped.live, stopped.forced, stopped.confirmed
+		out.TabClosed = true
 		stoppedMeta = clearCrewRunMeta(meta)
 	}
 

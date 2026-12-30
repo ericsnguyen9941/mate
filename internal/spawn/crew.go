@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -395,7 +396,7 @@ func (h thisMachine) spawn(ctx context.Context, plan crewPlan) (CrewResult, erro
 	if err := worktrees.Acquire(ctx, lease); err != nil {
 		return CrewResult{}, err
 	}
-	saga := &crewSaga{deps: deps, git: deps.git(), worktrees: worktrees, lease: lease}
+	saga := &crewSaga{git: deps.git(), worktrees: worktrees, lease: lease}
 	result, err := spawnInWorktree(ctx, w, deps, saga, plan)
 	if err != nil {
 		saga.compensate(ctx)
@@ -527,10 +528,10 @@ func spawnBudget(req SpawnCrewRequest, cfg store.ProjectConfig) int64 {
 }
 
 // spawnInWorktree is everything a failure has to compensate for: the brief,
-// the tab, the agent, the startup settle, the brief delivery and the meta.
+// the agent and its first prompt (crewRunner), and the meta.
 func spawnInWorktree(ctx context.Context, w *store.Workspace, deps Deps, saga *crewSaga, plan crewPlan) (CrewResult, error) {
-	// 3. The files. brief.md is written before anything can fail in Herdr so
-	// that the compensated worktree still leaves the evidence behind.
+	// 3. The files. brief.md is written before the agent can fail to start
+	// so that the compensated worktree still leaves the evidence behind.
 	briefPath := w.CrewBrief(plan.project, plan.crew)
 	statusPath := w.CrewStatus(plan.project, plan.crew)
 	brief, err := renderCrewBrief(w, deps, plan)
@@ -547,80 +548,22 @@ func spawnInWorktree(ctx context.Context, w *store.Workspace, deps Deps, saga *c
 	if err != nil {
 		return CrewResult{}, err
 	}
-	sessionID := prep.SessionID
 	launch, err := buildCrewLaunchSpec(ctx, plan, prep)
 	if err != nil {
 		return CrewResult{}, err
 	}
 
-	// 4. Herdr: the project's own workspace, a tab labelled crew-<id> whose
-	// cwd is the worktree and whose environment carries MATE_STATUS.
-	sessionSpec, err := deps.sessionSpec(w)
+	// 4. The agent, wherever this machine runs one, with the brief as its
+	// first line.
+	runner, err := thisMachine{w: w, deps: deps}.newRunner(plan)
 	if err != nil {
 		return CrewResult{}, err
 	}
-	session, err := deps.Runtime.EnsureSession(ctx, sessionSpec)
+	started, err := startCrewAgent(ctx, w, deps, runner, crewStart{plan: plan, prep: prep, launch: launch, prompt: BriefPrompt(briefPath)})
 	if err != nil {
 		return CrewResult{}, err
 	}
-	saga.session = session
-	mateDir := w.MateDir(plan.project)
-	if err := os.MkdirAll(mateDir, 0o755); err != nil {
-		return CrewResult{}, err
-	}
-	wsHandle, err := ensureProjectWorkspace(ctx, deps, session, plan.project, mateDir)
-	if err != nil {
-		return CrewResult{}, err
-	}
-	tab, err := deps.Runtime.CreateAgentTab(ctx, runtime.TabSpec{
-		Workspace: wsHandle,
-		Label:     CrewTabLabelPrefix + plan.crew,
-		Cwd:       plan.worktree,
-		Env:       crewPaneEnv(plan, session, statusPath),
-	})
-	if err != nil {
-		return CrewResult{}, err
-	}
-	saga.tab, saga.madeTab = tab, true
-
-	reservation, err := runtime.AllocateAgentName(deps.Names, session.Name, CrewAgentNamePrefix, plan.crew, runtime.FailOnCollision)
-	if err != nil {
-		return CrewResult{}, err
-	}
-	saga.agentName = reservation.Name()
-	spec, err := runtime.NewAgentStartSpec(tab, reservation, launch, deps.startTimeout())
-	if err != nil {
-		return CrewResult{}, err
-	}
-	if err := captureCrewHarnessProfile(ctx, w, deps, plan, launch, deps.now()); err != nil {
-		return CrewResult{}, fmt.Errorf("capture crew harness profile: %w", err)
-	}
-	launchedAt := deps.now()
-	handle, err := deps.Runtime.StartAgent(ctx, spec)
-	if err != nil {
-		return CrewResult{}, err
-	}
-	saga.startedAgent = true
-	settled, err := settleStartupPrompt(ctx, deps.Runtime, handle, plan.profile, deps.observer(), deps.startupPromptTimeout(), deps.sleep())
-	if err != nil {
-		return CrewResult{}, err
-	}
-	observed, err := deps.Runtime.WaitAgent(ctx, handle, runtime.DefaultWait(deps.readinessTimeout()))
-	if err != nil {
-		return CrewResult{}, err
-	}
-	if readiness := runtime.ClassifyObservation(observed); readiness.Kind == runtime.ReadinessFailed {
-		return CrewResult{}, readiness.Err
-	}
-
-	// The brief is delivered as a pointer, not as a paste: a multi-line
-	// document typed into a TUI composer is fragile (a blank line submits,
-	// a leading slash opens a command popup), and the file is already on
-	// disk where the harness can read it whole.
-	delivered, warning, tail, err := deliverBrief(ctx, deps, handle, briefPath, plan.profile)
-	if err != nil {
-		return CrewResult{}, err
-	}
+	saga.undoAgent = started.undo
 
 	startedAt := deps.now()
 	relWorktree, err := filepath.Rel(w.Root(), plan.worktree)
@@ -630,11 +573,6 @@ func spawnInWorktree(ctx context.Context, w *store.Workspace, deps Deps, saga *c
 	meta := map[string]string{
 		MetaTask:       plan.task,
 		MetaHarness:    string(plan.kind),
-		MetaAgent:      handle.Name,
-		MetaPane:       tab.PaneID,
-		MetaTab:        tab.TabID,
-		MetaWorkspace:  tab.WorkspaceID,
-		MetaSession:    session.Name,
 		MetaWorktree:   filepath.ToSlash(relWorktree),
 		MetaBranch:     plan.branch,
 		MetaKind:       planKind(plan).String(),
@@ -642,16 +580,17 @@ func spawnInWorktree(ctx context.Context, w *store.Workspace, deps Deps, saga *c
 		MetaSize:       plan.size.String(),
 		store.MetaRepo: plan.repoCfg.Name,
 		MetaLane:       plan.lane,
-		MetaSessionID:  sessionID,
+		MetaSessionID:  started.sessionID,
 		MetaSessions:   "1",
 		MetaTranscript: "",
 		MetaStartedAt:  startedAt.Format(time.RFC3339),
-		MetaLaunchedAt: launchedAt.Format(time.RFC3339),
+		MetaLaunchedAt: started.launchedAt.Format(time.RFC3339),
 		// The crew exists and has written nothing yet. It is not an
 		// override: the moment the crew appends its first `working:` line
 		// that verb is what the state resolves to (mvp.md section 4b).
 		MetaState: CrewStateSpawned,
 	}
+	maps.Copy(meta, started.meta)
 	if plan.model != "" {
 		meta[MetaModel] = plan.model
 	}
@@ -679,12 +618,12 @@ func spawnInWorktree(ctx context.Context, w *store.Workspace, deps Deps, saga *c
 		Effort:          plan.effort,
 		EffortOmitted:   launch.EffortOmitted(),
 		Task:            plan.task,
-		Agent:           handle.Name,
-		Session:         session.Name,
-		Workspace:       tab.WorkspaceID,
-		Tab:             tab.TabID,
-		Pane:            tab.PaneID,
-		SessionID:       sessionID,
+		Agent:           started.meta[MetaAgent],
+		Session:         started.meta[MetaSession],
+		Workspace:       started.meta[MetaWorkspace],
+		Tab:             started.meta[MetaTab],
+		Pane:            started.meta[MetaPane],
+		SessionID:       started.sessionID,
 		Repo:            plan.repoCfg.Name,
 		Branch:          plan.branch,
 		Delivery:        plan.delivery,
@@ -693,29 +632,25 @@ func spawnInWorktree(ctx context.Context, w *store.Workspace, deps Deps, saga *c
 		BriefPath:       briefPath,
 		StatusPath:      statusPath,
 		StartedAt:       startedAt,
-		TrustDialog:     settled.TrustDialogAnswered,
-		UpdateDialog:    settled.UpdateDialogAnswered,
-		BriefDelivered:  delivered,
-		DeliveryWarning: warning,
-		PaneTail:        tail,
+		TrustDialog:     started.settled.TrustDialogAnswered,
+		UpdateDialog:    started.settled.UpdateDialogAnswered,
+		BriefDelivered:  started.delivered,
+		DeliveryWarning: started.warning,
+		PaneTail:        started.tail,
 	}, nil
 }
 
 // crewSaga records what a spawn has created so a failure can undo it in
 // reverse order.
 type crewSaga struct {
-	deps Deps
 	// git runs the commands inside the acquired worktree (its local
 	// exclude file); worktrees and lease are how the worktree is given back.
 	git       gitx.Git
 	worktrees Worktrees
 	lease     WorktreeLease
-
-	session      runtime.SessionHandle
-	tab          runtime.TabHandle
-	madeTab      bool
-	agentName    string
-	startedAgent bool
+	// undoAgent ends the started agent (crewStarted.undo), nil before one
+	// is.
+	undoAgent func(ctx context.Context)
 }
 
 // compensate undoes a spawn that failed after the worktree existed. Its own
@@ -724,17 +659,8 @@ type crewSaga struct {
 func (s *crewSaga) compensate(ctx context.Context) {
 	ctx, cancel := cleanupContext(ctx)
 	defer cancel()
-	if s.startedAgent && s.agentName != "" {
-		handle := runtime.AgentHandle{Session: s.session, Name: s.agentName, Tab: s.tab}
-		_ = s.deps.Runtime.StopAgent(ctx, handle, runtime.StopForce)
-	}
-	if s.madeTab {
-		if err := s.deps.Runtime.RemoveTab(ctx, s.tab); err != nil && !runtime.IsTabGone(err) {
-			_ = err
-		}
-	}
-	if s.agentName != "" && s.session.Name != "" {
-		s.deps.Names.Release(s.session.Name, s.agentName)
+	if s.undoAgent != nil {
+		s.undoAgent(ctx)
 	}
 	// The worktree is released before the branch: git refuses to delete a
 	// branch that a worktree still has checked out. Each step runs even when
@@ -744,9 +670,9 @@ func (s *crewSaga) compensate(ctx context.Context) {
 	_ = s.worktrees.Release(ctx, s.lease, ReleaseParts{Branch: true})
 }
 
-// refuseIfCrewLive re-asks Herdr about the agent name in `crews/<id>.meta`,
+// refuseIfCrewLive asks again whether the agent in `crews/<id>.meta` runs,
 // exactly as StartMate does for a Mate. It returns true when the meta named
-// an agent Herdr does not have - a stale record this spawn may replace - and
+// an agent that is gone - a stale record this spawn may replace - and
 // an error when the crew really is running. A stale record is not a licence
 // to reuse the id blindly: the branch and worktree checks below still refuse
 // whatever the previous crew left behind.
@@ -763,27 +689,17 @@ func refuseIfCrewLive(ctx context.Context, w *store.Workspace, deps Deps, projec
 	if name == "" {
 		return len(meta) > 0, nil
 	}
-	spec, err := deps.sessionSpec(w)
+	live, err := thisMachine{w: w, deps: deps}.runner(meta).live(ctx, project, crew, meta)
 	if err != nil {
 		return false, err
 	}
-	session, running, err := deps.Runtime.LookupSession(ctx, spec)
-	if err != nil {
-		return false, err
-	}
-	if !running {
+	if !live {
 		return true, nil
-	}
-	if _, err := deps.Runtime.InspectAgent(ctx, runtime.AgentHandle{Session: session, Name: name}); err != nil {
-		if runtime.IsAgentNotFound(err) {
-			return true, nil
-		}
-		return false, err
 	}
 	return false, observability.NewError(observability.CodeAlreadyExists,
 		fmt.Sprintf("%v: crew %s of project %s is served by agent %q in session %s; stop it first",
-			ErrCrewRunning, crew, project, name, session.Name)).
-		WithDetails(map[string]any{"agent_name": name, "herdr_session": session.Name})
+			ErrCrewRunning, crew, project, name, w.Session())).
+		WithDetails(map[string]any{"agent_name": name, "herdr_session": w.Session()})
 }
 
 // readBriefText loads the Mate's task text, which the template's `# Task`
@@ -1060,37 +976,6 @@ func crewPaneEnv(plan crewPlan, session runtime.SessionHandle, statusPath string
 // command; one line naming the file is delivered whole or not at all.
 func BriefPrompt(briefPath string) string {
 	return fmt.Sprintf("Read and follow the brief at %s. Start now.", briefPath)
-}
-
-// deliverBrief sends the brief pointer and then checks the pane left idle.
-// A pane that stayed idle is reported as a warning with its screen tail, not
-// as a failure: the crew, its worktree and its meta are all real, and the
-// line can be re-sent.
-func deliverBrief(ctx context.Context, deps Deps, handle runtime.AgentHandle, briefPath string, profile harness.Profile) (delivered bool, warning, tail string, err error) {
-	return deliverPrompt(ctx, deps, handle, BriefPrompt(briefPath), profile)
-}
-
-// deliverPrompt is deliverBrief for any one-line prompt. A relaunch uses it
-// to carry a progress note with the same brief pointer.
-func deliverPrompt(ctx context.Context, deps Deps, handle runtime.AgentHandle, prompt string, profile harness.Profile) (delivered bool, warning, tail string, err error) {
-	if err := deps.Runtime.PromptAgent(ctx, handle, prompt); err != nil {
-		return false, "", "", err
-	}
-	observed, waitErr := deps.Runtime.WaitAgent(ctx, handle, runtime.WaitCondition{
-		Until:   []runtime.AgentStatus{runtime.AgentWorking, runtime.AgentDone},
-		Timeout: deps.briefDeliveryTimeout(),
-	})
-	if waitErr == nil {
-		return true, "", "", nil
-	}
-	screen, readErr := deps.Runtime.ReadAgent(ctx, handle, profile.Screen().ReadSource(), startupScreenLines)
-	if readErr != nil {
-		screen = "(pane not readable: " + readErr.Error() + ")"
-	}
-	tail = harness.StartupScreenTail(screen, startupErrorTailLines)
-	warning = fmt.Sprintf("brief may not have been delivered: after prompting %s the %s pane was still %s after %s",
-		handle.Name, profile.Kind(), observed.Status, deps.briefDeliveryTimeout().Round(time.Millisecond))
-	return false, warning, tail, nil
 }
 
 // createStatusFile creates `crews/<id>.status` empty. An existing file is
