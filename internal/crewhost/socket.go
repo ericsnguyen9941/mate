@@ -27,7 +27,8 @@ const (
 	// Took: the agent has it.
 	Took Delivery = "took"
 	// Kept: the host has it on disk. The agent takes it at its next step,
-	// or, when it ended first, from the Crew's next host.
+	// or, when it ended first, from the Crew's next host. One it refuses
+	// then is in State.RefusedMessages.
 	Kept Delivery = "kept"
 )
 

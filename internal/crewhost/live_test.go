@@ -182,6 +182,38 @@ func TestEndWaitsForAHostThatStarts(t *testing.T) {
 	}
 }
 
+// A host that is ending by itself hangs up on whoever asks it, and then lets
+// the lock go. It is waited for, not signalled, and its end was a clean one.
+func TestEndWaitsForAHostThatEnds(t *testing.T) {
+	t.Parallel()
+	for _, op := range []string{opState, opStop} {
+		t.Run("hangs up on "+op, func(t *testing.T) {
+			t.Parallel()
+			c := newCrew(t)
+			holder := sleepingHolder(t, c)
+			unlock, err := takeLock(c.dir, lockHolder{proc: holder, Version: ProtocolVersion})
+			if err != nil {
+				t.Fatal(err)
+			}
+			fake := &fakeSocket{version: ProtocolVersion, hangsUpOn: op}
+			ln := fake.listen(t, c.dir)
+			go func() {
+				eventually(t, "the stop arrives", func() bool { return fake.got(op) })
+				_ = ln.Close()
+				time.Sleep(300 * time.Millisecond) // the end this test is about
+				unlock()
+			}()
+			got, err := End(context.Background(), c.dir, patience)
+			if err != nil || !got.Live || got.Forced != "" {
+				t.Errorf("End = %+v, %v", got, err)
+			}
+			if !running(t, holder) {
+				t.Error("the host that was ending was signalled")
+			}
+		})
+	}
+}
+
 // The process under the lock may be the core that ends what a dead host
 // left: a second stop waits for it.
 func TestTwoEndsDoNotSignalEachOther(t *testing.T) {
@@ -340,8 +372,10 @@ func TestDamagedMessagesDoNotKeepACrewClosed(t *testing.T) {
 // fakeSocket is a host written by hand, of any version.
 type fakeSocket struct {
 	version int
-	mu      sync.Mutex
-	ops     []string
+	// hangsUpOn is an op it closes the connection on, without an answer.
+	hangsUpOn string
+	mu        sync.Mutex
+	ops       []string
 }
 
 func (f *fakeSocket) got(op string) bool {
@@ -373,6 +407,7 @@ func (f *fakeSocket) listen(t *testing.T, crewDir string) net.Listener {
 			f.ops = append(f.ops, req.Op)
 			f.mu.Unlock()
 			switch req.Op {
+			case f.hangsUpOn:
 			case opState:
 				fmt.Fprintf(conn, `{"ok":true,"state":{"version":%d,"pid":1,"agent_pid":2,"status":"pondering","mood":["new",1]},"extra":{}}`+"\n", f.version)
 			case opStop:

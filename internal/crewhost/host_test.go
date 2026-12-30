@@ -289,7 +289,10 @@ func TestAMessageRefusedUnheardStaysUntilItIsTaken(t *testing.T) {
 	if _, err := h.Say(NewID(), "another", patience); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "the other turn ends", func() bool { return h.State().Status == StatusIdle })
+	eventually(t, "the other turn has begun and ended", func() bool {
+		s := h.State()
+		return s.Refused == "" && s.Status == StatusIdle
+	})
 	s, err := c.state()
 	if err != nil {
 		t.Fatal(err)

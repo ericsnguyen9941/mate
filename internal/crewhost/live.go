@@ -294,22 +294,28 @@ func endHolder(ctx context.Context, crewDir string, holder lockHolder, wait time
 }
 
 // askStop asks the host to stop its agent. The question goes first whether
-// it answers at all, so a hung host costs answersWithin and not wait. A host
-// that cannot be reached may be about to bind its socket.
+// it answers at all, so a hung host costs answersWithin and not wait. Only
+// one that takes the question and says nothing counts as hung: a host that
+// cannot be reached may be about to bind its socket, and one that hangs up
+// is ending by itself, so both are asked again until the lock is free.
 func askStop(ctx context.Context, crewDir string, wait time.Duration) (forced string, answered bool, err error) {
 	c := Dial(crewDir)
 	c.Timeout = answersWithin
 	for deadline := time.Now().Add(startWait); ; time.Sleep(50 * time.Millisecond) {
 		if _, err = c.State(ctx); err == nil || Refused(err) {
-			forced, err = c.Stop(ctx, wait)
-			return forced, true, err
-		}
-		var dial *net.OpError
-		if !errors.As(err, &dial) || dial.Op != "dial" || !time.Now().Before(deadline) {
-			return "", false, err
+			if !answered {
+				answered, deadline = true, time.Now().Add(wait+startWait)
+			}
+			if forced, err = c.Stop(ctx, wait); err == nil || Refused(err) {
+				return forced, true, err
+			}
 		}
 		if _, still, herr := held(crewDir); herr == nil && !still {
-			return "", false, nil
+			return "", answered, nil
+		}
+		var slow net.Error
+		if errors.As(err, &slow) && slow.Timeout() || !time.Now().Before(deadline) {
+			return "", answered, err
 		}
 	}
 }
