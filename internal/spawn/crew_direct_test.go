@@ -561,6 +561,7 @@ func TestACrewWhoseRelaunchWasKilledIsRecordedInItsNewSession(t *testing.T) {
 		t.Errorf("meta = %v", meta)
 	}
 	// What the host of that very pid says is so, whatever the start expected.
+	crewtest.Say(t, d.dir, "hello", crewhost.StatusIdle) // it names its session when it takes a line
 	for pid, want := range map[string]string{d.meta(t)["pid"]: session(2), "1": session(1)} {
 		if err := d.w.UpdateCrewMeta("shop", "k3", map[string]string{spawn.MetaSessionID: session(1), "pid": pid}); err != nil {
 			t.Fatal(err)

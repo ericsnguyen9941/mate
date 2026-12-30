@@ -376,11 +376,7 @@ func (h thisMachine) relaunch(ctx context.Context, project, crew, note string, m
 		if place != nil {
 			// As a spawn does: a mate that dies while it waits leaves the
 			// record of the conversation that its agent is in.
-			session := prep.SessionID
-			if session == "" {
-				session = decision.SessionID
-			}
-			if err := write(record(place, session, deps.now())); err != nil {
+			if err := write(record(place, prep.SessionID, deps.now())); err != nil {
 				return crewStarted{}, err
 			}
 		}
