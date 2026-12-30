@@ -542,6 +542,21 @@ func TestDirectAnInterruptCodexRefuses(t *testing.T) {
 	d.want("ended by itself", []string{"4 turn/interrupt A", "5 thread/backgroundTerminals/clean"}, []string{"step_end error=true", "turn_end failed=false"})
 }
 
+// A stopped conn keeps what Codex has not taken, and a turn Codex starts by
+// itself does not go on.
+func TestDirectStopGivesNothingMore(t *testing.T) {
+	d := startCommand(t)
+	d.say("m-2")
+	d.say("m-3")
+	d.keep(d.conn.Stop())
+	d.want("stopped", []string{"4 turn/steer A m-2", "5 turn/interrupt A"}, nil)
+	d.read(`{"id":4,"result":{"turnId":"A"}}`, `{"id":5,"result":{}}`, ended("A", "interrupted"), `{"id":6,"result":{}}`, command("completed", "c"))
+	d.want("ended", []string{"6 thread/backgroundTerminals/clean"}, []string{"step_end error=true", "turn_end failed=true"})
+	d.say("m-4")
+	d.read(started("B"))
+	d.want("a turn of its own", []string{"7 turn/interrupt B"}, []string{"turn"})
+}
+
 // With a goal set, Codex starts the next turn itself.
 func TestDirectATurnCodexStartsWhileStopping(t *testing.T) {
 	d := startCommand(t)

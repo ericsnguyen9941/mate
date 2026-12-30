@@ -164,6 +164,8 @@ type directConn struct {
 	// sub-agents have ended. stopNext is an interrupt that came while a turn
 	// was being started.
 	stopping, stopNext bool
+	// quit is Stop: no message is given any more.
+	quit bool
 	// stopped is how the interrupted turn ended, and trouble what could not
 	// be stopped.
 	stopped *directTurn
@@ -250,7 +252,7 @@ func (c *directConn) Say(m harness.DirectMessage) [][]byte {
 
 // next gives Codex the oldest message, if one can be given now.
 func (c *directConn) next() [][]byte {
-	if len(c.waiting) == 0 || c.busy || c.stopping || c.stopNext || (c.thread == "" && c.refused == "") {
+	if c.quit || len(c.waiting) == 0 || c.busy || c.stopping || c.stopNext || (c.thread == "" && c.refused == "") {
 		return nil
 	}
 	if c.turn != "" && c.turn == c.closed {
@@ -309,6 +311,12 @@ func (c *directConn) Interrupt() [][]byte {
 	}
 	c.stopping = true
 	return c.stop()
+}
+
+// Stop implements harness.DirectConn.
+func (c *directConn) Stop() [][]byte {
+	c.quit = true
+	return c.Interrupt()
 }
 
 // stop asks Codex to end what still runs, a thread at a time: its turn, then
@@ -615,7 +623,7 @@ func (c *directConn) notified(l directLine) []harness.DirectEvent {
 
 func (c *directConn) started(t directTurn) []harness.DirectEvent {
 	c.turn = t.ID
-	if c.stopNext {
+	if c.stopNext || c.quit {
 		c.stopNext, c.stopping = false, true
 	}
 	if c.turning {
