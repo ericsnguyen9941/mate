@@ -91,6 +91,15 @@ func TestTheCoreRestartsAKilledCrewHostAndLeavesALiveOne(t *testing.T) {
 		return s.AgentPID
 	}
 	first := agent()
+	// As a start leaves it that did not see the agent open its session.
+	meta, err := w.ReadCrewMeta("shop", "k3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := meta[spawn.MetaSessionID]
+	if err := w.UpdateCrewMeta("shop", "k3", map[string]string{spawn.MetaSessionID: ""}); err != nil {
+		t.Fatal(err)
+	}
 	for range 2 { // a core, and the one after it
 		asked.Store(0)
 		e := engine()
@@ -101,6 +110,10 @@ func TestTheCoreRestartsAKilledCrewHostAndLeavesALiveOne(t *testing.T) {
 		t.Fatalf("agent pid %d became %d, %d hosts", first, agent(), len(hosts.Starts()))
 	}
 
+	if meta, err = w.ReadCrewMeta("shop", "k3"); err != nil || session == "" || meta[spawn.MetaSessionID] != session {
+		t.Fatalf("session = %q, %v; want %q kept", meta[spawn.MetaSessionID], err, session)
+	}
+
 	e := engine()
 	defer e.Stop()
 	hosts.Kill(dir)
@@ -109,6 +122,41 @@ func TestTheCoreRestartsAKilledCrewHostAndLeavesALiveOne(t *testing.T) {
 	ran := hosts.Ran()
 	if ran[1] != ran[0]+" resumed" {
 		t.Errorf("agents = %q, want the second on the first's session", ran)
+	}
+}
+
+// A core that stops while it starts a crew again leaves no half of it: no
+// host, and a meta by which the next core does the same work.
+func TestACoreStoppedInARestartLeavesTheCrewToTheNext(t *testing.T) {
+	w, deps, hosts, _ := directCrew(t)
+	dir := w.CrewDir("shop", "k3")
+	engine := func() *Engine {
+		t.Helper()
+		e := New(Options{Workspace: w, Spawn: deps, Harnesses: testHarnesses, Stderr: &bytes.Buffer{}})
+		e.crewHosts.every = 10 * time.Millisecond
+		if err := e.Start(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	hosts.Kill(dir)
+	hosts.Set(crewtest.Deaf)
+	e := engine()
+	crewtest.Eventually(t, "the restart waits for its agent", func() bool { return len(hosts.Ran()) == 2 })
+	e.Stop()
+	if alive, asked := crewhost.Alive(context.Background(), dir); alive || !asked {
+		t.Fatalf("alive = %v, asked = %v after the core stopped", alive, asked)
+	}
+
+	hosts.Unset(crewtest.Deaf)
+	e = engine()
+	defer e.Stop()
+	crewtest.Eventually(t, "the next core brings the crew back", func() bool {
+		s, err := crewhost.Dial(dir).State(context.Background())
+		return err == nil && s.Briefed
+	})
+	if ran := hosts.Ran(); len(ran) != 3 || ran[2] != ran[0]+" resumed" {
+		t.Errorf("agents = %q, want the third on the first's session", ran)
 	}
 }
 

@@ -99,10 +99,10 @@ func TestCrewCodexFallsBackToAdoptingARolloutByCwdAndLaunchTime(t *testing.T) {
 	}
 }
 
-// A direct crew's session is what its host said, which meta keeps. The runtime
-// is not asked, and without that id no rollout of the same directory is
-// adopted: it may be another conversation's.
-func TestADirectCrewIsLocatedFromItsMetaAlone(t *testing.T) {
+// A direct crew's session is what its host said, which meta keeps. While meta
+// has none the host is asked, and when it knows none no rollout of the same
+// directory is adopted: it may be another conversation's.
+func TestADirectCrewIsLocatedByTheSessionItsHostSaid(t *testing.T) {
 	f := newFixture(t)
 	sessions := filepath.Join(f.root, "codex-sessions")
 	if err := os.MkdirAll(sessions, 0o755); err != nil {
@@ -116,12 +116,10 @@ func TestADirectCrewIsLocatedFromItsMetaAlone(t *testing.T) {
 	rewriteCodexCwd(t, abs(t, codexFixture), filepath.Join(sessions, "rollout-2026-09-19T17-44-09-"+sessionID+".jsonl"), worktree)
 	clearCrewTranscript(t, f)
 	writeCrewBinding(t, f, map[string]string{"runner": "direct"})
+	said := ""
 	f.ing = timeline.New(f.ws, f.db, timeline.Deps{
-		Now: func() time.Time { return fixtureNow },
-		SessionRef: func(context.Context, string, string) (string, error) {
-			t.Error("the runtime was asked about a direct crew")
-			return "", nil
-		},
+		Now:             func() time.Time { return fixtureNow },
+		SessionRef:      func(context.Context, string, string) (string, error) { return said, nil },
 		Harnesses:       catalog.Default(),
 		TranscriptRoots: transcriptRoots(filepath.Join(f.root, "no-claude-projects"), sessions),
 	})
@@ -130,9 +128,38 @@ func TestADirectCrewIsLocatedFromItsMetaAlone(t *testing.T) {
 	if n := f.count(t, turns, f.crewActor()); n != 0 {
 		t.Fatalf("%d turn(s) from a rollout nobody said is the crew's", n)
 	}
-	writeCrewBinding(t, f, map[string]string{timeline.MetaSessionID: sessionID})
+	if n := f.count(t, `SELECT COUNT(*) FROM event WHERE kind = ? AND actor_id = ? AND payload LIKE '%no_session_id%'`,
+		timeline.KindIngestUnresolved, f.crewActor()); n != 1 {
+		t.Fatalf("%d no_session_id event(s), want 1", n)
+	}
+	said = sessionID
 	f.ingest(t)
 	if n := f.count(t, turns, f.crewActor()); n != codexTurns {
+		t.Fatalf("%d turn(s), want %d from the session the host said", n, codexTurns)
+	}
+}
+
+func TestADirectCrewIsLocatedFromItsMetaWithoutAskingItsHost(t *testing.T) {
+	f := newFixture(t)
+	sessions := filepath.Join(f.root, "codex-sessions")
+	if err := os.MkdirAll(sessions, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const sessionID = "01a0b944-33bb-7503-9db7-cd51ff61855a"
+	copyFile(t, abs(t, codexFixture), filepath.Join(sessions, "rollout-2026-09-19T17-44-09-"+sessionID+".jsonl"))
+	clearCrewTranscript(t, f)
+	writeCrewBinding(t, f, map[string]string{"runner": "direct", timeline.MetaSessionID: sessionID})
+	f.ing = timeline.New(f.ws, f.db, timeline.Deps{
+		Now: func() time.Time { return fixtureNow },
+		SessionRef: func(context.Context, string, string) (string, error) {
+			t.Error("asked for a session that the meta names")
+			return "", nil
+		},
+		Harnesses:       catalog.Default(),
+		TranscriptRoots: transcriptRoots(filepath.Join(f.root, "no-claude-projects"), sessions),
+	})
+	f.ingest(t)
+	if n := f.count(t, `SELECT COUNT(*) FROM turn WHERE actor_id = ?`, f.crewActor()); n != codexTurns {
 		t.Fatalf("%d turn(s), want %d from the session of the meta", n, codexTurns)
 	}
 }

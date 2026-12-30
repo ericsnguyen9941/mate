@@ -58,7 +58,12 @@ func (e *Engine) newCrewHostWatch() *hostWatch {
 			if stopping, err := ws.CrewStopping(project, crew); err != nil || stopping {
 				return false, false
 			}
-			return spawn.CrewHostAlive(ctx, ws, project, crew)
+			alive, asked = spawn.CrewHostAlive(ctx, ws, project, crew)
+			if alive {
+				// Missed, it is tried again at the next look.
+				_ = spawn.KeepCrewSession(ctx, ws, project, crew)
+			}
+			return alive, asked
 		},
 		restart: func(ctx context.Context, owner, pid string) (recovery.Item, bool) {
 			project, crew, _ := strings.Cut(owner, "/")

@@ -257,6 +257,37 @@ func CrewHostSession(ctx context.Context, w *store.Workspace, project, crew stri
 	return ""
 }
 
+// KeepCrewSession records the session a direct crew's agent opened after its
+// start had stopped waiting for one. The host names it only while it lives,
+// and its log is read from the end, so a crew that dies without this in its
+// meta may not find its conversation again.
+func KeepCrewSession(ctx context.Context, w *store.Workspace, project, crew string) error {
+	unnamed := func() (map[string]string, bool) {
+		meta, err := w.ReadCrewMeta(project, crew)
+		return meta, err == nil && store.CrewDirect(meta) && store.CrewRecorded(meta) && strings.TrimSpace(meta[MetaSessionID]) == ""
+	}
+	if _, ok := unnamed(); !ok {
+		return nil
+	}
+	client := crewhost.Dial(w.CrewDir(project, crew))
+	client.Timeout = hostPingTimeout
+	s, err := client.State(ctx)
+	if err != nil || s.SessionID == "" {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, hostPingTimeout)
+	defer cancel()
+	unlock, err := w.LockCrewStop(ctx, project, crew)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if meta, ok := unnamed(); !ok || meta[store.MetaCrewPID] != strconv.Itoa(s.PID) {
+		return nil
+	}
+	return w.UpdateCrewMeta(project, crew, map[string]string{MetaSessionID: s.SessionID})
+}
+
 // crewTail is what a direct crew's agent and its host last said, for a start
 // that went wrong.
 func crewTail(crewDir string) string {

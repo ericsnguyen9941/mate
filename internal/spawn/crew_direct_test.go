@@ -273,6 +273,29 @@ func TestRelaunchDirectCrewResumesItsSessionOrStartsAFreshOne(t *testing.T) {
 	noHerdr(t, d.rt, 0)
 }
 
+// A start that did not see its agent open a session leaves none in the meta.
+// The next one asks the host, or its log when the host is gone, and goes on
+// with that conversation, not with another one.
+func TestRelaunchDirectCrewFindsASessionTheMetaLacks(t *testing.T) {
+	d := newDirectCrews(t)
+	d.spawn(t)
+	for _, killed := range []bool{false, true} {
+		if err := d.w.UpdateCrewMeta("shop", "k3", map[string]string{spawn.MetaSessionID: ""}); err != nil {
+			t.Fatal(err)
+		}
+		if killed {
+			d.Kill(d.dir)
+		}
+		res := d.relaunch(t, spawn.RelaunchOptions{Resume: true})
+		if !res.Resumed || res.SessionID != session(1) || d.meta(t)[spawn.MetaSessionID] != session(1) {
+			t.Errorf("host killed %v: %+v", killed, res)
+		}
+	}
+	if want := []string{session(1), session(1) + " resumed", session(1) + " resumed"}; !slices.Equal(d.Ran(), want) {
+		t.Errorf("agents ran as %q, want %q", d.Ran(), want)
+	}
+}
+
 // A conversation that is gone shows as a host that ends. The crew gets one
 // fresh session and is told.
 func TestRelaunchDirectCrewGoesFreshWhenTheSessionIsGone(t *testing.T) {
