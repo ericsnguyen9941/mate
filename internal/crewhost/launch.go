@@ -1,0 +1,128 @@
+// Package crewhost runs a Crew's agent without a terminal
+// (docs/plans/native-app-2026-12-30.md). `mate crew host <project> <crew>`
+// is a background process of its own, one per Crew: it holds the pipes of
+// one agent process, reads what the agent reports through its harness's
+// DirectConn, and answers the rest of mate on a unix socket in the Crew's
+// directory. It outlives the core, the console and the command that started
+// it, and the agent ends with it: an agent whose stdin closes exits.
+//
+// What it saw is in LogName, so a Crew whose host is gone can still be
+// looked at.
+package crewhost
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"syscall"
+)
+
+// Files of a held Crew, all in its directory (store.Paths.CrewDir).
+const (
+	// LaunchName is what spawn prepared for the host to run.
+	LaunchName = "host.launch.json"
+	// SocketName is the host's control socket.
+	SocketName = "host.sock"
+	// LogName is what the agent did, one Item per line, over every session
+	// of the Crew.
+	LogName = "agent.jsonl"
+	// MessagesName holds the messages the agent has not taken yet and the
+	// ids of the last ones it took.
+	MessagesName = "messages.json"
+	// LockName is held, with flock, by the Crew's host as long as it lives.
+	LockName = "host.lock"
+	// OutputName is the host's own stdout and stderr, and the agent's
+	// stderr.
+	OutputName = "host.log"
+)
+
+// maxSocketPath is the longest path a unix socket binds.
+var maxSocketPath = len(syscall.RawSockaddrUnix{}.Path) - 1
+
+// SocketPath is the control socket of the Crew in crewDir.
+func SocketPath(crewDir string) string { return filepath.Join(crewDir, SocketName) }
+
+// CheckSocketPath refuses a Crew directory whose socket the kernel would
+// not bind.
+func CheckSocketPath(crewDir string) error {
+	if path := SocketPath(crewDir); len(path) > maxSocketPath {
+		return fmt.Errorf("crewhost: the crew's socket path %s is %d bytes; a unix socket path holds at most %d", path, len(path), maxSocketPath)
+	}
+	return nil
+}
+
+// OutputPath is the host's log of the Crew in crewDir.
+func OutputPath(crewDir string) string { return filepath.Join(crewDir, OutputName) }
+
+// Launch is one agent to hold, as spawn prepared it.
+type Launch struct {
+	Project string `json:"project"`
+	Crew    string `json:"crew"`
+	// Harness is the harness kind whose Direct capability reads the agent.
+	Harness string `json:"harness"`
+	Program string `json:"program"`
+	// Args are the harness launch's (LaunchSpec.Args), before Direct turns
+	// them into a conversation over pipes.
+	Args []string `json:"args"`
+	// Dir is the Crew's worktree.
+	Dir string `json:"dir"`
+	// Env is set over the captain's login environment, UnsetEnv dropped
+	// from it.
+	Env      []string `json:"env,omitempty"`
+	UnsetEnv []string `json:"unset_env,omitempty"`
+	// Prompt is the first message.
+	Prompt string `json:"prompt"`
+}
+
+func (l Launch) valid() error {
+	switch {
+	case l.Project == "" || l.Crew == "":
+		return errors.New("crewhost: the launch names no crew")
+	case l.Harness == "":
+		return errors.New("crewhost: the launch names no harness")
+	case l.Program == "":
+		return errors.New("crewhost: the launch names no program")
+	case !filepath.IsAbs(l.Dir):
+		return errors.New("crewhost: the launch names no absolute directory")
+	case l.Prompt == "":
+		return errors.New("crewhost: the launch has no first message")
+	}
+	return nil
+}
+
+// WriteLaunch writes the launch into crewDir, replacing the last one.
+func WriteLaunch(crewDir string, l Launch) error {
+	if err := l.valid(); err != nil {
+		return err
+	}
+	return writeJSON(filepath.Join(crewDir, LaunchName), l)
+}
+
+// ReadLaunch reads the launch in crewDir.
+func ReadLaunch(crewDir string) (Launch, error) {
+	data, err := os.ReadFile(filepath.Join(crewDir, LaunchName))
+	if err != nil {
+		return Launch{}, err
+	}
+	var l Launch
+	if err := json.Unmarshal(data, &l); err != nil {
+		return Launch{}, fmt.Errorf("crewhost: %s: %w", LaunchName, err)
+	}
+	return l, l.valid()
+}
+
+// writeJSON replaces path whole, readable by its owner alone: a launch and
+// an unsent message may carry what a brief does.
+func writeJSON(path string, v any) error {
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, append(data, '\n'), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}

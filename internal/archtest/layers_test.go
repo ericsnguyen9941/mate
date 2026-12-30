@@ -120,6 +120,7 @@ var layers = map[string]layer{
 	"internal/teardown":        integration,
 	"internal/notifications":   integration,
 	"internal/matehost":        integration,
+	"internal/crewhost":        integration,
 	"internal/coreclient":      integration,
 	"internal/node":            integration,
 	"internal/runtime/herdr":   integration,
