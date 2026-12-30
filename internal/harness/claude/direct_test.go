@@ -159,6 +159,24 @@ func TestDirectInterruptsOnlyARunningTurn(t *testing.T) {
 	}
 }
 
+// A stopped agent is said nothing more, and the turn Claude starts with what
+// it had queued does not go on.
+func TestDirectStopEndsEveryTurn(t *testing.T) {
+	_, conn := newDirect(t)
+	init := []byte(`{"type":"system","subtype":"init","session_id":"s"}`)
+	conn.Read(init)
+	if got := conn.Stop(); len(got) != 1 || !strings.Contains(string(got[0]), `"interrupt"`) {
+		t.Errorf("Stop = %s", got)
+	}
+	if got := conn.Say(harness.DirectMessage{ID: "m", Text: "more"}); len(got) != 0 {
+		t.Errorf("said after Stop: %s", got)
+	}
+	conn.Read([]byte(`{"type":"result","subtype":"success"}`))
+	if _, answer := conn.Read(init); len(answer) != 1 || !strings.Contains(string(answer[0]), `"interrupt"`) {
+		t.Errorf("the queued turn was answered %s", answer)
+	}
+}
+
 // Nobody sits behind a host: whatever Claude asks is answered at once.
 func TestDirectAnswersWhatClaudeAsks(t *testing.T) {
 	_, conn := newDirect(t)

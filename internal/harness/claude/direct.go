@@ -36,6 +36,8 @@ type directConn struct {
 	opened     bool
 	turning    bool
 	interrupts int
+	// stopped is Stop: nothing more is said, and no turn goes on.
+	stopped    bool
 	background int
 	// needed is the need the running turn already reported, so its result
 	// does not report it twice.
@@ -56,6 +58,9 @@ type directText struct {
 // session finished is echoed and starts no turn; one whose turn a kill -9 cut
 // off runs again, and the session still holds the message once.
 func (c *directConn) Say(m harness.DirectMessage) [][]byte {
+	if c.stopped {
+		return nil
+	}
 	return directLines(map[string]any{"type": "user", "uuid": m.ID, "message": directText{"user", m.Text}})
 }
 
@@ -70,6 +75,14 @@ func (c *directConn) Interrupt() [][]byte {
 		"request_id": fmt.Sprintf("interrupt-%d", c.interrupts),
 		"request":    map[string]any{"subtype": "interrupt"},
 	})
+}
+
+// Stop implements harness.DirectConn. Claude queues what it was given while a
+// turn ran and starts the next turn with it, so that turn is interrupted as
+// it starts.
+func (c *directConn) Stop() [][]byte {
+	c.stopped = true
+	return c.Interrupt()
 }
 
 // directLine is what StreamEvent leaves out of a line: what only a held
@@ -102,7 +115,11 @@ func (c *directConn) Read(line []byte) ([]harness.DirectEvent, [][]byte) {
 	_ = json.Unmarshal(line, &l)
 	switch ev.Type {
 	case "system":
-		return c.system(ev, l), nil
+		out := c.system(ev, l)
+		if c.stopped && ev.Subtype == "init" {
+			return out, c.Interrupt()
+		}
+		return out, nil
 	case "user":
 		var out []harness.DirectEvent
 		if l.IsReplay && l.UUID != "" {

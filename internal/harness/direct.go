@@ -67,9 +67,16 @@ type DirectConn interface {
 	// caller never hears of it.
 	Say(m DirectMessage) [][]byte
 	// Interrupt ends the running turn and what it runs in the foreground.
-	// With no turn running it writes nothing. The DirectTurnEnd that
-	// follows comes once those commands have ended too.
+	// With no turn running it writes nothing, nor while one is being
+	// started, where a conn may send it once the turn has. The DirectTurnEnd
+	// that follows comes once those commands have ended too.
 	Interrupt() [][]byte
+	// Stop is Interrupt for an agent that is about to be ended: from here
+	// on it is given nothing more. A turn that starts all the same is
+	// interrupted too, and a message still kept by the conn is never
+	// written, so it gets no DirectTook and is its caller's to keep; one
+	// already on its way may still be taken. A later Say writes nothing.
+	Stop() [][]byte
 	// Read is one line of the agent's stdout: what it says happened, and
 	// the lines to answer with. A line that is not of the protocol is
 	// neither.

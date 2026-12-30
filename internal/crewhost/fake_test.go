@@ -70,14 +70,32 @@ func (f fakeDirect) Direct(spec harness.DirectSpec) (harness.DirectLaunch, error
 	if slices.Contains(spec.Launch, "--refuse") {
 		return harness.DirectLaunch{}, errors.New("the fake harness cannot carry --refuse")
 	}
-	return harness.DirectLaunch{Args: spec.Launch, Env: []harness.EnvVar{{Key: "FAKE_DIRECT", Value: "yes"}}, Conn: &fakeConn{}, Omitted: f.omitted}, nil
+	conn := &fakeConn{holds: slices.Contains(spec.Launch, "--holds")}
+	return harness.DirectLaunch{Args: spec.Launch, Env: []harness.EnvVar{{Key: "FAKE_DIRECT", Value: "yes"}}, Conn: conn, Omitted: f.omitted}, nil
 }
 
-type fakeConn struct{ turning bool }
+// fakeConn writes a message at once, as Claude's conn does, or holds the ones
+// said while a turn runs and gives them one at a time after it, as Codex's
+// may.
+type fakeConn struct {
+	turning, stopped, holds bool
+
+	waiting []harness.DirectMessage
+}
 
 func (c *fakeConn) Open() [][]byte { return [][]byte{[]byte("open")} }
 
 func (c *fakeConn) Say(m harness.DirectMessage) [][]byte {
+	c.waiting = append(c.waiting, m)
+	return c.next()
+}
+
+func (c *fakeConn) next() [][]byte {
+	if c.stopped || len(c.waiting) == 0 || c.holds && c.turning {
+		return nil
+	}
+	m := c.waiting[0]
+	c.waiting = c.waiting[1:]
 	return [][]byte{fmt.Appendf(nil, "say %s %v %s", m.ID, m.Again, strconv.Quote(m.Text))}
 }
 
@@ -88,7 +106,13 @@ func (c *fakeConn) Interrupt() [][]byte {
 	return [][]byte{[]byte("interrupt")}
 }
 
+func (c *fakeConn) Stop() [][]byte {
+	c.stopped = true
+	return c.Interrupt()
+}
+
 func (c *fakeConn) Read(line []byte) ([]harness.DirectEvent, [][]byte) {
+	var answer [][]byte
 	word, rest, _ := strings.Cut(string(line), " ")
 	e := harness.DirectEvent{Kind: harness.DirectEventKind(word), Text: rest}
 	switch e.Kind {
@@ -98,6 +122,9 @@ func (c *fakeConn) Read(line []byte) ([]harness.DirectEvent, [][]byte) {
 		e.ID, e.Text = rest, ""
 	case harness.DirectTurn:
 		c.turning = true
+		if c.stopped {
+			answer = c.Interrupt()
+		}
 	case harness.DirectTurnEnd:
 		c.turning, e.Failed = false, rest != ""
 	case harness.DirectStep:
@@ -115,7 +142,7 @@ func (c *fakeConn) Read(line []byte) ([]harness.DirectEvent, [][]byte) {
 	default:
 		return nil, nil
 	}
-	return []harness.DirectEvent{e}, nil
+	return []harness.DirectEvent{e}, append(answer, c.next()...)
 }
 
 // fakeAgent is the agent's process. Like Claude it keeps each message under
@@ -129,6 +156,8 @@ func (c *fakeConn) Read(line []byte) ([]harness.DirectEvent, [][]byte) {
 //	stubborn  it ignores interrupts
 //	slow      it opens its session only after half a second
 //	late      a turn starts only a while after its message was taken
+//
+// and "holds" is a word for its conn (fakeConn).
 func fakeAgent() int {
 	session := os.Args[1]
 	if f, err := os.OpenFile(session+".ran", os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
@@ -326,6 +355,9 @@ func (c *crew) launch(prompt string, mode ...string) Launch {
 	c.t.Helper()
 	l := Launch{Project: "p", Crew: "c", Harness: "fake", Program: os.Args[0], Args: []string{c.session}, Dir: c.dir,
 		Env: []string{roleEnv + "=" + roleAgent, "FAKE_MODE=" + strings.Join(mode, " "), "FAKE_PIDS=" + filepath.Join(c.dir, "pids")}, Prompt: prompt}
+	if slices.Contains(mode, "holds") {
+		l.Args = append(l.Args, "--holds")
+	}
 	if err := WriteLaunch(c.dir, l); err != nil {
 		c.t.Fatal(err)
 	}
