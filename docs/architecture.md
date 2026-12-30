@@ -506,7 +506,9 @@ relaunch and the Project's removal of a direct Crew until the meta is right
 again: the observer and the watch do not call the Crew lost meanwhile. A
 command that is killed lets go of it, so the meta is right at every step: a
 start records the Crew before it starts a host (`crewRunner.place`), and a
-stop records that no agent runs before it tears down. `host.lock` is
+stop records that no agent runs before it tears down. The Project's removal
+stops each Crew, then takes all their locks, ends what a relaunch started
+meanwhile, and holds them until the Project is unregistered. `host.lock` is
 the host's own; `crewhost.End`, which every start goes through first, ends the
 host, takes the lock itself and under it ends whatever agent a killed host
 left, so a nil error proves both gone.
@@ -515,8 +517,12 @@ left, so a nil error proves both gone.
 under the same `pid` and starts it again on its session through
 `recovery.RestartCrewHost`, at most 3 times in 10 minutes and 6 in 2 hours per
 Crew; after that `mate core status`, the Crew's row and a notification say so,
-and it waits for a relaunch by hand. A Crew whose last status line waits for
-somebody is told to go on waiting, not to start. A start of the engine brings back a direct Crew whose host
+and it waits for a relaunch by hand. The agent is told to go on where it was,
+not to follow the brief: Codex took the brief for a newer order and dropped
+what the Mate had asked after it. A Crew whose last status line waits for
+somebody is told to go on waiting. Where the session cannot be resumed, the
+new one is pointed at the brief and at the `session-N.md` the lost one was
+opened with. A start of the engine brings back a direct Crew whose host
 is gone also when Herdr cannot be asked. Stopping the core sends the hosts
 nothing.
 
