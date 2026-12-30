@@ -69,6 +69,10 @@ func (h thisMachine) readyToMerge(ctx context.Context, project, crew string, met
 }
 
 func (h thisMachine) handle(ctx context.Context, project, crew string, meta map[string]string) (runtime.AgentHandle, harness.Kind, error) {
+	if store.CrewDirect(meta) {
+		return runtime.AgentHandle{}, "", observability.NewError(observability.CodeStateConflict,
+			fmt.Sprintf("crew %s of %s runs without a terminal; it has no pane, only its host's socket", crew, project))
+	}
 	return agentHandle(ctx, h.w, h.deps, meta, crew, CrewTabLabelPrefix+crew,
 		fmt.Sprintf("crew %s of %s is not running; %s names no agent", crew, project, h.w.CrewMeta(project, crew)))
 }

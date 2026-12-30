@@ -157,12 +157,15 @@ func (h onNode) spawn(ctx context.Context, plan crewPlan) (CrewResult, error) {
 		})
 		return CrewResult{}, err
 	}
-	note := reply.Note
+	note, runnerNote := reply.Note, ""
+	if plan.runner == store.CrewRunnerDirect {
+		runnerNote = "runs in a Herdr pane: project.yaml's crew_runner is for the crews of this machine"
+	}
 	if _, err := node.Pull(ctx, w, git, c, plan.project, plan.crew); err != nil {
 		note = strings.TrimPrefix(note+"; the crew runs, but its first state was not read: "+err.Error(), "; ")
 	}
 	return CrewResult{
-		Project: plan.project, Crew: plan.crew, Node: on, Note: note,
+		Project: plan.project, Crew: plan.crew, Node: on, Note: note, RunnerNote: runnerNote,
 		Harness: plan.kind, Model: plan.model, Effort: plan.effort, EffortOmitted: reply.EffortOmitted,
 		Budget: plan.budget, Task: plan.task, Repo: plan.repoCfg.Name, Branch: plan.branch,
 		Delivery: plan.delivery, Size: plan.size, Worktree: reply.Worktree,

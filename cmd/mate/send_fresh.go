@@ -147,11 +147,12 @@ func writeFreshSessionReport(stdout io.Writer, project, crew, verb, source strin
 	if !res.Stopped {
 		old = "no live agent was recorded"
 	}
-	fmt.Fprintf(stdout, "relaunched %s/%s: agent %s in pane %s (harness %s%s, repo %s, branch %s, worktree %s; %s)\n",
-		res.Project, res.Crew, res.Agent, res.Pane, res.Harness, relaunchProfileNote(res), res.Repo, res.Branch, res.Worktree, old)
+	fmt.Fprintf(stdout, "relaunched %s/%s: agent %s %s (harness %s%s, repo %s, branch %s, worktree %s; %s)\n",
+		res.Project, res.Crew, res.Agent, res.Place(), res.Harness, relaunchProfileNote(res), res.Repo, res.Branch, res.Worktree, old)
 	if res.DeliveryWarning != "" {
-		fmt.Fprintf(stdout, "warning: %s\nlast pane lines:\n%s\n", res.DeliveryWarning, res.PaneTail)
+		writeDeliveryWarning(stdout, res.DeliveryWarning, res.PaneTail, res.PID)
 	}
+	writeRunnerNotes(stdout, res.RunnerNote, res.Omitted)
 	fmt.Fprintf(stdout, "input %s\n", res.InputPath)
 	if source == store.SourceMate {
 		printTurnEnd(stdout, turnSendLine(crew))

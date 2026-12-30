@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/nguyenngocanh94/mate/internal/crewstate"
@@ -151,8 +152,13 @@ func (c cli) cmdCrewSpawn(args []string, stdin io.Reader, stdout, stderr io.Writ
 // a result from a fake-runtime spawn.
 func writeCrewSpawnReport(stdout, stderr io.Writer, w *store.Workspace, res spawn.CrewResult) {
 	if res.StaleMeta {
-		fmt.Fprintf(stderr, "note: crew %s had a recorded agent Herdr no longer knew; the stale record was replaced\n", res.Crew)
+		who := "Herdr no longer knew"
+		if res.PID != "" {
+			who = "that no longer runs"
+		}
+		fmt.Fprintf(stderr, "note: crew %s had a recorded agent %s; the stale record was replaced\n", res.Crew, who)
 	}
+	writeRunnerNotes(stderr, res.RunnerNote, res.Omitted)
 	if res.UpdateDialog {
 		fmt.Fprintf(stderr, "note: skipped the %s release-update prompt; it returns at the next release\n", res.Harness)
 	}
@@ -160,7 +166,7 @@ func writeCrewSpawnReport(stdout, stderr io.Writer, w *store.Workspace, res spaw
 		fmt.Fprintf(stderr, "note: answered the %s directory-trust dialog for %s\n", res.Harness, res.Worktree)
 	}
 	if res.DeliveryWarning != "" {
-		fmt.Fprintf(stderr, "warning: %s\nlast pane lines:\n%s\n", res.DeliveryWarning, res.PaneTail)
+		writeDeliveryWarning(stderr, res.DeliveryWarning, res.PaneTail, res.PID)
 	}
 	if res.EffortOmitted {
 		fmt.Fprintf(stderr, "note: %s does not take effort %s; it was recorded and left out of the launch\n", res.Harness, res.Effort)
@@ -168,7 +174,7 @@ func writeCrewSpawnReport(stdout, stderr io.Writer, w *store.Workspace, res spaw
 	if res.Note != "" {
 		fmt.Fprintf(stderr, "warning: %s\n", res.Note)
 	}
-	where := fmt.Sprintf("agent %s in pane %s", res.Agent, res.Pane)
+	where := fmt.Sprintf("agent %s %s", res.Agent, res.Place())
 	if res.Node != "" {
 		where = "on node " + res.Node
 	}
@@ -176,6 +182,27 @@ func writeCrewSpawnReport(stdout, stderr io.Writer, w *store.Workspace, res spaw
 		res.Project, res.Crew, where, res.Harness, profileNote(res), budgetNote(res.Budget), res.Repo, res.Branch, deliveryNote(res.Delivery), res.Worktree)
 	fmt.Fprintf(stdout, "brief %s\nstatus %s\n", res.BriefPath, res.StatusPath)
 	printTurnEnd(stdout, turnSpawnLine(res.Crew))
+}
+
+// writeRunnerNotes says why a crew runs in a pane though its project asks
+// for a direct one, and what of its launch a direct one runs without.
+func writeRunnerNotes(w io.Writer, note string, omitted []string) {
+	if note != "" {
+		fmt.Fprintf(w, "note: the crew %s\n", note)
+	}
+	if len(omitted) > 0 {
+		fmt.Fprintf(w, "note: with no terminal the crew runs without %s\n", strings.Join(omitted, "; "))
+	}
+}
+
+// writeDeliveryWarning prints a brief nobody saw the agent take, with the
+// end of its pane, or of what its host (pid) left.
+func writeDeliveryWarning(w io.Writer, warning, tail, pid string) {
+	from := "last pane lines"
+	if pid != "" {
+		from = "last lines"
+	}
+	fmt.Fprintf(w, "warning: %s\n%s:\n%s\n", warning, from, tail)
 }
 
 // cmdCrewList implements `mate crew list <project>`.
@@ -257,10 +284,14 @@ func cmdCrewList(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
-// paneCell is the PANE column: the pane, or the node the crew runs on.
+// paneCell is the PANE column: the pane, the node the crew runs on, or
+// "direct" for one that runs without a terminal.
 func paneCell(c spawn.CrewSummary) string {
 	if c.Node != "" {
 		return "node " + c.Node
+	}
+	if c.Direct {
+		return "direct"
 	}
 	return dashIfEmpty(c.Pane)
 }
@@ -354,11 +385,12 @@ func writeCrewRelaunchReport(stdout io.Writer, res spawn.RelaunchResult) {
 	if res.Stopped {
 		old = "the previous agent was stopped"
 	}
-	fmt.Fprintf(stdout, "relaunched %s/%s: agent %s in pane %s (harness %s%s, repo %s, branch %s, worktree %s; %s)\n",
-		res.Project, res.Crew, res.Agent, res.Pane, res.Harness, relaunchProfileNote(res), res.Repo, res.Branch, res.Worktree, old)
+	fmt.Fprintf(stdout, "relaunched %s/%s: agent %s %s (harness %s%s, repo %s, branch %s, worktree %s; %s)\n",
+		res.Project, res.Crew, res.Agent, res.Place(), res.Harness, relaunchProfileNote(res), res.Repo, res.Branch, res.Worktree, old)
 	if res.DeliveryWarning != "" {
-		fmt.Fprintf(stdout, "warning: %s\nlast pane lines:\n%s\n", res.DeliveryWarning, res.PaneTail)
+		writeDeliveryWarning(stdout, res.DeliveryWarning, res.PaneTail, res.PID)
 	}
+	writeRunnerNotes(stdout, res.RunnerNote, res.Omitted)
 	fmt.Fprintf(stdout, "brief %s\n", res.BriefPath)
 	if res.InputPath != "" {
 		fmt.Fprintf(stdout, "input %s\n", res.InputPath)

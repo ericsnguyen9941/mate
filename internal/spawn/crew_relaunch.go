@@ -32,11 +32,15 @@ type RelaunchResult struct {
 	Workspace string
 	Tab       string
 	Pane      string
-	SessionID string
-	Repo      string
-	Branch    string
-	Worktree  string
-	BriefPath string
+	// PID, RunnerNote and Omitted are as in CrewResult.
+	PID        string
+	RunnerNote string
+	Omitted    []string
+	SessionID  string
+	Repo       string
+	Branch     string
+	Worktree   string
+	BriefPath  string
 	// Stopped is true when a live agent was found and stopped before the
 	// new one was started: a restart of a working pane, not a recovery from
 	// a dead one.
@@ -85,6 +89,9 @@ type RelaunchOptions struct {
 	// (CON-73). It is a new conversation by definition, so Resume is
 	// ignored with it.
 	Fresh *FreshSession
+	// Lost starts a direct crew again only when its host is dead by the time
+	// it is this relaunch's turn, and is ErrCrewNotLost otherwise.
+	Lost bool
 }
 
 // RelaunchCrew starts an agent for an existing crew in the worktree it
@@ -139,6 +146,19 @@ func RelaunchCrew(ctx context.Context, w *store.Workspace, deps Deps, project, c
 	if err != nil {
 		return RelaunchResult{}, err
 	}
+	if store.CrewDirect(meta) {
+		// Held from before the old agent is ended until the new one is in the
+		// meta: a relaunch beside this one waits, and the observer does not
+		// call the agent in between `runtime_lost`.
+		unlock, err := w.LockCrewStop(ctx, project, crew)
+		if err != nil {
+			return RelaunchResult{}, err
+		}
+		defer unlock()
+		if meta, err = w.ReadCrewMeta(project, crew); err != nil {
+			return RelaunchResult{}, err
+		}
+	}
 	if len(meta) == 0 {
 		return RelaunchResult{}, observability.NewError(observability.CodeNotFound,
 			fmt.Sprintf("no crew %s is recorded for project %s; %s is empty", crew, project, w.CrewMeta(project, crew)))
@@ -148,12 +168,20 @@ func RelaunchCrew(ctx context.Context, w *store.Workspace, deps Deps, project, c
 			fmt.Sprintf("crew %s of %s is %s; a closed crew is not relaunched - spawn a new one if the task is not over",
 				crew, project, state))
 	}
+	if opt.Lost {
+		if err := checkLost(ctx, w, project, crew, meta); err != nil {
+			return RelaunchResult{}, err
+		}
+	}
 	return placeOf(w, deps, meta[store.MetaNode]).relaunch(ctx, project, crew, note, meta, opt)
 }
 
 // relaunch is RelaunchCrew for an open crew of this machine.
 func (h thisMachine) relaunch(ctx context.Context, project, crew, note string, meta map[string]string, opt RelaunchOptions) (RelaunchResult, error) {
 	w, deps := h.w, h.deps
+	if store.CrewDirect(meta) {
+		meta[MetaSessionID] = CrewHostSession(ctx, w, project, crew, meta)
+	}
 	cfg, err := w.LoadProject(project)
 	if err != nil {
 		return RelaunchResult{}, err
@@ -202,6 +230,7 @@ func (h thisMachine) relaunch(ctx context.Context, project, crew, note string, m
 		worktree:    worktree,
 		repoCfg:     repoCfg,
 		autocompact: w.CrewAutocompact(),
+		runner:      meta[store.MetaCrewRunner],
 	}
 
 	if opt.Fresh != nil {
@@ -237,7 +266,7 @@ func (h thisMachine) relaunch(ctx context.Context, project, crew, note string, m
 	if err != nil {
 		return RelaunchResult{}, err
 	}
-	runner, err := h.newRunner(plan)
+	runner, runnerNote, err := h.newRunner(plan, launch)
 	if err != nil {
 		return RelaunchResult{}, err
 	}
@@ -291,6 +320,9 @@ func (h thisMachine) relaunch(ctx context.Context, project, crew, note string, m
 		Workspace:       started.meta[MetaWorkspace],
 		Tab:             started.meta[MetaTab],
 		Pane:            started.meta[MetaPane],
+		PID:             started.meta[store.MetaCrewPID],
+		RunnerNote:      runnerNote,
+		Omitted:         started.omitted,
 		SessionID:       started.sessionID,
 		TrustDialog:     started.settled.TrustDialogAnswered,
 		UpdateDialog:    started.settled.UpdateDialogAnswered,
@@ -427,7 +459,7 @@ func crewResumeDecision(deps Deps, plan crewPlan, meta map[string]string, opt Re
 	if !opt.Resume {
 		return resumeDecision{}
 	}
-	if strings.TrimSpace(meta[MetaSessionID]) == "" {
+	if strings.TrimSpace(meta[MetaSessionID]) == "" && !store.CrewDirect(meta) {
 		meta = withKey(meta, MetaSessionID, sessionAtStop(deps, plan.kind, plan.worktree, meta, ""))
 	}
 	decision := decideResume(meta, plan.kind, StartRequest{Resume: true})

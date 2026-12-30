@@ -56,6 +56,9 @@ func HaltCrew(ctx context.Context, w *store.Workspace, deps Deps, project, crew 
 	if crewstate.State(meta[MetaState]).Closed() {
 		return false, nil
 	}
+	if store.CrewDirect(meta) {
+		meta[MetaSessionID] = CrewHostSession(ctx, w, project, crew, meta)
+	}
 	stopped, err := thisMachine{w: w, deps: deps}.runner(meta).stop(ctx, project, crew, meta)
 	if err != nil {
 		return false, err
@@ -69,7 +72,7 @@ func HaltCrew(ctx context.Context, w *store.Workspace, deps Deps, project, crew 
 	delete(next, MetaAgent)
 	delete(next, MetaPane)
 	delete(next, MetaTab)
-	delete(next, store.MetaMatePID)
-	delete(next, store.MetaMateSocket)
+	delete(next, store.MetaCrewPID)
+	delete(next, store.MetaCrewSocket)
 	return stopped.live, w.WriteCrewMeta(project, crew, next)
 }

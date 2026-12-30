@@ -20,12 +20,17 @@ import (
 // A headless Mate whose host runs outside Herdr (store.MateHostDetached,
 // CON-225) is not Herdr's to answer for: Hosts holds what each such host
 // said on its socket, by project, and a project missing from it was not
-// asked.
+// asked. A direct Crew (store.CrewDirect) is its host's to answer for the
+// same way: CrewHosts.
 type Liveness struct {
-	Asked  bool
-	Agents map[string]bool
-	Hosts  map[string]bool
+	Asked     bool
+	Agents    map[string]bool
+	Hosts     map[string]bool
+	CrewHosts map[CrewKey]bool
 }
+
+// CrewKey names one Crew of the workspace.
+type CrewKey struct{ Project, Crew string }
 
 // Alive reports whether Herdr listed the named agent. It is only meaningful
 // when Asked.
@@ -47,6 +52,21 @@ func (l Liveness) MateGone(project string, meta map[string]string) bool {
 		return asked && !alive
 	}
 	return meta["pane"] != "" && l.Asked && !l.Alive(meta["agent"])
+}
+
+// CrewGone reports whether the agent the meta of a Crew of this machine
+// records is known to be gone: Herdr does not list it, or its host is dead.
+// A Crew with no agent recorded, and a question nobody asked, is never
+// "gone".
+func (l Liveness) CrewGone(project, crew string, meta map[string]string) bool {
+	if !store.CrewRecorded(meta) {
+		return false
+	}
+	if store.CrewDirect(meta) {
+		alive, asked := l.CrewHosts[CrewKey{project, crew}]
+		return asked && !alive
+	}
+	return l.Asked && !l.Alive(meta["agent"])
 }
 
 // ReadLiveness asks Herdr which agents of the session are up. It never

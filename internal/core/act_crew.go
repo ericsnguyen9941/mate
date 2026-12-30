@@ -59,7 +59,7 @@ func (e *Engine) relaunchCrew(ctx context.Context, req coreapi.ActionRequest) (s
 	if res.Stopped {
 		old = "the previous agent was stopped"
 	}
-	return fmt.Sprintf("crew %s is running again in pane %s (%s); %s", res.Crew, res.Pane, res.Worktree, old), nil
+	return fmt.Sprintf("crew %s is running again %s (%s); %s", res.Crew, res.Place(), res.Worktree, old), nil
 }
 
 // crewDiff is the Console's `diff` entry (mvp.md task 21). It calls the

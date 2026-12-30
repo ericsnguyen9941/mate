@@ -65,10 +65,10 @@ packages below storage still read or write a file under `.mate/` (section
    it; `screen` (the `Observer` port) in integration, because its lowest
    user is `send`.
 3. Outside the rules: `_test.go` files, the test-only packages
-   `brief/brieftest`, `harness/harnesstest` and `harness/codex/codexlab`
-   (no non-test file imports them), and `scripts/`. `scripts/ptysmoke` is a
-   module of its own (CON-183): `go list ./...` at the root does not reach
-   it, and `make vet` vets it separately.
+   `brief/brieftest`, `harness/harnesstest`, `harness/codex/codexlab` and
+   `spawn/crewtest` (no non-test file imports them), and `scripts/`.
+   `scripts/ptysmoke` is a module of its own (CON-183): `go list ./...` at
+   the root does not reach it, and `make vet` vets it separately.
 4. The boundary tests of section 4 add stricter local rules on top.
 
 `internal/archtest/layers_test.go` checks rule 1 in `make check`: it fails

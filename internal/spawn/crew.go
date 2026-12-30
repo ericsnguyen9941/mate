@@ -197,6 +197,14 @@ type CrewResult struct {
 	Workspace string
 	Tab       string
 	Pane      string
+	// PID is the host of a direct crew, as its meta records it. Such a crew
+	// has no session, workspace, tab or pane.
+	PID string
+	// RunnerNote says why the crew runs in a Herdr pane though the project
+	// asks for a direct one.
+	RunnerNote string
+	// Omitted names what of the launch a direct crew runs without.
+	Omitted   []string
 	SessionID string
 	// Repo is the name of the project repo the crew works in.
 	Repo   string
@@ -375,6 +383,7 @@ func SpawnCrew(ctx context.Context, w *store.Workspace, deps Deps, req SpawnCrew
 		budget:           spawnBudget(req, cfg),
 		rotationSlot:     req.RotationSlot,
 		hubSpawn:         req.HubSpawn,
+		runner:           spawnRunner(req, cfg),
 	})
 	if err != nil {
 		return CrewResult{}, err
@@ -510,6 +519,9 @@ type crewPlan struct {
 	base string
 	// hubSpawn is SpawnCrewRequest.HubSpawn, empty off a node.
 	hubSpawn string
+	// runner is where the agent is to run (store.ProjectConfig.CrewRunner):
+	// project.yaml's word for a spawn, the crew's own meta for a relaunch.
+	runner string
 }
 
 // spawnBudget is the budget a crew is recorded with: the one the request
@@ -525,6 +537,16 @@ func spawnBudget(req SpawnCrewRequest, cfg store.ProjectConfig) int64 {
 		return cfg.Budget.CrewTokens
 	}
 	return 0
+}
+
+// spawnRunner is the runner the project asks for a new crew. A node's crew
+// runs in a pane there, whatever the node's own project.yaml says: nothing
+// carries a host's answers back to the hub.
+func spawnRunner(req SpawnCrewRequest, cfg store.ProjectConfig) string {
+	if req.HubSpawn != "" {
+		return ""
+	}
+	return cfg.CrewRunner
 }
 
 // spawnInWorktree is everything a failure has to compensate for: the brief,
@@ -555,8 +577,13 @@ func spawnInWorktree(ctx context.Context, w *store.Workspace, deps Deps, saga *c
 
 	// 4. The agent, wherever this machine runs one, with the brief as its
 	// first line.
-	runner, err := thisMachine{w: w, deps: deps}.newRunner(plan)
+	runner, note, err := thisMachine{w: w, deps: deps}.newRunner(plan, launch)
 	if err != nil {
+		return CrewResult{}, err
+	}
+	// The id may have been another crew's, whose last messages are not this
+	// one's.
+	if err := closeCrewHost(ctx, w, plan.project, plan.crew); err != nil {
 		return CrewResult{}, err
 	}
 	started, err := startCrewAgent(ctx, w, deps, runner, crewStart{plan: plan, prep: prep, launch: launch, prompt: BriefPrompt(briefPath)})
@@ -623,6 +650,9 @@ func spawnInWorktree(ctx context.Context, w *store.Workspace, deps Deps, saga *c
 		Workspace:       started.meta[MetaWorkspace],
 		Tab:             started.meta[MetaTab],
 		Pane:            started.meta[MetaPane],
+		PID:             started.meta[store.MetaCrewPID],
+		RunnerNote:      note,
+		Omitted:         started.omitted,
 		SessionID:       started.sessionID,
 		Repo:            plan.repoCfg.Name,
 		Branch:          plan.branch,
@@ -695,6 +725,10 @@ func refuseIfCrewLive(ctx context.Context, w *store.Workspace, deps Deps, projec
 	}
 	if !live {
 		return true, nil
+	}
+	if store.CrewDirect(meta) {
+		return false, observability.NewError(observability.CodeAlreadyExists,
+			fmt.Sprintf("%v: crew %s of project %s is held by its host, pid %s; stop it first", ErrCrewRunning, crew, project, meta[store.MetaCrewPID]))
 	}
 	return false, observability.NewError(observability.CodeAlreadyExists,
 		fmt.Sprintf("%v: crew %s of project %s is served by agent %q in session %s; stop it first",

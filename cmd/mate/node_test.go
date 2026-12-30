@@ -309,6 +309,31 @@ func TestNodeCrewFromSpawnToMerge(t *testing.T) {
 	}
 }
 
+// A direct crew needs its host on the machine that watches it, so one on a
+// node runs in a pane there, whatever either project.yaml says.
+func TestNodeCrewRunsInAPaneAndSaysSo(t *testing.T) {
+	f := newCluster(t)
+	f.run("project", "crew-runner", "shop", "direct")
+	if out := f.spawn("k3"); !strings.Contains(out, "crew_runner is for the crews of this machine") {
+		t.Fatalf("spawn printed %q", out)
+	}
+	cfg, err := f.node().LoadProject("shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.CrewRunner = store.CrewRunnerDirect
+	if err := f.node().SaveProject("shop", cfg); err != nil {
+		t.Fatal(err)
+	}
+	f.spawn("k4")
+	for _, crew := range []string{"k3", "k4"} {
+		meta, err := f.node().ReadCrewMeta("shop", crew)
+		if err != nil || meta[spawn.MetaPane] == "" || store.CrewDirect(meta) || store.CrewDirect(f.meta(crew)) {
+			t.Errorf("%s: node meta = %v, %v", crew, meta, err)
+		}
+	}
+}
+
 // A crew id used again: until the new crew is up the node still answers with
 // the old, closed one, and the hub must not close the new one on its word.
 func TestNodeRecordOfAnEarlierCrewIsNotTheNewOnes(t *testing.T) {

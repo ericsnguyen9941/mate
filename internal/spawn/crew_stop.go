@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nguyenngocanh94/mate/internal/box"
+	"github.com/nguyenngocanh94/mate/internal/crewhost"
 	"github.com/nguyenngocanh94/mate/internal/crewstate"
 	"github.com/nguyenngocanh94/mate/internal/gitx"
 	"github.com/nguyenngocanh94/mate/internal/observability"
@@ -232,15 +233,25 @@ func (h thisMachine) stop(ctx context.Context, project, crew string, meta map[st
 	// that was already stopped by a previous call or one whose record never
 	// survived a crash.
 	stoppedMeta := meta
-	if out.Agent == "" {
+	if out.Agent == "" && !store.CrewDirect(meta) {
 		out.AlreadyGone, out.TabClosed = true, true
 	} else {
+		if store.CrewDirect(meta) {
+			meta[MetaSessionID] = CrewHostSession(ctx, w, project, crew, meta)
+			out.SessionID = meta[MetaSessionID]
+		}
 		stopped, err := h.runner(meta).stop(ctx, project, crew, meta)
 		if err != nil {
 			return StopResult{}, err
 		}
 		out.AlreadyGone, out.Forced, out.Confirmed = !stopped.live, stopped.forced, stopped.confirmed
 		out.TabClosed = true
+		if store.CrewDirect(meta) {
+			// What its agent never took is not for a later crew of this id.
+			if err := crewhost.Forget(w.CrewDir(project, crew)); err != nil {
+				return StopResult{}, err
+			}
+		}
 		stoppedMeta = clearCrewRunMeta(meta)
 	}
 
@@ -351,13 +362,13 @@ func orphanedWorktreeChanges(ctx context.Context, git gitx.Git, repo, worktree, 
 	return max(changed, 1), nil
 }
 
-// clearCrewRunMeta drops the keys that named a live pane and keeps
+// clearCrewRunMeta drops the keys that named a live agent and keeps
 // everything a review or a later teardown decision still needs: the task,
-// the branch, the worktree, the harness session identity and the pull
-// request the crew opened and how it ended.
+// the branch, the worktree, the harness session identity, what kind of place
+// the agent ran in and the pull request the crew opened and how it ended.
 func clearCrewRunMeta(meta map[string]string) map[string]string {
 	next := map[string]string{}
-	for _, key := range []string{MetaTask, MetaHarness, MetaSession, MetaSessionID, MetaTranscript, MetaWorktree, MetaBranch, MetaSize, MetaLane, MetaRotationSlot, store.MetaRepo, store.MetaNode, store.MetaHubSpawn, MetaStartedAt, MetaLaunchedAt,
+	for _, key := range []string{MetaTask, MetaHarness, MetaSession, MetaSessionID, MetaTranscript, MetaWorktree, MetaBranch, MetaSize, MetaLane, MetaRotationSlot, store.MetaCrewRunner, store.MetaRepo, store.MetaNode, store.MetaHubSpawn, MetaStartedAt, MetaLaunchedAt,
 		MetaModel, MetaEffort, store.MetaReviews, crewstate.MetaVerdict,
 		crewstate.MetaPRURL, crewstate.MetaPRState, crewstate.MetaMergeCommit, crewstate.MetaPRSync} {
 		if v, ok := meta[key]; ok {
@@ -408,6 +419,8 @@ type CrewSummary struct {
 	Task string
 	// Node is the machine the crew runs on, empty for this one.
 	Node string
+	// Direct is whether the crew runs without a terminal; Pane is empty.
+	Direct bool
 	// Closed is whether State is terminal (`finished` or `failed`).
 	// `crew list` hides closed crews unless asked for them; the console
 	// never shows them.
@@ -480,6 +493,7 @@ func ListCrews(w CrewReader, project string) ([]CrewSummary, error) {
 			Note:    note,
 			Pane:    meta[MetaPane],
 			Node:    meta[store.MetaNode],
+			Direct:  store.CrewDirect(meta) && store.CrewRecorded(meta),
 			Task:    meta[MetaTask],
 			Closed:  state.Closed(),
 		})

@@ -129,7 +129,21 @@ func CrewStatus(ctx context.Context, w *store.Workspace, deps Deps, project, cre
 	if err != nil {
 		return Status{}, err
 	}
+	if store.CrewDirect(meta) && store.CrewRecorded(meta) {
+		return crewHostStatus(ctx, w, project, crew, meta), nil
+	}
 	return agentStatus(ctx, w, deps, meta, Status{Project: project})
+}
+
+// crewHostStatus is CrewStatus for a crew that runs on a host of its own.
+func crewHostStatus(ctx context.Context, w *store.Workspace, project, crew string, meta map[string]string) Status {
+	out := Status{Project: project, State: StateRunning, Agent: meta[MetaAgent], Harness: meta[MetaHarness], SessionID: meta[MetaSessionID],
+		Detail: fmt.Sprintf("crew host pid %s runs", meta[store.MetaCrewPID])}
+	if alive, asked := CrewHostAlive(ctx, w, project, crew); asked && !alive {
+		out.State = StateStale
+		out.Detail = fmt.Sprintf("the crew host (pid %s) is gone", meta[store.MetaCrewPID])
+	}
+	return out
 }
 
 // agentStatus fills out from one recorded meta and one question to Herdr.

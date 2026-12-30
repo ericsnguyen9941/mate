@@ -1,0 +1,601 @@
+package spawn_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/nguyenngocanh94/mate/internal/brief/brieftest"
+	"github.com/nguyenngocanh94/mate/internal/crewhost"
+	"github.com/nguyenngocanh94/mate/internal/harness"
+	"github.com/nguyenngocanh94/mate/internal/harness/claude"
+	"github.com/nguyenngocanh94/mate/internal/harness/codex"
+	"github.com/nguyenngocanh94/mate/internal/harness/pi"
+	"github.com/nguyenngocanh94/mate/internal/runtime"
+	"github.com/nguyenngocanh94/mate/internal/spawn"
+	"github.com/nguyenngocanh94/mate/internal/spawn/crewtest"
+	"github.com/nguyenngocanh94/mate/internal/store"
+)
+
+// directCrews is a workspace whose project shop runs its crews direct, a
+// Herdr that answers and must not be asked, and the crews' hosts in this
+// process.
+type directCrews struct {
+	*crewtest.Hosts
+	w    *store.Workspace
+	rt   *runtime.Fake
+	deps spawn.Deps
+	dir  string // of crew k3
+}
+
+func newDirectCrews(t *testing.T) *directCrews {
+	t.Helper()
+	t.Setenv(claude.ClaudeConfigDirEnv, "")
+	w := shortWorkspace(t, "shop")
+	commitTo(t, w.RepoDir("shop/shop"))
+	setCrewRunner(t, w, store.CrewRunnerDirect)
+	rt := runtime.NewFake()
+	deps := fakeDeps(t, rt)
+	var mu sync.Mutex
+	n := 0
+	deps.NewSessionID = func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		n++
+		return "11111111-2222-3333-4444-00000000000" + strconv.Itoa(n)
+	}
+	d := &directCrews{w: w, rt: rt, dir: w.CrewDir("shop", "k3")}
+	d.Hosts = crewtest.Play(t, &deps, claude.KindClaude)
+	d.deps = deps
+	return d
+}
+
+// session is the nth session id the test's crews were given.
+func session(n int) string { return "11111111-2222-3333-4444-00000000000" + strconv.Itoa(n) }
+
+func commitTo(t *testing.T, repo string) {
+	t.Helper()
+	git(t, repo, "config", "user.email", "crew-test@example.com")
+	git(t, repo, "config", "user.name", "crew test")
+	git(t, repo, "symbolic-ref", "HEAD", "refs/heads/main")
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("shop\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "add", "README.md")
+	git(t, repo, "commit", "-m", "init")
+}
+
+func setCrewRunner(t *testing.T, w *store.Workspace, value string) {
+	t.Helper()
+	cfg, err := w.LoadProject("shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.CrewRunner = value
+	if err := w.SaveProject("shop", cfg); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (d *directCrews) trySpawn(kind harness.Kind) (spawn.CrewResult, error) {
+	return spawn.SpawnCrew(context.Background(), d.w, d.deps, spawn.SpawnCrewRequest{
+		Project: "shop", Crew: "k3", Harness: kind, BriefText: brieftest.Ship("work"),
+	})
+}
+
+func (d *directCrews) spawn(t *testing.T) spawn.CrewResult {
+	t.Helper()
+	res, err := d.trySpawn(claude.KindClaude)
+	if err != nil {
+		t.Fatalf("SpawnCrew: %v", err)
+	}
+	return res
+}
+
+func (d *directCrews) relaunch(t *testing.T, opt spawn.RelaunchOptions) spawn.RelaunchResult {
+	t.Helper()
+	res, err := spawn.RelaunchCrew(context.Background(), d.w, d.deps, "shop", "k3", "", opt)
+	if err != nil {
+		t.Fatalf("RelaunchCrew: %v", err)
+	}
+	return res
+}
+
+func (d *directCrews) meta(t *testing.T) map[string]string {
+	t.Helper()
+	meta, err := d.w.ReadCrewMeta("shop", "k3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return meta
+}
+
+func (d *directCrews) alive(t *testing.T) bool {
+	t.Helper()
+	alive, asked := crewhost.Alive(context.Background(), d.dir)
+	if !asked {
+		t.Fatal("the host could not be asked")
+	}
+	return alive
+}
+
+func (d *directCrews) state(t *testing.T) crewhost.State {
+	t.Helper()
+	s, err := crewhost.Dial(d.dir).State(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestSpawnDirectCrewRunsInAHostOfItsOwnAndRecordsIt(t *testing.T) {
+	t.Setenv("MATE_CALLER", "mate")
+	d := newDirectCrews(t)
+	res := d.spawn(t)
+	if res.Agent != "crew-k3" || res.PID != strconv.Itoa(os.Getpid()) || res.SessionID != session(1) ||
+		res.Pane != "" || res.Session != "" || res.RunnerNote != "" || !res.BriefDelivered || res.DeliveryWarning != "" {
+		t.Errorf("result = %+v", res)
+	}
+	noHerdr(t, d.rt, 0)
+	meta := d.meta(t)
+	for key, want := range map[string]string{
+		"runner": "direct", "agent": "crew-k3", "pid": strconv.Itoa(os.Getpid()), "socket": filepath.Join(d.dir, "host.sock"),
+		spawn.MetaSessionID: session(1), spawn.MetaState: spawn.CrewStateSpawned, spawn.MetaHarness: "claude",
+	} {
+		if meta[key] != want {
+			t.Errorf("meta %s = %q, want %q", key, meta[key], want)
+		}
+	}
+	for _, key := range []string{spawn.MetaPane, spawn.MetaTab, spawn.MetaWorkspace, spawn.MetaSession} {
+		if v, ok := meta[key]; ok {
+			t.Errorf("meta has %s=%q", key, v)
+		}
+	}
+	if got, want := d.Told(), []string{spawn.BriefPrompt(res.BriefPath)}; !slices.Equal(got, want) {
+		t.Errorf("the agent was told %q, want %q", got, want)
+	}
+
+	starts := d.Starts()
+	if len(starts) != 1 {
+		t.Fatalf("%d hosts were started", len(starts))
+	}
+	if want := spawn.CrewHostArgv(d.deps.Binary, d.w.Root(), "shop", "k3"); !slices.Equal(starts[0].Argv, want) {
+		t.Errorf("argv = %q, want %q", starts[0].Argv, want)
+	}
+	if starts[0].Dir != d.dir {
+		t.Errorf("the host runs in %s, want %s: a teardown sweeps the worktree", starts[0].Dir, d.dir)
+	}
+	if slices.ContainsFunc(starts[0].Env, func(kv string) bool { return strings.HasPrefix(kv, "MATE_CALLER=") }) {
+		t.Error("the host has its starter's MATE_CALLER")
+	}
+	launch, err := crewhost.ReadLaunch(d.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if launch.Dir != res.Worktree || launch.Harness != "claude" || launch.Program != "claude" {
+		t.Errorf("launch = %+v", launch)
+	}
+	for _, want := range []string{"MATE_CALLER=crew", "MATE_CREW_ID=k3", "MATE_STATUS=" + res.StatusPath} {
+		if !slices.Contains(launch.Env, want) {
+			t.Errorf("the agent's environment lacks %s: %q", want, launch.Env)
+		}
+	}
+	for _, want := range []string{"--settings", "--dangerously-skip-permissions", "--session-id"} {
+		if !slices.Contains(launch.Args, want) {
+			t.Errorf("the launch lacks %s: %q", want, launch.Args)
+		}
+	}
+	if _, err := d.trySpawn(claude.KindClaude); err == nil || !strings.Contains(err.Error(), "already running") {
+		t.Errorf("a second spawn of the live crew: %v", err)
+	}
+}
+
+// The agent behind a host gets the CODEX_HOME a pane gets.
+func TestSpawnDirectCodexCrewPinsItsHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv(codex.CodexHomeEnv, home)
+	d := newDirectCrews(t)
+	var launch crewhost.Launch
+	d.OnStart(func(crewDir string) { launch, _ = crewhost.ReadLaunch(crewDir) })
+	// There is no codex to run.
+	if _, err := d.trySpawn(codex.KindCodex); err == nil {
+		t.Fatal("it ran without a codex")
+	}
+	if !slices.Contains(launch.Env, "CODEX_HOME="+home) || launch.Program != "codex" {
+		t.Errorf("launch = %+v", launch)
+	}
+}
+
+func TestSpawnDirectFallsBackToHerdrAndSaysWhy(t *testing.T) {
+	d := newDirectCrews(t)
+	res, err := d.trySpawn(pi.KindPi)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Pane == "" || !strings.Contains(res.RunnerNote, "pi harness cannot run a crew without a terminal") {
+		t.Errorf("result = %+v", res)
+	}
+	if _, ok := d.meta(t)["runner"]; ok || len(d.Starts()) != 0 {
+		t.Errorf("meta = %v, %d hosts", d.meta(t), len(d.Starts()))
+	}
+}
+
+func TestSpawnWithACrewRunnerNobodyKnowsUsesHerdrAndSaysSo(t *testing.T) {
+	d := newDirectCrews(t)
+	setCrewRunner(t, d.w, "tmux")
+	res := d.spawn(t)
+	if res.Pane == "" || !strings.Contains(res.RunnerNote, `"tmux"`) {
+		t.Errorf("result = %+v", res)
+	}
+}
+
+// project.yaml is for the crews to come: one that is there keeps its runner.
+func TestAnOpenCrewKeepsItsRunner(t *testing.T) {
+	t.Run("direct", func(t *testing.T) {
+		d := newDirectCrews(t)
+		d.spawn(t)
+		setCrewRunner(t, d.w, store.CrewRunnerHerdr)
+		res := d.relaunch(t, spawn.RelaunchOptions{Resume: true})
+		if res.Pane != "" || res.PID == "" || !store.CrewDirect(d.meta(t)) {
+			t.Errorf("result = %+v, meta = %v", res, d.meta(t))
+		}
+		noHerdr(t, d.rt, 0)
+	})
+	t.Run("herdr", func(t *testing.T) {
+		d := newDirectCrews(t)
+		setCrewRunner(t, d.w, store.CrewRunnerHerdr)
+		d.spawn(t)
+		setCrewRunner(t, d.w, store.CrewRunnerDirect)
+		res := d.relaunch(t, spawn.RelaunchOptions{Resume: true})
+		if res.Pane == "" || res.PID != "" || res.RunnerNote != "" || store.CrewDirect(d.meta(t)) || len(d.Starts()) != 0 {
+			t.Errorf("result = %+v, meta = %v", res, d.meta(t))
+		}
+	})
+}
+
+func TestRelaunchDirectCrewResumesItsSessionOrStartsAFreshOne(t *testing.T) {
+	d := newDirectCrews(t)
+	d.spawn(t)
+	crewtest.Say(t, d.dir, "work on", crewhost.StatusWorking)
+
+	res := d.relaunch(t, spawn.RelaunchOptions{Resume: true})
+	if !res.Resumed || !res.Stopped || res.SessionID != session(1) || res.Ordinal != 1 {
+		t.Errorf("resumed: %+v", res)
+	}
+	if res = d.relaunch(t, spawn.RelaunchOptions{}); res.Resumed || res.SessionID != session(2) || res.Ordinal != 2 {
+		t.Errorf("by hand: %+v", res)
+	}
+	if res = d.relaunch(t, spawn.RelaunchOptions{Fresh: &spawn.FreshSession{Message: "fix F1"}}); res.SessionID != session(3) || res.Ordinal != 3 {
+		t.Errorf("fresh: %+v", res)
+	}
+	if told := d.Told(); !strings.Contains(told[len(told)-1], res.InputPath) {
+		t.Errorf("the fresh session was told %q, want its input %s", told[len(told)-1], res.InputPath)
+	}
+	if want := []string{session(1), session(1) + " resumed", session(2), session(3)}; !slices.Equal(d.Ran(), want) {
+		t.Errorf("agents ran as %q, want %q", d.Ran(), want)
+	}
+	if meta := d.meta(t); meta[spawn.MetaSessionID] != session(3) || !store.CrewDirect(meta) || !d.alive(t) {
+		t.Errorf("meta = %v", meta)
+	}
+	noHerdr(t, d.rt, 0)
+}
+
+// A conversation that is gone shows as a host that ends. The crew gets one
+// fresh session and is told.
+func TestRelaunchDirectCrewGoesFreshWhenTheSessionIsGone(t *testing.T) {
+	d := newDirectCrews(t)
+	d.spawn(t)
+	d.Set(crewtest.NoResume)
+	res := d.relaunch(t, spawn.RelaunchOptions{Resume: true})
+	if res.Resumed || res.SessionID != session(2) || !strings.Contains(res.ResumeNote, "resuming the claude session "+session(1)+" failed") {
+		t.Errorf("result = %+v", res)
+	}
+	if told := d.Told(); !strings.Contains(told[len(told)-1], "your earlier conversation is not available") {
+		t.Errorf("told = %q", told)
+	}
+}
+
+func TestSpawnDirectCrewWhoseHostEndsSaysWhyAndLeavesNothing(t *testing.T) {
+	d := newDirectCrews(t)
+	d.Set(crewtest.NoStart)
+	_, err := d.trySpawn(claude.KindClaude)
+	if err == nil || !strings.Contains(err.Error(), "No conversation found") {
+		t.Fatalf("err = %v, want the agent's own words", err)
+	}
+	if meta := d.meta(t); meta[spawn.MetaState] != spawn.CrewStateFailed || store.CrewRecorded(meta) {
+		t.Errorf("meta = %v", meta)
+	}
+	if _, err := os.Stat(d.w.WorktreeDir("shop", "k3")); !os.IsNotExist(err) {
+		t.Errorf("the worktree is left: %v", err)
+	}
+	if _, err := crewhost.ReadLaunch(d.dir); !errors.Is(err, os.ErrNotExist) || d.alive(t) {
+		t.Errorf("a host may still start: %v", err)
+	}
+	d.Unset(crewtest.NoStart)
+	d.spawn(t)
+}
+
+// An agent that is only slow is left alone, as a pane that stays idle is.
+func TestSpawnDirectCrewWarnsWhenTheBriefIsNotTaken(t *testing.T) {
+	d := newDirectCrews(t)
+	d.Set(crewtest.Deaf)
+	d.deps.CrewHostTimeout = 2 * time.Second
+	res := d.spawn(t)
+	if res.BriefDelivered || !strings.Contains(res.DeliveryWarning, "had not taken it") || res.PaneTail == "" || !d.alive(t) {
+		t.Errorf("result = %+v", res)
+	}
+	if res.SessionID != session(1) {
+		t.Errorf("session = %q, want the one the launch named", res.SessionID)
+	}
+}
+
+// A mate that died after it started a host and before it wrote the meta left
+// an agent nobody knows of. The next start ends it.
+func TestAStartEndsTheHostAnInterruptedOneLeft(t *testing.T) {
+	orphan := func(t *testing.T, d *directCrews, launch crewhost.Launch) {
+		t.Helper()
+		if err := crewhost.WriteLaunch(d.dir, launch); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := d.deps.Hosts.StartHost(spawn.HostSpec{Dir: d.dir, Env: os.Environ(), Log: crewhost.OutputPath(d.dir)}); err != nil {
+			t.Fatal(err)
+		}
+		crewtest.AwaitStatus(t, d.dir, crewhost.StatusIdle)
+		if _, err := crewhost.Dial(d.dir).Say(context.Background(), crewhost.NewID(), "work for nobody", crewtest.Patience); err != nil {
+			t.Fatal(err)
+		}
+	}
+	launch := func(d *directCrews, session string) crewhost.Launch {
+		return crewhost.Launch{Project: "shop", Crew: "k3", Harness: "claude", Program: "claude",
+			Args: []string{"--session-id", session}, Dir: d.w.Root(), Prompt: "orphan"}
+	}
+	t.Run("spawn", func(t *testing.T) {
+		d := newDirectCrews(t)
+		if err := os.MkdirAll(d.dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		orphan(t, d, launch(d, session(9)))
+		before := d.state(t).AgentPID
+		if d.spawn(t); d.state(t).AgentPID == before || d.state(t).SessionID != session(1) {
+			t.Errorf("state = %+v", d.state(t))
+		}
+	})
+	t.Run("relaunch", func(t *testing.T) {
+		d := newDirectCrews(t)
+		d.spawn(t)
+		if _, err := spawn.HaltCrew(context.Background(), d.w, d.deps, "shop", "k3"); err != nil {
+			t.Fatal(err)
+		}
+		orphan(t, d, launch(d, session(9)))
+		before := d.state(t).AgentPID
+		res := d.relaunch(t, spawn.RelaunchOptions{Resume: true})
+		if !res.Stopped || d.state(t).AgentPID == before {
+			t.Errorf("result = %+v, state = %+v", res, d.state(t))
+		}
+		if res.SessionID != session(9) {
+			t.Errorf("it resumed %s, want the session the agent was in last", res.SessionID)
+		}
+	})
+	t.Run("a stop of a halted crew", func(t *testing.T) {
+		d := newDirectCrews(t)
+		d.spawn(t)
+		if _, err := spawn.HaltCrew(context.Background(), d.w, d.deps, "shop", "k3"); err != nil {
+			t.Fatal(err)
+		}
+		orphan(t, d, launch(d, session(9)))
+		if _, err := spawn.StopCrew(context.Background(), d.w, d.deps, "shop", "k3", false); err != nil {
+			t.Fatal(err)
+		}
+		if d.alive(t) {
+			t.Error("the host still runs")
+		}
+	})
+}
+
+func TestTwoRelaunchesAtOnceLeaveOneHost(t *testing.T) {
+	d := newDirectCrews(t)
+	d.spawn(t)
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := spawn.RelaunchCrew(context.Background(), d.w, d.deps, "shop", "k3", ""); err != nil {
+				t.Errorf("RelaunchCrew: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	meta := d.meta(t)
+	if !d.alive(t) || meta[spawn.MetaSessionID] != d.state(t).SessionID || meta[spawn.MetaSessions] != "3" {
+		t.Errorf("meta = %v, state = %+v", meta, d.state(t))
+	}
+}
+
+// Recovery's relaunch finds the crew restarted, or stopped, by somebody
+// faster and leaves it so.
+func TestRelaunchOfALostCrewLeavesOneThatIsNot(t *testing.T) {
+	d := newDirectCrews(t)
+	d.spawn(t)
+	lost := func() error {
+		_, err := spawn.RelaunchCrew(context.Background(), d.w, d.deps, "shop", "k3", "", spawn.RelaunchOptions{Resume: true, Lost: true})
+		return err
+	}
+	if err := lost(); !errors.Is(err, spawn.ErrCrewNotLost) || len(d.Starts()) != 1 {
+		t.Fatalf("over a live crew: %v, %d hosts", err, len(d.Starts()))
+	}
+	d.Kill(d.dir)
+	if err := lost(); err != nil || !d.alive(t) || d.state(t).SessionID != session(1) {
+		t.Fatalf("over a dead one: %v", err)
+	}
+	if live, err := spawn.HaltCrew(context.Background(), d.w, d.deps, "shop", "k3"); err != nil || !live {
+		t.Fatalf("HaltCrew = %v, %v", live, err)
+	}
+	if err := lost(); !errors.Is(err, spawn.ErrCrewNotLost) || d.alive(t) {
+		t.Fatalf("over a halted one: %v", err)
+	}
+}
+
+func TestHaltDirectCrewKeepsWhatARelaunchNeeds(t *testing.T) {
+	d := newDirectCrews(t)
+	d.spawn(t)
+	d.Set(crewtest.Hold)
+	crewtest.Say(t, d.dir, "work on", crewhost.StatusWorking)
+	if got, err := crewhost.Dial(d.dir).Say(context.Background(), crewhost.NewID(), "for later", 0); err != nil || got != crewhost.Kept {
+		t.Fatalf("Say = %q, %v", got, err)
+	}
+	if live, err := spawn.HaltCrew(context.Background(), d.w, d.deps, "shop", "k3"); err != nil || !live {
+		t.Fatalf("HaltCrew = %v, %v", live, err)
+	}
+	meta := d.meta(t)
+	if d.alive(t) || store.CrewRecorded(meta) || !store.CrewDirect(meta) || meta["pid"] != "" || meta["socket"] != "" || meta[spawn.MetaSessionID] != session(1) {
+		t.Errorf("meta = %v", meta)
+	}
+	if res := d.relaunch(t, spawn.RelaunchOptions{Resume: true}); !res.Resumed || res.Stopped {
+		t.Errorf("result = %+v", res)
+	}
+	crewtest.Eventually(t, "the next agent has the message the last one did not take", func() bool {
+		return slices.Contains(d.Told(), "for later")
+	})
+}
+
+func TestStopDirectCrewEndsItsHostAndDropsItsMessages(t *testing.T) {
+	d := newDirectCrews(t)
+	d.spawn(t)
+	d.Set(crewtest.Hold)
+	crewtest.Say(t, d.dir, "work on", crewhost.StatusWorking)
+	if _, err := crewhost.Dial(d.dir).Say(context.Background(), crewhost.NewID(), "too late", 0); err != nil {
+		t.Fatal(err)
+	}
+	res, err := spawn.StopCrew(context.Background(), d.w, d.deps, "shop", "k3", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.AlreadyGone || !res.Confirmed || res.State != spawn.CrewStateFinished || !res.WorktreeRemoved || res.SessionID != session(1) {
+		t.Errorf("result = %+v", res)
+	}
+	meta := d.meta(t)
+	if d.alive(t) || store.CrewRecorded(meta) || !store.CrewDirect(meta) || meta["pid"] != "" || meta["socket"] != "" {
+		t.Errorf("meta = %v", meta)
+	}
+	if _, err := os.Stat(filepath.Join(d.dir, crewhost.MessagesName)); !os.IsNotExist(err) {
+		t.Errorf("messages.json is left: %v", err)
+	}
+	noHerdr(t, d.rt, 0)
+
+	d.spawn(t)
+	if slices.Contains(d.Told(), "too late") {
+		t.Error("the id's next crew was told what the last one was not")
+	}
+}
+
+func TestStopDirectCrewWhoseHostDied(t *testing.T) {
+	d := newDirectCrews(t)
+	d.spawn(t)
+	d.Kill(d.dir)
+	res, err := spawn.StopCrew(context.Background(), d.w, d.deps, "shop", "k3", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.AlreadyGone || res.State != spawn.CrewStateFinished {
+		t.Errorf("result = %+v", res)
+	}
+}
+
+func TestStopDirectCrewRefusesUnlandedWorkAndLeavesItRunning(t *testing.T) {
+	d := newDirectCrews(t)
+	res := d.spawn(t)
+	commitInWorktree(t, res.Worktree, "a.txt", "a")
+	if _, err := spawn.StopCrew(context.Background(), d.w, d.deps, "shop", "k3", false); !errors.Is(err, spawn.ErrUnlandedWork) || !d.alive(t) {
+		t.Fatalf("err = %v, alive = %v", err, d.alive(t))
+	}
+}
+
+func TestRemoveProjectEndsItsDirectCrews(t *testing.T) {
+	remove := func(t *testing.T, d *directCrews) spawn.RemoveProjectResult {
+		t.Helper()
+		res, err := spawn.RemoveProject(context.Background(), d.w, d.deps, "shop", spawn.RemoveProjectOptions{})
+		if err != nil || !res.Removed {
+			t.Fatalf("RemoveProject = %+v, %v", res, err)
+		}
+		if d.alive(t) {
+			t.Error("a host still runs")
+		}
+		if _, err := os.Stat(filepath.Join(d.dir, crewhost.MessagesName)); !os.IsNotExist(err) {
+			t.Errorf("messages.json is left: %v", err)
+		}
+		return res
+	}
+	t.Run("running", func(t *testing.T) {
+		d := newDirectCrews(t)
+		d.spawn(t)
+		if res := remove(t, d); len(res.Stopped) != 1 || res.Stopped[0].Cleared || res.Stopped[0].Stop.AlreadyGone {
+			t.Errorf("stopped = %+v", res.Stopped)
+		}
+	})
+	t.Run("host dead, work not landed", func(t *testing.T) {
+		d := newDirectCrews(t)
+		commitInWorktree(t, d.spawn(t).Worktree, "a.txt", "a")
+		d.Kill(d.dir)
+		if res := remove(t, d); len(res.Stopped) != 1 || !res.Stopped[0].Cleared {
+			t.Errorf("stopped = %+v", res.Stopped)
+		}
+	})
+}
+
+func TestCrewHostLivenessAsksOpenDirectCrewsOnly(t *testing.T) {
+	d := newDirectCrews(t)
+	d.spawn(t)
+	key := spawn.CrewHostLiveness(context.Background(), d.w)
+	if len(key) != 1 {
+		t.Fatalf("liveness = %v", key)
+	}
+	for k, alive := range key {
+		if k.Project != "shop" || k.Crew != "k3" || !alive {
+			t.Errorf("%+v = %v", k, alive)
+		}
+	}
+	d.Kill(d.dir)
+	for k, alive := range spawn.CrewHostLiveness(context.Background(), d.w) {
+		if alive {
+			t.Errorf("%+v is alive after its host died", k)
+		}
+	}
+	if _, err := spawn.HaltCrew(context.Background(), d.w, d.deps, "shop", "k3"); err != nil {
+		t.Fatal(err)
+	}
+	if got := spawn.CrewHostLiveness(context.Background(), d.w); len(got) != 0 {
+		t.Errorf("a halted crew was asked: %v", got)
+	}
+}
+
+func TestDirectCrewHasNoPaneAndItsHostSaysItsStatus(t *testing.T) {
+	d := newDirectCrews(t)
+	d.spawn(t)
+	status := func() spawn.Status {
+		t.Helper()
+		s, err := spawn.CrewStatus(context.Background(), d.w, d.deps, "shop", "k3")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	if s := status(); s.State != spawn.StateRunning || s.SessionID != session(1) || s.Pane != "" {
+		t.Errorf("status = %+v", s)
+	}
+	if _, _, err := spawn.CrewHandle(context.Background(), d.w, d.deps, "shop", "k3"); err == nil || !strings.Contains(err.Error(), "runs without a terminal") {
+		t.Errorf("CrewHandle: %v", err)
+	}
+	d.Kill(d.dir)
+	if s := status(); s.State != spawn.StateStale {
+		t.Errorf("status after the host died = %+v", s)
+	}
+	noHerdr(t, d.rt, 0)
+}

@@ -134,7 +134,8 @@ type Deps struct {
 	// turn; zero means HostStopWait.
 	HostStopWait time.Duration
 	// Hosts starts and signals a headless Mate's host, a process of its
-	// own outside Herdr (CON-225). Nil means ExecHosts.
+	// own outside Herdr (CON-225), and starts a direct crew's. Nil means
+	// ExecHosts.
 	Hosts HostProcesses
 	// Harnesses are the harnesses a start may launch and a stop may meet.
 	// The zero Registry holds none, so every start is refused; cmd/mate
@@ -161,6 +162,9 @@ type Deps struct {
 	// BriefDeliveryTimeout bounds the wait for a crew pane to leave idle
 	// after the brief prompt. Zero means DefaultBriefDeliveryTimeout.
 	BriefDeliveryTimeout time.Duration
+	// CrewHostTimeout bounds the wait for a direct crew's agent to take its
+	// first message. Zero means DefaultCrewHostTimeout.
+	CrewHostTimeout time.Duration
 	// GitHub is the `gh` pull request delivery merges and checks with
 	// (docs/mvp.md M18). The zero value is the real gh.
 	GitHub github.Client
@@ -264,6 +268,13 @@ func (d Deps) briefDeliveryTimeout() time.Duration {
 		return d.BriefDeliveryTimeout
 	}
 	return DefaultBriefDeliveryTimeout
+}
+
+func (d Deps) crewHostTimeout() time.Duration {
+	if d.CrewHostTimeout > 0 {
+		return d.CrewHostTimeout
+	}
+	return DefaultCrewHostTimeout
 }
 
 // git is the git command surface the crew saga uses. A Deps with no Git

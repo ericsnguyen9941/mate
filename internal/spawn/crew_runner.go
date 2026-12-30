@@ -6,6 +6,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/nguyenngocanh94/mate/internal/crewhost"
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/store"
@@ -43,6 +44,9 @@ type crewStarted struct {
 	sessionID  string
 	launchedAt time.Time
 	settled    Settlement
+	// omitted names what of the launch a direct crew runs without
+	// (harness.DirectLaunch.Omitted).
+	omitted []string
 	// delivered, warning and tail are the prompt's delivery, as CrewResult
 	// reports it.
 	delivered bool
@@ -64,7 +68,7 @@ type crewStopped struct {
 // runs. A relaunch drops them all before it records the new agent's: the
 // two may run in different places, and a key left from the old one would
 // name something that is gone.
-var runnerMetaKeys = []string{MetaAgent, MetaPane, MetaTab, MetaWorkspace, MetaSession, store.MetaMatePID, store.MetaMateSocket}
+var runnerMetaKeys = []string{store.MetaCrewRunner, MetaAgent, MetaPane, MetaTab, MetaWorkspace, MetaSession, store.MetaCrewPID, store.MetaCrewSocket}
 
 // noPlaceError is a start that failed before there was anywhere to run the
 // agent. It says nothing about the harness session, so a relaunch that asked
@@ -76,21 +80,42 @@ func (e *noPlaceError) Unwrap() error { return e.err }
 
 // runner is what runs the agent meta records.
 func (h thisMachine) runner(meta map[string]string) crewRunner {
+	if store.CrewDirect(meta) {
+		return hostRunner{w: h.w, deps: h.deps}
+	}
 	return herdrRunner{w: h.w, deps: h.deps}
 }
 
-// newRunner is what will run the agent of plan, or a refusal made before
-// anything is touched: a relaunch asks it while the old agent still lives.
-func (h thisMachine) newRunner(plan crewPlan) (crewRunner, error) {
-	if _, err := h.deps.sessionSpec(h.w); err != nil {
-		return nil, err
+// newRunner is what will run launch, the agent of plan, or a refusal made
+// before anything is touched: a relaunch asks it while the old agent still
+// lives. A crew that cannot have the runner it is to have (plan.runner) gets
+// a Herdr pane, and note says why.
+func (h thisMachine) newRunner(plan crewPlan, launch harness.LaunchSpec) (runner crewRunner, note string, err error) {
+	switch plan.runner {
+	case "", store.CrewRunnerHerdr:
+	case store.CrewRunnerDirect:
+		direct := plan.profile.Capabilities().Direct
+		if direct.Verified() {
+			runner, err := h.directRunner(plan, launch, direct.Impl)
+			return runner, "", err
+		}
+		note = fmt.Sprintf("runs in a Herdr pane: the %s harness cannot run a crew without a terminal (%s)", plan.kind, direct.Reason)
+	default:
+		note = fmt.Sprintf("runs in a Herdr pane: project.yaml's crew_runner is %q, which is neither %s nor %s", plan.runner, store.CrewRunnerHerdr, store.CrewRunnerDirect)
 	}
-	return herdrRunner{w: h.w, deps: h.deps}, nil
+	if _, err := h.deps.sessionSpec(h.w); err != nil {
+		return nil, "", err
+	}
+	return herdrRunner{w: h.w, deps: h.deps}, note, nil
 }
 
 // startCrewAgent records the launch the agent is about to run under and
-// starts it.
+// starts it. Whatever runs it, a host that a start which died left behind is
+// ended first: two agents must not share a worktree.
 func startCrewAgent(ctx context.Context, w *store.Workspace, deps Deps, runner crewRunner, s crewStart) (crewStarted, error) {
+	if _, err := crewhost.End(ctx, w.CrewDir(s.plan.project, s.plan.crew), crewStopWait); err != nil {
+		return crewStarted{}, &noPlaceError{err}
+	}
 	if err := captureCrewHarnessProfile(ctx, w, deps, s.plan, s.launch, deps.now()); err != nil {
 		return crewStarted{}, fmt.Errorf("capture crew harness profile: %w", err)
 	}
