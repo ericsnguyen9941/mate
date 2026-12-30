@@ -99,6 +99,9 @@ func (r hostRunner) start(ctx context.Context, s crewStart) (crewStarted, error)
 	if err := crewhost.WriteLaunch(crewDir, launch); err != nil {
 		return crewStarted{}, &noPlaceError{err}
 	}
+	if err := privateHostLog(crewhost.OutputPath(crewDir)); err != nil {
+		return crewStarted{}, &noPlaceError{err}
+	}
 	launchedAt := r.deps.now()
 	undo := func(ctx context.Context) { _, _ = crewhost.End(ctx, crewDir, crewStopWait) }
 	pid, exited, err := r.deps.hosts().StartHost(HostSpec{
@@ -142,6 +145,20 @@ func (r hostRunner) start(ctx context.Context, s crewStart) (crewStarted, error)
 		out.tail = crewTail(crewDir)
 	}
 	return out, nil
+}
+
+// privateHostLog makes the log a crew's host is started on readable by its
+// user alone, like the crew's other host files: the agent's stderr is in it.
+// A full one is rotated here, so the start does not make a new one.
+func privateHostLog(path string) error {
+	if err := rotateHostLog(path, HostLogMax); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	return errors.Join(f.Chmod(0o600), f.Close())
 }
 
 // launch is what the host runs: the launch a pane would get, with the crew's

@@ -161,6 +161,9 @@ func TestSpawnDirectCrewRunsInAHostOfItsOwnAndRecordsIt(t *testing.T) {
 	if slices.ContainsFunc(starts[0].Env, func(kv string) bool { return strings.HasPrefix(kv, "MATE_CALLER=") }) {
 		t.Error("the host has its starter's MATE_CALLER")
 	}
+	if info, err := os.Stat(crewhost.OutputPath(d.dir)); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("host.log: %v, %v; want it 0600", info, err)
+	}
 	launch, err := crewhost.ReadLaunch(d.dir)
 	if err != nil {
 		t.Fatal(err)
