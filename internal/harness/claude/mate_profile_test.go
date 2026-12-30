@@ -51,17 +51,16 @@ func TestClaudeMateKeepsAnExplicitModelAndEffort(t *testing.T) {
 	}
 }
 
-// Plugins add --mcp-config and change nothing else of the profile: the
-// --tools allowlist stays as it is, since it filters built-in tools only and
-// an MCP tool is called with it (docs/evidence/claude-mcp-probe-2026-10-12.md),
-// and --strict-mcp-config still keeps global servers out.
+// Plugins add --mcp-config, and ToolSearch to the --tools allowlist so that
+// MCP schemas load on demand rather than all at once; the rest of the profile
+// stays, and --strict-mcp-config still keeps global servers out.
 func TestClaudeMateWithPluginsKeepsItsProfile(t *testing.T) {
 	req := harnesstest.PrepareFixture(t, harness.RoleMate)
 	req.MCPServers = testServers()
 	got := prepareAndBuild(t, req, "")
 	for flag, value := range map[string]string{
 		"--setting-sources": "project",
-		"--tools":           "Bash,Read,Write,Edit,Glob,Grep,Skill",
+		"--tools":           "Bash,Read,Write,Edit,Glob,Grep,Skill,ToolSearch",
 		"--model":           "opus",
 		"--effort":          "medium",
 		"--autocompact":     "300000",

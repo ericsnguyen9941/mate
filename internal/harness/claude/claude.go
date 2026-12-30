@@ -450,8 +450,16 @@ func (c Claude) Build(_ context.Context, spec harness.AgentSpec) (harness.Launch
 		// A coordinator must not inherit the captain's unrelated development
 		// plugins, MCP servers and tools. Its project skills and explicit hook
 		// settings still load. Keep a stable prefix for prompt caching.
+		tools := "Bash,Read,Write,Edit,Glob,Grep,Skill"
+		if launch.mcpConfigPath != "" {
+			// Without ToolSearch in the list Claude Code cannot defer MCP
+			// tools and puts every schema into the context. Linear's server
+			// grew to 162 tools, ~245k tokens on 2026-12-30: each compaction
+			// refilled at once and the turn died as "Autocompact is thrashing".
+			tools += ",ToolSearch"
+		}
 		extra = append(extra, "--setting-sources", "project", "--strict-mcp-config",
-			"--tools", "Bash,Read,Write,Edit,Glob,Grep,Skill", "--autocompact", "300000")
+			"--tools", tools, "--autocompact", "300000")
 		if spec.Model == "" {
 			spec.Model = "opus"
 		}
