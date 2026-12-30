@@ -145,8 +145,8 @@ func TestMCPCwdShellRunsTheCommandInItsDirectory(t *testing.T) {
 	}
 }
 
-// A Mate with servers gets the file in its cwd and --mcp-config last on its
-// argv, fresh and resumed; without servers its argv and files are what they
+// A Mate with servers gets the file in its cwd, --mcp-config last on its
+// argv and ToolSearch among its tools, fresh and resumed; without servers its argv and files are what they
 // always were, and a file left by an earlier start is emptied.
 func TestClaudeMateMCPConfigLaunch(t *testing.T) {
 	req := harnesstest.PrepareFixture(t, harness.RoleMate)
@@ -162,8 +162,10 @@ func TestClaudeMateMCPConfigLaunch(t *testing.T) {
 	if got := withMCP.data(path); string(got) != string(want) {
 		t.Fatalf("%s = %s, want %s", MCPConfigFile, got, want)
 	}
-	if !slices.Equal(withMCP.args, append(slices.Clone(plain.args), "--mcp-config", path)) {
-		t.Fatalf("args = %q\nwant the plain Mate argv %q plus --mcp-config %s", withMCP.args, plain.args, path)
+	wantArgs := append(slices.Clone(plain.args), "--mcp-config", path)
+	wantArgs[slices.Index(wantArgs, "--tools")+1] += ",ToolSearch"
+	if !slices.Equal(withMCP.args, wantArgs) {
+		t.Fatalf("args = %q\nwant the plain Mate argv plus ToolSearch and --mcp-config: %q", withMCP.args, wantArgs)
 	}
 
 	resumed := prepareAndBuild(t, req, "22222222-2222-4222-8222-222222222222")

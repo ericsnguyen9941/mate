@@ -13,6 +13,12 @@ không suy từ help: một MCP server stdio có đúng một tool `read_probe`
 - `<tmp>` = `t.TempDir()` của test. Không có token, secret hay nội dung config dir
   trong file này.
 
+> **Cập nhật 2026-12-30:** khuyến nghị giữ nguyên `--tools` bên dưới không còn
+> đúng. MCP Linear nay có 162 tool; thiếu `ToolSearch` thì mọi schema vào thẳng
+> context (267k token sau mỗi lần compact, lượt chết vì "Autocompact is
+> thrashing"). Thêm `ToolSearch` vào `--tools`: nền còn 22k token, Mate vẫn gọi
+> được `GetCurrentUser` (Claude Code 2.1.352, `claude -p`, HTTP/OAuth server).
+
 ## Kết luận
 
 | Câu hỏi của plan | Kết quả đo |
