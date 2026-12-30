@@ -138,7 +138,7 @@ stream_max_retries = 0
 					if !slices.Contains(strings.Fields(string(out)), strconv.Itoa(r.PID)) || q.PID == 0 {
 						continue
 					}
-					if q.pgid == rec.PID {
+					if q.PGID == rec.PID {
 						t.Fatalf("Codex runs %+v in its own group now", q)
 					}
 					return rec.proc, r, s.SessionID

@@ -23,9 +23,9 @@ type proc struct {
 	Started time.Time `json:"started"`
 	// Start is platform.ProcessStart, where that says more than Started.
 	Start string `json:"start,omitempty"`
-	// PPID is its parent as of the look.
+	// PPID is its parent and PGID its process group as of the look.
 	PPID int `json:"ppid,omitempty"`
-	pgid int
+	PGID int `json:"pgid,omitempty"`
 }
 
 // procs is one look at the machine's processes, by pid. A zombie is not in
@@ -82,7 +82,7 @@ func parseProc(f []string) (p proc, err error) {
 	if len(f) < 5 {
 		return p, errors.New("too few columns")
 	}
-	for i, n := range []*int{&p.PID, &p.PPID, &p.pgid} {
+	for i, n := range []*int{&p.PID, &p.PPID, &p.PGID} {
 		if *n, err = strconv.Atoi(f[i]); err != nil {
 			return p, err
 		}
@@ -116,8 +116,8 @@ func (t procs) family(known []proc) []proc {
 		}
 		in[p.PID] = true
 		out = append(out, p)
-		if p.pgid > 1 && p.pgid != t[self].pgid {
-			groups[p.pgid] = true
+		if p.PGID > 1 && p.PGID != t[self].PGID {
+			groups[p.PGID] = true
 		}
 	}
 	for _, p := range known {
@@ -128,7 +128,7 @@ func (t procs) family(known []proc) []proc {
 	for n := -1; n != len(out); {
 		n = len(out)
 		for _, p := range t {
-			if in[p.PPID] || groups[p.pgid] {
+			if in[p.PPID] || groups[p.PGID] {
 				add(p)
 			}
 		}
@@ -141,15 +141,28 @@ func (t procs) family(known []proc) []proc {
 // had let go by the time it ended itself: a daemon, whose own starter ended
 // before it, in a process group of its own, and all that runs below that. It
 // may be a build server, or a mate core. A command of agent's own is none:
-// its parent is the agent.
+// its parent is the agent, or, where agent is a wrapper, a child that shares
+// agent's group, since a harness gives each command a group of its own.
 func (t procs) kept(agent proc, noted []proc) []proc {
-	free := map[int]bool{}
+	agents := map[int]bool{agent.PID: true}
+	for n := 0; n != len(agents); {
+		n = len(agents)
+		for _, p := range noted {
+			if agents[p.PPID] && p.PGID == agent.PID {
+				agents[p.PID] = true
+			}
+		}
+	}
+	free := map[int]bool{} // a daemon, and with that its group
 	for _, p := range noted {
-		if q := t[p.PID]; t.runs(p) && p.PPID != agent.PID && q.PPID != p.PPID && q.pgid == q.PID {
+		if q := t[p.PID]; t.runs(p) && !agents[p.PPID] && q.PPID != p.PPID && q.PGID == q.PID {
 			free[p.PID] = true
 		}
 	}
 	return slices.DeleteFunc(slices.Clone(noted), func(p proc) bool {
+		if q, ok := t[p.PID]; ok && free[q.PGID] {
+			return true
+		}
 		seen := map[int]bool{}
 		for pid := p.PID; pid > 1 && !seen[pid]; pid = t[pid].PPID {
 			if free[pid] {
@@ -170,7 +183,7 @@ func (t procs) orphans(leader int) []proc {
 	}
 	var out []proc
 	for _, p := range t {
-		if p.pgid == leader {
+		if p.PGID == leader {
 			out = append(out, p)
 		}
 	}
@@ -181,14 +194,14 @@ func (t procs) orphans(leader int) []proc {
 // forked since the look. Whether it worked is for the next look to say, as
 // the errors do not: macOS answers EPERM for a group of zombies.
 func (t procs) signal(family []proc, sig syscall.Signal) {
-	own, sent := t[os.Getpid()].pgid, map[int]bool{}
+	own, sent := t[os.Getpid()].PGID, map[int]bool{}
 	for _, p := range family {
 		switch {
-		case p.pgid == own || p.pgid <= 1:
+		case p.PGID == own || p.PGID <= 1:
 			_ = platform.Signal(p.PID, sig)
-		case !sent[p.pgid]:
-			sent[p.pgid] = true
-			_ = platform.SignalGroup(p.pgid, sig)
+		case !sent[p.PGID]:
+			sent[p.PGID] = true
+			_ = platform.SignalGroup(p.PGID, sig)
 		}
 	}
 }
