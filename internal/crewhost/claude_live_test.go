@@ -15,6 +15,19 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 )
 
+// leaveSession keeps the session this test may run in from the real agents
+// it starts.
+func leaveSession(t *testing.T) {
+	t.Helper()
+	for _, kv := range os.Environ() {
+		key, _, _ := strings.Cut(kv, "=")
+		if harness.IsNestedSessionEnv(key) || strings.HasPrefix(key, "CLAUDE") || strings.HasPrefix(key, "ANTHROPIC") || key == "AI_AGENT" {
+			t.Setenv(key, "")
+			os.Unsetenv(key)
+		}
+	}
+}
+
 // TestLiveClaudeCrewOutlivesItsHost runs the real Claude Code behind a host
 // that is killed in the middle of a command (docs/plans/native-app-2026-12-30.md,
 // section 6). Opt in with MATE_LIVE=1; it takes a few turns of haiku on the
@@ -41,14 +54,7 @@ func TestLiveClaudeCrewOutlivesItsHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	// Nothing of a session this test may run in reaches the agent.
-	for _, kv := range os.Environ() {
-		key, _, _ := strings.Cut(kv, "=")
-		if harness.IsNestedSessionEnv(key) || strings.HasPrefix(key, "CLAUDE") || strings.HasPrefix(key, "ANTHROPIC") || key == "AI_AGENT" {
-			t.Setenv(key, "")
-			os.Unsetenv(key)
-		}
-	}
+	leaveSession(t)
 
 	c := newCrew(t)
 	session := NewID()

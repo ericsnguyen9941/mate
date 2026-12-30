@@ -29,6 +29,10 @@ TestLiveHeadlessMate
 # host with a message given twice held once, nothing left running.
 # Already covered by TestLive*, listed by name.
 TestLiveClaudeCrewOutlivesItsHost
+# A real Codex behind a crew's host, with a stub for the model: its commands end with it
+# however it ends, a session that does not open ends the host and loses no message.
+# Already covered by TestLive*, listed by name.
+TestLiveCodexCrewLeavesNothing
 # A Crew's Codex launch over `codex app-server` in a lab CODEX_HOME: a message that joins
 # a turn, an interrupt that leaves no command, a kill -9 and a resumed session
 # (docs/research/agent-data-channel-2026-12-30.md). Already covered by TestLive*, listed by name.

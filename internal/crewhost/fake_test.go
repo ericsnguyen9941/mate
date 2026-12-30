@@ -21,6 +21,7 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
+	"github.com/nguyenngocanh94/mate/internal/harness/codex"
 	"github.com/nguyenngocanh94/mate/internal/platform"
 )
 
@@ -288,8 +289,11 @@ func fakeHostProcess(crewDir string) int {
 	if err == nil {
 		var agent harness.DirectAgent = fakeDirect{}
 		env := os.Environ()
-		if l.Harness == string(claude.KindClaude) {
+		if l.Harness != "fake" {
 			agent = claude.Claude{}.Capabilities().Direct.Impl
+			if l.Harness == string(codex.KindCodex) {
+				agent = codex.Codex{}.Capabilities().Direct.Impl
+			}
 			if env, err = LoginEnv(ctx, env); err != nil {
 				fmt.Fprintln(os.Stderr, err)
 			}

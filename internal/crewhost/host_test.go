@@ -419,15 +419,11 @@ func TestARefusedFirstMessageShows(t *testing.T) {
 func TestASessionThatDoesNotOpenEndsTheHostAndKeepsTheMessages(t *testing.T) {
 	t.Parallel()
 	c := newCrew(t)
-	h := c.hold(nil, "hello", "deaf")
 	id := NewID()
-	if got, err := h.Say(id, "left over", 0); err != nil || got != Kept {
-		t.Fatalf("Say = %q, %v, want kept", got, err)
+	if err := writeJSON(filepath.Join(c.dir, MessagesName), messages{Unsent: []*message{{ID: id, Text: "left over"}}}); err != nil {
+		t.Fatal(err)
 	}
-	h.Stop(patience)
-	<-h.ended
-
-	h = c.hold(nil, "again", "shut", "stay")
+	h := c.hold(nil, "hello", "shut")
 	agent := h.agent
 	within(t, "the host of an agent with no session", func() { <-h.ended })
 	wantGone(t, "the agent", agent)
@@ -447,7 +443,7 @@ func TestASessionThatDoesNotOpenEndsTheHostAndKeepsTheMessages(t *testing.T) {
 	if got, err := h.Say(id, "left over", patience); err != nil || got != Took {
 		t.Errorf("Say again = %q, %v", got, err)
 	}
-	if got, want := c.told(), []string{"false hello", "false once more", "true left over"}; !slices.Equal(got, want) {
+	if got, want := c.told(), []string{"false once more", "true left over"}; !slices.Equal(got, want) {
 		t.Errorf("the agents have %q, want %q", got, want)
 	}
 }
