@@ -99,6 +99,44 @@ func TestCrewCodexFallsBackToAdoptingARolloutByCwdAndLaunchTime(t *testing.T) {
 	}
 }
 
+// A direct crew's session is what its host said, which meta keeps. The runtime
+// is not asked, and without that id no rollout of the same directory is
+// adopted: it may be another conversation's.
+func TestADirectCrewIsLocatedFromItsMetaAlone(t *testing.T) {
+	f := newFixture(t)
+	sessions := filepath.Join(f.root, "codex-sessions")
+	if err := os.MkdirAll(sessions, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const sessionID = "01a0b944-33bb-7503-9db7-cd51ff61855a"
+	worktree := filepath.Join(f.root, ".worktrees", "shop-buybtn")
+	if err := os.MkdirAll(worktree, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rewriteCodexCwd(t, abs(t, codexFixture), filepath.Join(sessions, "rollout-2026-09-19T17-44-09-"+sessionID+".jsonl"), worktree)
+	clearCrewTranscript(t, f)
+	writeCrewBinding(t, f, map[string]string{"runner": "direct"})
+	f.ing = timeline.New(f.ws, f.db, timeline.Deps{
+		Now: func() time.Time { return fixtureNow },
+		SessionRef: func(context.Context, string, string) (string, error) {
+			t.Error("the runtime was asked about a direct crew")
+			return "", nil
+		},
+		Harnesses:       catalog.Default(),
+		TranscriptRoots: transcriptRoots(filepath.Join(f.root, "no-claude-projects"), sessions),
+	})
+	f.ingest(t)
+	turns := `SELECT COUNT(*) FROM turn WHERE actor_id = ?`
+	if n := f.count(t, turns, f.crewActor()); n != 0 {
+		t.Fatalf("%d turn(s) from a rollout nobody said is the crew's", n)
+	}
+	writeCrewBinding(t, f, map[string]string{timeline.MetaSessionID: sessionID})
+	f.ingest(t)
+	if n := f.count(t, turns, f.crewActor()); n != codexTurns {
+		t.Fatalf("%d turn(s), want %d from the session of the meta", n, codexTurns)
+	}
+}
+
 // `started_at` is written once the crew is ready and has its brief, and Codex
 // opens its rollout before that: measured 2026-09-24 (task 34), a rollout's
 // first record 0.2s before the crew's `started_at`, so a rebuild after the
