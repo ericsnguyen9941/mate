@@ -972,6 +972,49 @@ func TestALostCrewGoesOnWithWhatItWasAskedLast(t *testing.T) {
 	})
 }
 
+// The agent took the answer, and the mate that gave it died before it wrote
+// that down.
+func TestALostCrewWhoseAnswerWasNotLoggedDoesNotWait(t *testing.T) {
+	d := newDirectCrews(t)
+	d.spawn(t)
+	crewtest.AwaitStatus(t, d.dir, crewhost.StatusIdle)
+	if err := os.WriteFile(d.w.CrewStatus("shop", "k3"), []byte("needs-decision: A or B\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	id := crewhost.NewID()
+	unlogged := func(at time.Time) {
+		t.Helper()
+		if err := d.w.WithCrewSay("shop", "k3", func(_ []store.CrewSayAttempt, save func([]store.CrewSayAttempt) error) error {
+			return save([]store.CrewSayAttempt{{ID: id, Text: "take A", Source: store.SourceMate, At: at}})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reopened := func() string {
+		t.Helper()
+		d.Kill(d.dir)
+		d.relaunch(t, spawn.RelaunchOptions{Resume: true, Lost: true})
+		told := d.Told()
+		return told[len(told)-1]
+	}
+	const wait = "Keep waiting for the answer"
+	// One from before the question answers nothing.
+	unlogged(time.Now().Add(-time.Hour))
+	if got := reopened(); !strings.Contains(got, wait) {
+		t.Errorf("told %q", got)
+	}
+	unlogged(time.Now())
+	if _, err := crewhost.Dial(d.dir).Say(context.Background(), id, "take A", crewtest.Patience); err != nil {
+		t.Fatal(err)
+	}
+	if got := reopened(); strings.Contains(got, wait) || !strings.Contains(got, "Go on where you were") {
+		t.Errorf("answered: %q", got)
+	}
+	if said, err := d.say(context.Background(), "take A"); err != nil || !said.Again || d.told("take A") != 1 {
+		t.Errorf("sent again: %+v, %v; told %q", said, err, d.Told())
+	}
+}
+
 func TestHaltDirectCrewKeepsWhatARelaunchNeeds(t *testing.T) {
 	d := newDirectCrews(t)
 	d.spawn(t)

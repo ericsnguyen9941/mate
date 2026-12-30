@@ -580,9 +580,20 @@ func waitingLine(w *store.Workspace, project, crew string, meta map[string]strin
 		if err != nil {
 			return ""
 		}
+		asked := info.ModTime().Truncate(time.Second)
+		// A line whose sender died before it logged it is an answer too, and
+		// so is one on its way. Read before sent.log: a line leaves here only
+		// once it is there.
+		answered := false
+		if err := w.WithCrewSay(project, crew, func(open []store.CrewSayAttempt, _ func([]store.CrewSayAttempt) error) error {
+			answered = slices.ContainsFunc(open, func(a store.CrewSayAttempt) bool { return !a.At.Before(asked) })
+			return nil
+		}); err != nil || answered {
+			return ""
+		}
 		sent, _, err := w.ReadSent(project, 0)
 		if err != nil || slices.ContainsFunc(sent, func(e store.SentEntry) bool {
-			return e.Target == store.CrewTarget(crew) && !e.Time.Before(info.ModTime().Truncate(time.Second))
+			return e.Target == store.CrewTarget(crew) && !e.Time.Before(asked)
 		}) {
 			return ""
 		}
