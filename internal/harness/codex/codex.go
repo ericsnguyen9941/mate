@@ -148,8 +148,13 @@ func (c Codex) Capabilities() harness.Capabilities {
 		},
 		MCPConfig: harness.Cap[harness.MCPConfigurer]{Status: harness.CapVerified, Impl: codexMCP{}, Evidence: harness.Evidence{Version: "codex-cli 0.162.1", Measured: "2026-10-13", Proof: "docs/evidence/codex-pi-mcp-2026-10-13.md"}},
 		Direct: harness.Cap[harness.DirectAgent]{
-			Status: harness.CapUnknown,
-			Reason: "its data channel is not driven yet (docs/plans/native-app-2026-12-30.md)",
+			Status: harness.CapVerified,
+			Impl:   codexDirect{},
+			Evidence: harness.Evidence{
+				Version:  "codex-cli 0.180.0",
+				Measured: "2026-12-30, one session with the real service, the races and failures behind a scripted model",
+				Proof:    "internal/harness/codex/testdata/direct-0.180.0*.jsonl through TestDirect*; TestLiveCodexDirect has not run, the lab login was revoked",
+			},
 		},
 	}
 }
