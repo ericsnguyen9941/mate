@@ -128,8 +128,12 @@ func (c *fakeConn) Read(line []byte) ([]harness.DirectEvent, [][]byte) {
 //	tough     it ignores SIGTERM
 //	stubborn  it ignores interrupts
 //	slow      it opens its session only after half a second
+//	late      a turn starts only a while after its message was taken
 func fakeAgent() int {
 	session := os.Args[1]
+	if f, err := os.OpenFile(session+".ran", os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+		f.Close() // an agent ran at all, whatever it was told
+	}
 	mode := func(word string) bool { return slices.Contains(strings.Fields(os.Getenv("FAKE_MODE")), word) }
 	if mode("tough") {
 		signal.Ignore(syscall.SIGTERM)
@@ -181,6 +185,9 @@ func fakeAgent() int {
 			}
 			out("took %s", id)
 			if !turning {
+				if mode("late") {
+					time.Sleep(300 * time.Millisecond)
+				}
 				out("turn")
 			}
 			verb, arg, _ := strings.Cut(text, " ")
@@ -213,7 +220,8 @@ func fakeAgent() int {
 			}
 		}
 	}
-	for mode("stay") {
+	// Like Claude, it works a turn through before it exits.
+	for turning || mode("stay") {
 		time.Sleep(time.Second)
 	}
 	return 0
@@ -361,14 +369,15 @@ type hostProcess struct {
 	ended chan struct{}
 }
 
-// run starts one and waits until it answers.
+// run starts one and waits until its agent has the first message. Nobody
+// but this host has that one: killed earlier, it takes it along.
 func (c *crew) run(prompt string, mode ...string) hostProcess {
 	c.t.Helper()
 	c.launch(prompt, mode...)
 	p := c.start(nil)
 	eventually(c.t, "the host answers", func() bool {
 		s, err := c.state()
-		return err == nil && s.PID == p.pid
+		return err == nil && s.PID == p.pid && (s.Briefed || slices.Contains(mode, "mute"))
 	})
 	return p
 }

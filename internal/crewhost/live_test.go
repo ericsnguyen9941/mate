@@ -201,6 +201,14 @@ func TestTwoEndsDoNotSignalEachOther(t *testing.T) {
 			}
 		})
 	}
+	// Whoever reads the lock meanwhile finds nobody in it to signal.
+	eventually(t, "a stop holds the lock", func() bool {
+		holder, taken, err := held(c.dir)
+		if holder.PID == os.Getpid() {
+			t.Fatal("the lock names the process of a stop")
+		}
+		return err == nil && taken && holder.PID == 0
+	})
 	within(t, "the ends", wg.Wait)
 	wantGone(t, "the agent", agent)
 	wantGone(t, "its command", command)
@@ -282,8 +290,8 @@ func TestAHostKilledBeforeTheRecordLeavesNoAgent(t *testing.T) {
 		out, err := exec.Command(ps, "-A", "-o", "args=").Output()
 		return err == nil && !strings.Contains(string(out), c.session)
 	})
-	if got := c.told(); got != nil {
-		t.Errorf("an agent ran and has %q", got)
+	if exists(c.dir, filepath.Base(c.session)+".ran") {
+		t.Error("an agent ran that no record names")
 	}
 }
 

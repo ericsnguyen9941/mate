@@ -335,17 +335,25 @@ func TestStopEndsAnAgentThatWillNot(t *testing.T) {
 	<-h.ended
 }
 
-// A stop that comes before the agent took its first message: the turn that
-// message starts is interrupted too, not worked through to its end.
+// A stop that comes before the first message's turn has started: the turn is
+// interrupted when it does, not worked through to its end.
 func TestStopInterruptsATurnThatIsOnItsWay(t *testing.T) {
 	t.Parallel()
-	c := newCrew(t)
-	h := c.hold(nil, "work", "slow")
-	within(t, "Stop", func() {
-		if forced := h.Stop(patience); forced != "" {
-			t.Errorf("Stop forced: %s", forced)
-		}
-	})
+	for _, when := range []string{"slow", "late"} {
+		t.Run(when, func(t *testing.T) {
+			t.Parallel()
+			c := newCrew(t)
+			h := c.hold(nil, "work", when)
+			if when == "late" {
+				eventually(t, "the message is taken", func() bool { return h.State().Briefed })
+			}
+			within(t, "Stop", func() {
+				if forced := h.Stop(patience / 2); forced != "" {
+					t.Errorf("Stop forced: %s", forced)
+				}
+			})
+		})
+	}
 }
 
 func TestEveryStopIsAnswered(t *testing.T) {

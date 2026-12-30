@@ -162,6 +162,8 @@ type Host struct {
 	taken    []string
 	out      [][]byte
 	outReady chan struct{}
+	// tookAt is when the agent took a message that no turn has followed yet.
+	tookAt time.Time
 	// closing refuses new messages; eof closes the agent's stdin once out
 	// is written.
 	closing, eof bool
@@ -480,14 +482,19 @@ func (h *Host) Stop(wait time.Duration) (forced string) {
 	return h.forced
 }
 
+// turnWait is how long after a message was taken its turn may start.
+const turnWait = time.Second
+
 // busy is whether a stop that began at began still has a turn to wait for.
 // A message given and not taken starts one even after stdin has closed, so
 // it is waited for too, and its turn interrupted (apply); but an agent that
-// has long opened its session and does not take it is not going to.
+// has long opened its session and does not take it is not going to. One just
+// taken is about to start its turn, unless the resumed session had it.
 func (h *Host) busy(began time.Time) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.turning || len(h.unsent) > 0 && (!h.opened || time.Since(began) < killWait)
+	return h.turning || len(h.unsent) > 0 && (!h.opened || time.Since(began) < killWait) ||
+		!h.tookAt.IsZero() && time.Since(h.tookAt) < turnWait
 }
 
 // give queues m for the agent; the caller holds mu.
@@ -568,9 +575,12 @@ func (h *Host) apply(now time.Time, e harness.DirectEvent) {
 	case harness.DirectTook:
 		// ItemAsked is the message's line in the log.
 		h.settle(e.ID, "")
+		if !h.turning {
+			h.tookAt = now
+		}
 		return
 	case harness.DirectTurn:
-		h.turning = true
+		h.turning, h.tookAt = true, time.Time{}
 		h.state.Need, h.state.NeedText, h.state.Refused, h.state.Failed = "", "", "", ""
 		h.wantLook()
 		if h.closing {
