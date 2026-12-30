@@ -17,6 +17,9 @@ import (
 // rest of `crews/<id>.meta` belong to spawn, relaunch and stop, which read
 // the same whatever the agent runs in.
 type crewRunner interface {
+	// place are the keys of runnerMetaKeys a start records before it starts
+	// anything, none when there is nothing to find an agent by yet.
+	place(plan crewPlan) (map[string]string, error)
 	// start runs the agent and gives it its prompt. On an error it has
 	// ended whatever it started. An error before there was anywhere to run
 	// the agent is a noPlaceError.
@@ -109,17 +112,24 @@ func (h thisMachine) newRunner(plan crewPlan, launch harness.LaunchSpec) (runner
 	return herdrRunner{w: h.w, deps: h.deps}, note, nil
 }
 
-// startCrewAgent records the launch the agent is about to run under and
-// starts it. Whatever runs it, a host that a start which died left behind is
-// ended first: two agents must not share a worktree.
-func startCrewAgent(ctx context.Context, w *store.Workspace, deps Deps, runner crewRunner, s crewStart) (crewStarted, error) {
+// startCrewAgent starts the agent. Whatever runs it, a host that a start
+// which died left behind is ended first: two agents must not share a
+// worktree.
+func startCrewAgent(ctx context.Context, w *store.Workspace, runner crewRunner, s crewStart) (crewStarted, error) {
 	if _, err := crewhost.End(ctx, w.CrewDir(s.plan.project, s.plan.crew), crewStopWait); err != nil {
 		return crewStarted{}, &noPlaceError{err}
 	}
-	if err := captureCrewHarnessProfile(ctx, w, deps, s.plan, s.launch, deps.now()); err != nil {
-		return crewStarted{}, fmt.Errorf("capture crew harness profile: %w", err)
-	}
 	return runner.start(ctx, s)
+}
+
+// captureProfile records the launch an agent is about to run under. A runner
+// calls it last before it starts the agent, so a start that never got there
+// leaves no profile.
+func (s crewStart) captureProfile(ctx context.Context, w *store.Workspace, deps Deps) error {
+	if err := captureCrewHarnessProfile(ctx, w, deps, s.plan, s.launch, deps.now()); err != nil {
+		return fmt.Errorf("capture crew harness profile: %w", err)
+	}
+	return nil
 }
 
 // herdrRunner runs a crew's agent as the harness's own TUI in a Herdr pane:
@@ -128,6 +138,9 @@ type herdrRunner struct {
 	w    *store.Workspace
 	deps Deps
 }
+
+// place implements crewRunner: a pane has no name before Herdr opened it.
+func (herdrRunner) place(crewPlan) (map[string]string, error) { return nil, nil }
 
 // start implements crewRunner.
 func (r herdrRunner) start(ctx context.Context, s crewStart) (crewStarted, error) {
@@ -172,12 +185,13 @@ func (r herdrRunner) openTab(ctx context.Context, plan crewPlan) (*crewPane, err
 	if err != nil {
 		return nil, err
 	}
-	return &crewPane{deps: r.deps, session: session, tab: tab}, nil
+	return &crewPane{w: r.w, deps: r.deps, session: session, tab: tab}, nil
 }
 
 // crewPane is a tab opened for a crew and what runs in it so far, so a
 // failure can undo it in reverse order.
 type crewPane struct {
+	w            *store.Workspace
 	deps         Deps
 	session      runtime.SessionHandle
 	tab          runtime.TabHandle
@@ -196,6 +210,9 @@ func (p *crewPane) launch(ctx context.Context, s crewStart) (crewStarted, error)
 	p.agentName = reservation.Name()
 	spec, err := runtime.NewAgentStartSpec(p.tab, reservation, s.launch, deps.startTimeout())
 	if err != nil {
+		return crewStarted{}, err
+	}
+	if err := s.captureProfile(ctx, p.w, deps); err != nil {
 		return crewStarted{}, err
 	}
 	launchedAt := deps.now()

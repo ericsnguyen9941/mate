@@ -2,6 +2,7 @@ package spawn_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -362,6 +363,34 @@ func TestRelaunchCrewResumesTheClaudeSession(t *testing.T) {
 	}
 	if meta[spawn.MetaSessionID] != res.SessionID || meta[spawn.MetaResumed] != "true" {
 		t.Fatalf("meta = %v, want the session kept and resumed=true", meta)
+	}
+}
+
+// A launch that never got its tab leaves no harness profile: a profile says
+// what an agent ran under.
+func TestRelaunchCrewThatGetsNoTabLeavesNoProfile(t *testing.T) {
+	w := crewWorkspace(t, "shop")
+	rt := runtime.NewFake()
+	deps := fakeDeps(t, rt)
+	spawnClaudeCrew(t, w, deps, rt)
+	before, err := w.ReadCrewHarnessProfiles("shop", "k3")
+	if err != nil || len(before) != 1 {
+		t.Fatalf("profiles = %+v, %v", before, err)
+	}
+	deps.Now = func() time.Time { return time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC) } // a profile is named by its time
+	rt.CreateTabErr = errors.New("herdr: no tab")
+	if _, err := spawn.RelaunchCrew(context.Background(), w, deps, "shop", "k3", ""); err == nil {
+		t.Fatal("the relaunch had no tab and came up")
+	}
+	if after, err := w.ReadCrewHarnessProfiles("shop", "k3"); err != nil || len(after) != 1 {
+		t.Errorf("profiles = %+v, %v; want the first launch's alone", after, err)
+	}
+	rt.CreateTabErr = nil
+	if _, err := spawn.RelaunchCrew(context.Background(), w, deps, "shop", "k3", ""); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := w.ReadCrewHarnessProfiles("shop", "k3"); err != nil || len(after) != 2 {
+		t.Errorf("profiles = %+v, %v; want the relaunch's too", after, err)
 	}
 }
 

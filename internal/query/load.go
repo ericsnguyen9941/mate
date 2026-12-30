@@ -556,12 +556,15 @@ func loadCrew(ws Workspace, project, id string, repos Field[[]RepoValue], view b
 // own: no Herdr handle, and what the host's liveness is known to be in the
 // note.
 func directBinding(project, id string, meta map[string]string, live Liveness) Field[BindingValue] {
-	record, host := "crews/"+id+".meta", "the crew's host (pid "+meta[store.MetaCrewPID]+")"
+	record, host := "crews/"+id+".meta", "the crew's host"
+	if pid := meta[store.MetaCrewPID]; pid != "" {
+		host += " (pid " + pid + ")"
+	}
 	if !store.CrewRecorded(meta) {
 		return AbsentField[BindingValue](record + " records no agent; the crew runs without a terminal and is stopped")
 	}
 	if live.CrewGone(project, id, meta) {
-		return AbsentField[BindingValue](record + " records " + host + " but it is gone; restart brings it back")
+		return AbsentField[BindingValue](record + " records " + host + " but it does not run; restart brings it back")
 	}
 	note := "recorded in " + record + "; this does not prove " + host + " is alive"
 	if _, asked := live.CrewHosts[CrewKey{project, id}]; asked {

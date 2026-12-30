@@ -288,7 +288,7 @@ func (h thisMachine) relaunch(ctx context.Context, project, crew, note string, m
 	if opt.Fresh != nil {
 		prompt = FreshSessionPrompt(inputPath, ordinal, note)
 	}
-	started, err := startCrewAgent(ctx, w, deps, runner, crewStart{plan: plan, prep: prep, launch: launch, prompt: prompt})
+	started, err := startCrewAgent(ctx, w, runner, crewStart{plan: plan, prep: prep, launch: launch, prompt: prompt})
 	if err != nil {
 		var nowhere *noPlaceError
 		if !decision.Resume || ctx.Err() != nil || errors.As(err, &nowhere) {
@@ -309,7 +309,7 @@ func (h thisMachine) relaunch(ctx context.Context, project, crew, note string, m
 			return RelaunchResult{}, err
 		}
 		prompt = resumeLostPrompt(briefPath, note, decision.Note)
-		started, err = startCrewAgent(ctx, w, deps, runner, crewStart{plan: plan, prep: prep, launch: launch, prompt: prompt})
+		started, err = startCrewAgent(ctx, w, runner, crewStart{plan: plan, prep: prep, launch: launch, prompt: prompt})
 		if err != nil {
 			return RelaunchResult{}, err
 		}

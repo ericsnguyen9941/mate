@@ -99,9 +99,15 @@ func CrewHostNotes(s crewhost.State) []string {
 
 // PeekDirectCrew is what a look at a direct crew shows in place of a pane:
 // what its agent was told, said and ran, the last lines lines, and how it is
-// now. A host that is gone leaves its log, and running is false.
+// now. A host that is gone leaves its log, and running is false. What an
+// earlier crew of the same id left is not shown.
 func PeekDirectCrew(ctx context.Context, w *store.Workspace, project, crew string, lines int) (text string, running bool, err error) {
-	items, err := crewhost.Tail(w.CrewDir(project, crew), 1000)
+	meta, err := w.ReadCrewMeta(project, crew)
+	if err != nil {
+		return "", false, err
+	}
+	started, _ := time.Parse(time.RFC3339, meta[MetaStartedAt])
+	items, err := tailSince(w.CrewDir(project, crew), 1000, started)
 	if err != nil {
 		return "", false, err
 	}

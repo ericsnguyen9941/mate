@@ -80,6 +80,10 @@ func sayLocked(ctx context.Context, w *store.Workspace, project, crew string, li
 		return said, err
 	}
 	if !alive {
+		if stopping, err := w.CrewStopping(project, crew); err == nil && stopping {
+			return said, observability.NewError(observability.CodeStateConflict, fmt.Sprintf(
+				"crew %s/%s is being started or stopped, so nothing was sent; try again in a moment", project, crew))
+		}
 		return said, observability.NewError(observability.CodeRuntimeUnavailable, fmt.Sprintf(
 			"the host of crew %s/%s is gone, so nothing was sent; `mate crew relaunch %s %s` starts its agent again", project, crew, project, crew))
 	}

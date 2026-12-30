@@ -138,10 +138,10 @@ func CrewStatus(ctx context.Context, w *store.Workspace, deps Deps, project, cre
 // crewHostStatus is CrewStatus for a crew that runs on a host of its own.
 func crewHostStatus(ctx context.Context, w *store.Workspace, project, crew string, meta map[string]string) Status {
 	out := Status{Project: project, State: StateRunning, Agent: meta[MetaAgent], Harness: meta[MetaHarness], SessionID: meta[MetaSessionID],
-		Detail: fmt.Sprintf("crew host pid %s runs", meta[store.MetaCrewPID])}
+		Detail: fmt.Sprintf("crew host runs, %s", crewHostPID(meta))}
 	if alive, asked := CrewHostAlive(ctx, w, project, crew); asked && !alive {
 		out.State = StateStale
-		out.Detail = fmt.Sprintf("the crew host (pid %s) is gone", meta[store.MetaCrewPID])
+		out.Detail = fmt.Sprintf("the crew host (%s) is gone", crewHostPID(meta))
 	}
 	return out
 }

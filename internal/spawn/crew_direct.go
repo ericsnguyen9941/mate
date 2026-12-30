@@ -79,11 +79,30 @@ func CrewHostArgv(binary, root, project, crew string) []string {
 	return []string{binary, "crew", "host", project, crew, "--workspace", root}
 }
 
+// place implements crewRunner. The host can be found by the crew's directory
+// alone, so a mate that dies while it waits for the agent leaves a crew that
+// stop, relaunch and the core can deal with. The pid comes with the start.
+func (r hostRunner) place(plan crewPlan) (map[string]string, error) {
+	name, err := runtime.SanitizeAgentName(CrewAgentNamePrefix, plan.crew)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]string{
+		store.MetaCrewRunner: store.CrewRunnerDirect,
+		MetaAgent:            name,
+		store.MetaCrewSocket: crewhost.SocketPath(r.w.CrewDir(plan.project, plan.crew)),
+	}, nil
+}
+
 // start implements crewRunner. The host's cwd is the crew's directory and
 // not its worktree: a teardown ends what still runs in there.
 func (r hostRunner) start(ctx context.Context, s crewStart) (crewStarted, error) {
 	project, crew := s.plan.project, s.plan.crew
 	crewDir := r.w.CrewDir(project, crew)
+	meta, err := r.place(s.plan)
+	if err != nil {
+		return crewStarted{}, err
+	}
 	direct, err := r.agent.Direct(harness.DirectSpec{Launch: s.launch.Args(), Cwd: s.plan.worktree})
 	if err != nil {
 		return crewStarted{}, err
@@ -99,11 +118,16 @@ func (r hostRunner) start(ctx context.Context, s crewStart) (crewStarted, error)
 	if err := crewhost.WriteLaunch(crewDir, launch); err != nil {
 		return crewStarted{}, &noPlaceError{err}
 	}
+	undo := func(ctx context.Context) { _, _ = crewhost.End(ctx, crewDir, crewStopWait) }
 	if err := privateHostLog(crewhost.OutputPath(crewDir)); err != nil {
+		undo(ctx)
 		return crewStarted{}, &noPlaceError{err}
 	}
+	if err := s.captureProfile(ctx, r.w, r.deps); err != nil {
+		undo(ctx)
+		return crewStarted{}, err
+	}
 	launchedAt := r.deps.now()
-	undo := func(ctx context.Context) { _, _ = crewhost.End(ctx, crewDir, crewStopWait) }
 	pid, exited, err := r.deps.hosts().StartHost(HostSpec{
 		Argv: CrewHostArgv(binary, r.w.Root(), project, crew),
 		Dir:  crewDir,
@@ -114,23 +138,14 @@ func (r hostRunner) start(ctx context.Context, s crewStart) (crewStarted, error)
 		undo(ctx)
 		return crewStarted{}, &noPlaceError{err}
 	}
-	state, warning, err := r.waitBriefed(ctx, crew, crewDir, pid, exited)
+	state, warning, err := r.waitBriefed(ctx, crew, crewDir, launchedAt, pid, exited)
 	if err != nil {
 		undo(ctx)
 		return crewStarted{}, err
 	}
-	name, err := runtime.SanitizeAgentName(CrewAgentNamePrefix, crew)
-	if err != nil {
-		undo(ctx)
-		return crewStarted{}, err
-	}
+	meta[store.MetaCrewPID] = strconv.Itoa(state.PID)
 	out := crewStarted{
-		meta: map[string]string{
-			store.MetaCrewRunner: store.CrewRunnerDirect,
-			MetaAgent:            name,
-			store.MetaCrewPID:    strconv.Itoa(state.PID),
-			store.MetaCrewSocket: crewhost.SocketPath(crewDir),
-		},
+		meta:       meta,
 		sessionID:  state.SessionID,
 		launchedAt: launchedAt,
 		omitted:    append(direct.Omitted, refusedParts(crewDir, launchedAt)...),
@@ -142,7 +157,7 @@ func (r hostRunner) start(ctx context.Context, s crewStart) (crewStarted, error)
 		out.sessionID = s.prep.SessionID
 	}
 	if warning != "" {
-		out.tail = crewTail(crewDir)
+		out.tail = crewTail(crewDir, launchedAt)
 	}
 	return out, nil
 }
@@ -190,7 +205,7 @@ func (r hostRunner) launch(s crewStart) (crewhost.Launch, error) {
 // message. A host that ends first, or an agent that does not open its
 // session, is an error. An agent that is only slow is left to run, and
 // warning says that nobody saw it take its brief.
-func (r hostRunner) waitBriefed(ctx context.Context, crew, crewDir string, pid int, exited <-chan struct{}) (state crewhost.State, warning string, err error) {
+func (r hostRunner) waitBriefed(ctx context.Context, crew, crewDir string, launchedAt time.Time, pid int, exited <-chan struct{}) (state crewhost.State, warning string, err error) {
 	timeout := r.deps.crewHostTimeout()
 	waited, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -215,7 +230,7 @@ func (r hostRunner) waitBriefed(ctx context.Context, crew, crewDir string, pid i
 		select {
 		case <-exited:
 			return state, "", observability.NewError(observability.CodeUnknown, fmt.Sprintf(
-				"the host of crew %s ended before its agent took the brief:\n%s", crew, crewTail(crewDir)))
+				"the host of crew %s ended before its agent took the brief:\n%s", crew, crewTail(crewDir, launchedAt)))
 		default:
 		}
 		if waited.Err() == nil && r.deps.sleep()(waited, 100*time.Millisecond) == nil {
@@ -234,13 +249,21 @@ func (r hostRunner) waitBriefed(ctx context.Context, crew, crewDir string, pid i
 	}
 }
 
+// tailSince is the end of a direct crew's log from since on: the log of a
+// crew's directory goes on when its id is used again.
+func tailSince(crewDir string, n int, since time.Time) ([]crewhost.Item, error) {
+	items, err := crewhost.Tail(crewDir, n)
+	since = since.Truncate(time.Second) // as the meta keeps it
+	return slices.DeleteFunc(items, func(it crewhost.Item) bool { return it.At.Before(since) }), err
+}
+
 // refusedParts is what of its launch the agent refused once it ran, such as
 // an effort its model does not offer.
 func refusedParts(crewDir string, launchedAt time.Time) []string {
-	items, _ := crewhost.Tail(crewDir, 50)
+	items, _ := tailSince(crewDir, 50, launchedAt)
 	var out []string
 	for _, it := range items {
-		if it.Kind == string(harness.DirectRefused) && it.ID == "" && !it.At.Before(launchedAt) {
+		if it.Kind == string(harness.DirectRefused) && it.ID == "" {
 			out = append(out, it.Text)
 		}
 	}
@@ -265,32 +288,36 @@ func CrewHostSession(ctx context.Context, w *store.Workspace, project, crew stri
 	if err != nil {
 		return ""
 	}
-	items, _ := crewhost.Tail(crewDir, 1000)
+	items, _ := tailSince(crewDir, 1000, launched)
 	for _, it := range slices.Backward(items) {
-		if it.Kind == string(harness.DirectOpened) && !it.At.Before(launched) {
+		if it.Kind == string(harness.DirectOpened) {
 			return it.ID
 		}
 	}
 	return ""
 }
 
-// KeepCrewSession records the session a direct crew's agent opened after its
-// start had stopped waiting for one. The host names it only while it lives,
+// crewHostPID is the host a crew's meta records, in a sentence.
+func crewHostPID(meta map[string]string) string {
+	if pid := meta[store.MetaCrewPID]; pid != "" {
+		return "pid " + pid
+	}
+	return "start not finished"
+}
+
+// KeepCrewSession records what a start of a direct crew did not see: the
+// session its agent opened after the wait for it was over, and the host of a
+// start that died itself. The host names the session only while it lives,
 // and its log is read from the end, so a crew that dies without this in its
 // meta may not find its conversation again.
 func KeepCrewSession(ctx context.Context, w *store.Workspace, project, crew string) error {
-	unnamed := func() (map[string]string, bool) {
+	missing := func() (map[string]string, bool) {
 		meta, err := w.ReadCrewMeta(project, crew)
-		return meta, err == nil && store.CrewDirect(meta) && store.CrewRecorded(meta) && strings.TrimSpace(meta[MetaSessionID]) == ""
+		return meta, err == nil && store.CrewDirect(meta) && store.CrewRecorded(meta) &&
+			(strings.TrimSpace(meta[MetaSessionID]) == "" || meta[store.MetaCrewPID] == "")
 	}
-	if _, ok := unnamed(); !ok {
+	if _, ok := missing(); !ok {
 		return nil
-	}
-	client := crewhost.Dial(w.CrewDir(project, crew))
-	client.Timeout = hostPingTimeout
-	s, err := client.State(ctx)
-	if err != nil || s.SessionID == "" {
-		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, hostPingTimeout)
 	defer cancel()
@@ -299,18 +326,30 @@ func KeepCrewSession(ctx context.Context, w *store.Workspace, project, crew stri
 		return err
 	}
 	defer unlock()
-	if meta, ok := unnamed(); !ok || meta[store.MetaCrewPID] != strconv.Itoa(s.PID) {
+	meta, ok := missing()
+	if !ok {
 		return nil
 	}
-	return w.UpdateCrewMeta(project, crew, map[string]string{MetaSessionID: s.SessionID})
+	s, err := crewhost.Dial(w.CrewDir(project, crew)).State(ctx)
+	if err != nil {
+		return err
+	}
+	set := map[string]string{store.MetaCrewPID: strconv.Itoa(s.PID)}
+	if s.SessionID != "" {
+		set[MetaSessionID] = s.SessionID
+	}
+	if set[store.MetaCrewPID] == meta[store.MetaCrewPID] && len(set) == 1 {
+		return nil // it has not opened one yet
+	}
+	return w.UpdateCrewMeta(project, crew, set)
 }
 
 // crewTail is what a direct crew's agent and its host last said, for a start
 // that went wrong.
-func crewTail(crewDir string) string {
+func crewTail(crewDir string, since time.Time) string {
 	log := crewhost.OutputPath(crewDir)
 	out := fmt.Sprintf("the end of %s:\n%s", log, logTail(log, 10))
-	if items, err := crewhost.Tail(crewDir, 5); err == nil && len(items) > 0 {
+	if items, err := tailSince(crewDir, 5, since); err == nil && len(items) > 0 {
 		out = fmt.Sprintf("the agent's last lines:\n%s\n%s", strings.TrimRight(crewhost.Text(items, 10), "\n"), out)
 	}
 	return out

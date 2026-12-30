@@ -406,6 +406,11 @@ func (h thisMachine) spawn(ctx context.Context, plan crewPlan) (CrewResult, erro
 		return CrewResult{}, err
 	}
 	saga := &crewSaga{git: deps.git(), worktrees: worktrees, lease: lease}
+	defer func() { // not before a failed spawn is recorded as one
+		if saga.unlock != nil {
+			saga.unlock()
+		}
+	}()
 	result, err := spawnInWorktree(ctx, w, deps, saga, plan)
 	if err != nil {
 		saga.compensate(ctx)
@@ -581,58 +586,44 @@ func spawnInWorktree(ctx context.Context, w *store.Workspace, deps Deps, saga *c
 	if err != nil {
 		return CrewResult{}, err
 	}
+	relWorktree, err := filepath.Rel(w.Root(), plan.worktree)
+	if err != nil {
+		return CrewResult{}, err
+	}
 	// The id may have been another crew's, whose last messages are not this
 	// one's.
 	if err := closeCrewHost(ctx, w, plan.project, plan.crew); err != nil {
 		return CrewResult{}, err
 	}
-	started, err := startCrewAgent(ctx, w, deps, runner, crewStart{plan: plan, prep: prep, launch: launch, prompt: BriefPrompt(briefPath)})
+	place, err := runner.place(plan)
+	if err != nil {
+		return CrewResult{}, err
+	}
+	var startedAt time.Time
+	if place != nil {
+		// Recorded before anything runs, for a mate that dies while it waits
+		// for the agent. The stop lock keeps the core and every stop and
+		// relaunch away until the start is over, one way or the other.
+		if saga.unlock, err = w.LockCrewStop(ctx, plan.project, plan.crew); err != nil {
+			return CrewResult{}, err
+		}
+		startedAt = deps.now()
+		meta := spawnMeta(plan, relWorktree, prep.SessionID, startedAt, startedAt)
+		maps.Copy(meta, place)
+		if err := w.WriteCrewMeta(plan.project, plan.crew, meta); err != nil {
+			return CrewResult{}, err
+		}
+	}
+	started, err := startCrewAgent(ctx, w, runner, crewStart{plan: plan, prep: prep, launch: launch, prompt: BriefPrompt(briefPath)})
 	if err != nil {
 		return CrewResult{}, err
 	}
 	saga.undoAgent = started.undo
-
-	startedAt := deps.now()
-	relWorktree, err := filepath.Rel(w.Root(), plan.worktree)
-	if err != nil {
-		return CrewResult{}, err
+	if place == nil {
+		startedAt = deps.now()
 	}
-	meta := map[string]string{
-		MetaTask:       plan.task,
-		MetaHarness:    string(plan.kind),
-		MetaWorktree:   filepath.ToSlash(relWorktree),
-		MetaBranch:     plan.branch,
-		MetaKind:       planKind(plan).String(),
-		MetaDelivery:   plan.delivery,
-		MetaSize:       plan.size.String(),
-		store.MetaRepo: plan.repoCfg.Name,
-		MetaLane:       plan.lane,
-		MetaSessionID:  started.sessionID,
-		MetaSessions:   "1",
-		MetaTranscript: "",
-		MetaStartedAt:  startedAt.Format(time.RFC3339),
-		MetaLaunchedAt: started.launchedAt.Format(time.RFC3339),
-		// The crew exists and has written nothing yet. It is not an
-		// override: the moment the crew appends its first `working:` line
-		// that verb is what the state resolves to (mvp.md section 4b).
-		MetaState: CrewStateSpawned,
-	}
+	meta := spawnMeta(plan, relWorktree, started.sessionID, startedAt, started.launchedAt)
 	maps.Copy(meta, started.meta)
-	if plan.model != "" {
-		meta[MetaModel] = plan.model
-	}
-	if plan.effort != "" {
-		meta[MetaEffort] = string(plan.effort)
-	}
-	if plan.budget > 0 {
-		meta[MetaBudget] = strconv.FormatInt(plan.budget, 10)
-	}
-	if plan.rotationSlot > 0 {
-		meta[MetaRotationSlot] = strconv.Itoa(plan.rotationSlot)
-	}
-	if plan.hubSpawn != "" {
-		meta[store.MetaHubSpawn] = plan.hubSpawn
-	}
 	if err := w.WriteCrewMeta(plan.project, plan.crew, meta); err != nil {
 		return CrewResult{}, err
 	}
@@ -670,6 +661,47 @@ func spawnInWorktree(ctx context.Context, w *store.Workspace, deps Deps, saga *c
 	}, nil
 }
 
+// spawnMeta is the meta of a crew that exists and has written nothing yet,
+// but for where its agent runs (runnerMetaKeys).
+func spawnMeta(plan crewPlan, relWorktree, sessionID string, startedAt, launchedAt time.Time) map[string]string {
+	meta := map[string]string{
+		MetaTask:       plan.task,
+		MetaHarness:    string(plan.kind),
+		MetaWorktree:   filepath.ToSlash(relWorktree),
+		MetaBranch:     plan.branch,
+		MetaKind:       planKind(plan).String(),
+		MetaDelivery:   plan.delivery,
+		MetaSize:       plan.size.String(),
+		store.MetaRepo: plan.repoCfg.Name,
+		MetaLane:       plan.lane,
+		MetaSessionID:  sessionID,
+		MetaSessions:   "1",
+		MetaTranscript: "",
+		MetaStartedAt:  startedAt.Format(time.RFC3339),
+		MetaLaunchedAt: launchedAt.Format(time.RFC3339),
+		// It is not an override: the moment the crew appends its first
+		// `working:` line that verb is what the state resolves to (mvp.md
+		// section 4b).
+		MetaState: CrewStateSpawned,
+	}
+	if plan.model != "" {
+		meta[MetaModel] = plan.model
+	}
+	if plan.effort != "" {
+		meta[MetaEffort] = string(plan.effort)
+	}
+	if plan.budget > 0 {
+		meta[MetaBudget] = strconv.FormatInt(plan.budget, 10)
+	}
+	if plan.rotationSlot > 0 {
+		meta[MetaRotationSlot] = strconv.Itoa(plan.rotationSlot)
+	}
+	if plan.hubSpawn != "" {
+		meta[store.MetaHubSpawn] = plan.hubSpawn
+	}
+	return meta
+}
+
 // crewSaga records what a spawn has created so a failure can undo it in
 // reverse order.
 type crewSaga struct {
@@ -681,6 +713,8 @@ type crewSaga struct {
 	// undoAgent ends the started agent (crewStarted.undo), nil before one
 	// is.
 	undoAgent func(ctx context.Context)
+	// unlock releases the crew's stop lock, nil when it was not taken.
+	unlock func()
 }
 
 // compensate undoes a spawn that failed after the worktree existed. Its own
@@ -728,7 +762,7 @@ func refuseIfCrewLive(ctx context.Context, w *store.Workspace, deps Deps, projec
 	}
 	if store.CrewDirect(meta) {
 		return false, observability.NewError(observability.CodeAlreadyExists,
-			fmt.Sprintf("%v: crew %s of project %s is held by its host, pid %s; stop it first", ErrCrewRunning, crew, project, meta[store.MetaCrewPID]))
+			fmt.Sprintf("%v: crew %s of project %s is held by its host, %s; stop it first", ErrCrewRunning, crew, project, crewHostPID(meta)))
 	}
 	return false, observability.NewError(observability.CodeAlreadyExists,
 		fmt.Sprintf("%v: crew %s of project %s is served by agent %q in session %s; stop it first",

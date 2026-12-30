@@ -91,13 +91,13 @@ func TestTheCoreRestartsAKilledCrewHostAndLeavesALiveOne(t *testing.T) {
 		return s.AgentPID
 	}
 	first := agent()
-	// As a start leaves it that did not see the agent open its session.
+	// As a start leaves it that was killed while it waited for the agent.
 	meta, err := w.ReadCrewMeta("shop", "k3")
 	if err != nil {
 		t.Fatal(err)
 	}
-	session := meta[spawn.MetaSessionID]
-	if err := w.UpdateCrewMeta("shop", "k3", map[string]string{spawn.MetaSessionID: ""}); err != nil {
+	session, pid := meta[spawn.MetaSessionID], meta["pid"]
+	if err := w.UpdateCrewMeta("shop", "k3", map[string]string{spawn.MetaSessionID: "", "pid": ""}); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 { // a core, and the one after it
@@ -110,8 +110,8 @@ func TestTheCoreRestartsAKilledCrewHostAndLeavesALiveOne(t *testing.T) {
 		t.Fatalf("agent pid %d became %d, %d hosts", first, agent(), len(hosts.Starts()))
 	}
 
-	if meta, err = w.ReadCrewMeta("shop", "k3"); err != nil || session == "" || meta[spawn.MetaSessionID] != session {
-		t.Fatalf("session = %q, %v; want %q kept", meta[spawn.MetaSessionID], err, session)
+	if meta, err = w.ReadCrewMeta("shop", "k3"); err != nil || session == "" || meta[spawn.MetaSessionID] != session || meta["pid"] != pid {
+		t.Fatalf("meta = %v, %v; want session %s and pid %s", meta, err, session, pid)
 	}
 
 	e := engine()
@@ -157,6 +157,23 @@ func TestACoreStoppedInARestartLeavesTheCrewToTheNext(t *testing.T) {
 	})
 	if ran := hosts.Ran(); len(ran) != 3 || ran[2] != ran[0]+" resumed" {
 		t.Errorf("agents = %q, want the third on the first's session", ran)
+	}
+}
+
+func TestTheCoreStartsACrewWhoseSpawnDiedWithItsHost(t *testing.T) {
+	w, deps, hosts, _ := directCrew(t)
+	dir := w.CrewDir("shop", "k3")
+	if err := w.UpdateCrewMeta("shop", "k3", map[string]string{"pid": ""}); err != nil {
+		t.Fatal(err)
+	}
+	hosts.Kill(dir)
+	e := New(Options{Workspace: w, Spawn: deps, Harnesses: testHarnesses, Stderr: &bytes.Buffer{}})
+	defer e.Stop()
+	e.crewHosts.check(context.Background())
+	e.crewHosts.check(context.Background())
+	meta, err := w.ReadCrewMeta("shop", "k3")
+	if alive, _ := crewhost.Alive(context.Background(), dir); err != nil || !alive || meta["pid"] == "" || len(hosts.Starts()) != 2 {
+		t.Fatalf("alive = %v, meta = %v, %v, %d hosts", alive, meta, err, len(hosts.Starts()))
 	}
 }
 

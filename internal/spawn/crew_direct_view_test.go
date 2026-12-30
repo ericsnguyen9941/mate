@@ -14,6 +14,7 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/crewhost"
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
+	"github.com/nguyenngocanh94/mate/internal/spawn/crewtest"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
@@ -131,4 +132,22 @@ func TestPeekDirectCrewOutlivesItsHost(t *testing.T) {
 		t.Errorf("alive = %v:\n%s", running, text)
 	}
 	noHerdr(t, d.rt, 0)
+}
+
+// The log of a crew's directory goes on when its id is used again, and a look
+// shows the crew that has the id now.
+func TestPeekDirectCrewShowsNothingOfAnEarlierCrewOfTheID(t *testing.T) {
+	d := newDirectCrews(t)
+	d.deps.Now = time.Now // as the hosts' logs
+	d.spawn(t)
+	crewtest.Say(t, d.dir, "the first crew hears this", crewhost.StatusIdle)
+	if _, err := spawn.StopCrew(context.Background(), d.w, d.deps, "shop", "k3", false); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second) // started_at is kept to the second
+	d.spawn(t)
+	text, running, err := spawn.PeekDirectCrew(context.Background(), d.w, "shop", "k3", 40)
+	if err != nil || !running || strings.Contains(text, "first crew") || !strings.Contains(text, "brief.md") {
+		t.Errorf("running = %v, %v:\n%s", running, err, text)
+	}
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 	"github.com/nguyenngocanh94/mate/internal/harness/codex"
 	"github.com/nguyenngocanh94/mate/internal/harness/pi"
+	"github.com/nguyenngocanh94/mate/internal/query"
 	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/spawn/crewtest"
@@ -368,17 +370,6 @@ func TestAStartEndsTheHostAnInterruptedOneLeft(t *testing.T) {
 		return crewhost.Launch{Project: "shop", Crew: "k3", Harness: "claude", Program: "claude",
 			Args: []string{"--session-id", session}, Dir: d.w.Root(), Prompt: "orphan"}
 	}
-	t.Run("spawn", func(t *testing.T) {
-		d := newDirectCrews(t)
-		if err := os.MkdirAll(d.dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		orphan(t, d, launch(d, session(9)))
-		before := d.state(t).AgentPID
-		if d.spawn(t); d.state(t).AgentPID == before || d.state(t).SessionID != session(1) {
-			t.Errorf("state = %+v", d.state(t))
-		}
-	})
 	t.Run("relaunch", func(t *testing.T) {
 		d := newDirectCrews(t)
 		d.spawn(t)
@@ -409,6 +400,115 @@ func TestAStartEndsTheHostAnInterruptedOneLeft(t *testing.T) {
 			t.Error("the host still runs")
 		}
 	})
+}
+
+// killedInASpawn spawns k3 with a mate that dies while it waits for the
+// agent to take the brief. The host lives on.
+func killedInASpawn(t *testing.T) *directCrews {
+	t.Helper()
+	d := newDirectCrews(t)
+	d.Set(crewtest.Deaf)
+	deps := d.deps
+	died := false
+	deps.Sleep = func(context.Context, time.Duration) error {
+		if s, err := crewhost.Dial(d.dir).State(context.Background()); err == nil && s.AgentPID > 0 {
+			died = true
+			goruntime.Goexit()
+		}
+		time.Sleep(10 * time.Millisecond)
+		return nil
+	}
+	over := make(chan struct{})
+	go func() {
+		defer close(over)
+		_, _ = spawn.SpawnCrew(context.Background(), d.w, deps, spawn.SpawnCrewRequest{
+			Project: "shop", Crew: "k3", Harness: claude.KindClaude, BriefText: brieftest.Ship("work")})
+	}()
+	<-over
+	if !died || !d.alive(t) {
+		t.Fatal("the spawn was not cut short with its host alive")
+	}
+	d.Unset(crewtest.Deaf)
+	return d
+}
+
+// A mate that is killed in the middle of a spawn leaves a crew that is on
+// record with its worktree and branch, so everything that ends a crew or
+// starts it again finds the agent.
+func TestACrewWhoseSpawnWasKilledCanBeDealtWith(t *testing.T) {
+	ctx := context.Background()
+	t.Run("record", func(t *testing.T) {
+		d := killedInASpawn(t)
+		meta := d.meta(t)
+		for key, want := range map[string]string{"runner": "direct", "agent": "crew-k3", "pid": "", spawn.MetaState: spawn.CrewStateSpawned,
+			spawn.MetaHarness: "claude", spawn.MetaBranch: "mate/k3", spawn.MetaWorktree: ".worktrees/shop-k3", store.MetaRepo: "shop", spawn.MetaSessions: "1"} {
+			if meta[key] != want {
+				t.Errorf("meta %s = %q, want %q", key, meta[key], want)
+			}
+		}
+		if live := spawn.CrewHostLiveness(ctx, d.w); !live[query.CrewKey{Project: "shop", Crew: "k3"}] {
+			t.Errorf("liveness = %v", live)
+		}
+		if _, err := d.trySpawn(claude.KindClaude); err == nil || !strings.Contains(err.Error(), "already running") {
+			t.Errorf("a second spawn: %v", err)
+		}
+		if err := spawn.KeepCrewSession(ctx, d.w, "shop", "k3"); err != nil {
+			t.Fatal(err)
+		}
+		if meta = d.meta(t); meta["pid"] != strconv.Itoa(d.state(t).PID) || meta[spawn.MetaSessionID] != session(1) {
+			t.Errorf("the record was not completed: %v", meta)
+		}
+	})
+	t.Run("stop", func(t *testing.T) {
+		d := killedInASpawn(t)
+		res, err := spawn.StopCrew(ctx, d.w, d.deps, "shop", "k3", false)
+		if err != nil || res.AlreadyGone || res.State != spawn.CrewStateFinished || !res.WorktreeRemoved || !res.BranchRemoved || d.alive(t) {
+			t.Errorf("result = %+v, %v; alive %v", res, err, d.alive(t))
+		}
+	})
+	t.Run("halt", func(t *testing.T) {
+		d := killedInASpawn(t)
+		if live, err := spawn.HaltCrew(ctx, d.w, d.deps, "shop", "k3"); err != nil || !live || d.alive(t) || store.CrewRecorded(d.meta(t)) {
+			t.Errorf("live = %v, %v; alive %v", live, err, d.alive(t))
+		}
+	})
+	t.Run("relaunch", func(t *testing.T) {
+		d := killedInASpawn(t)
+		before := d.state(t).AgentPID
+		res := d.relaunch(t, spawn.RelaunchOptions{})
+		if !res.Stopped || d.state(t).AgentPID == before || d.meta(t)["pid"] != res.PID || res.PID == "" {
+			t.Errorf("result = %+v, meta = %v", res, d.meta(t))
+		}
+	})
+	t.Run("project remove", func(t *testing.T) {
+		d := killedInASpawn(t)
+		res, err := spawn.RemoveProject(ctx, d.w, d.deps, "shop", spawn.RemoveProjectOptions{})
+		if err != nil || !res.Removed || len(res.Stopped) != 1 || d.alive(t) {
+			t.Errorf("result = %+v, %v; alive %v", res, err, d.alive(t))
+		}
+	})
+}
+
+// While a spawn waits, whoever stops the crew waits too, and the core reads
+// the crew as somebody's.
+func TestASpawnHoldsTheCrewUntilItsRecordIsWhole(t *testing.T) {
+	d := newDirectCrews(t)
+	var stopping bool
+	var early map[string]string
+	d.OnStart(func(string) {
+		stopping, _ = d.w.CrewStopping("shop", "k3")
+		early = d.meta(t)
+	})
+	d.spawn(t)
+	if !stopping || early[spawn.MetaAgent] != "crew-k3" || early["pid"] != "" {
+		t.Errorf("held = %v, meta before the host = %v", stopping, early)
+	}
+	if early[spawn.MetaStartedAt] != d.meta(t)[spawn.MetaStartedAt] {
+		t.Errorf("started_at moved from %s to %s", early[spawn.MetaStartedAt], d.meta(t)[spawn.MetaStartedAt])
+	}
+	if held, _ := d.w.CrewStopping("shop", "k3"); held {
+		t.Error("the crew is still held")
+	}
 }
 
 func TestTwoRelaunchesAtOnceLeaveOneHost(t *testing.T) {
