@@ -114,8 +114,13 @@ func (a Agy) Capabilities() harness.Capabilities {
 		},
 		MCPConfig: harness.Cap[harness.MCPConfigurer]{Status: harness.CapUnsupported, Reason: mcpUnsupported},
 		Direct: harness.Cap[harness.DirectAgent]{
-			Status: harness.CapUnknown,
-			Reason: "its data channel is not driven yet (docs/plans/native-app-2026-12-30.md)",
+			Status: harness.CapVerified,
+			Impl:   agyDirect{home: a.Home},
+			Evidence: harness.Evidence{
+				Version:  "agy 1.6.6",
+				Measured: "2026-12-30, real sessions on gemini-4-hydrogen-low; the failures against a local mock of the model service",
+				Proof:    "internal/harness/agy/testdata/direct-1.6.6*.jsonl through TestDirect*, and TestLiveAgyDirect",
+			},
 		},
 	}
 }
