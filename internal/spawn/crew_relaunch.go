@@ -640,19 +640,22 @@ func untakenOrders(w *store.Workspace, project, crew string, last int, current s
 	return inputs, strings.HasPrefix(prompt, strings.TrimSuffix(BriefPrompt(w.CrewBrief(project, crew)), " Start now.")), nil
 }
 
-// lastInput is the input that opened the conversation a crew is in, empty
-// when the brief alone did. One from before the crew began is an earlier
-// crew's of the same id.
+// lastInput is the input of the newest session that had one, empty when the
+// brief is all the crew was opened with. A conversation that stands in for a
+// lost one has none of its own, and may be lost too. One from before the crew
+// began is an earlier crew's of the same id.
 func lastInput(w *store.Workspace, project, crew string, meta map[string]string) string {
-	path := w.CrewSessionInput(project, crew, SessionOrdinal(meta))
 	began, err := time.Parse(time.RFC3339, meta[MetaStartedAt])
 	if err != nil {
 		return ""
 	}
-	if info, err := os.Stat(path); err != nil || info.ModTime().Before(began) {
-		return ""
+	for n := SessionOrdinal(meta); n >= 2; n-- {
+		path := w.CrewSessionInput(project, crew, n)
+		if info, err := os.Stat(path); err == nil && !info.ModTime().Before(began) {
+			return path
+		}
 	}
-	return path
+	return ""
 }
 
 // withAsked points the first line of a crew whose conversation is gone at
@@ -661,7 +664,7 @@ func withAsked(prompt, asked string) string {
 	if asked == "" {
 		return prompt
 	}
-	return fmt.Sprintf("%s Read and follow %s too: it is what that conversation was asked after the brief. Start now.",
+	return fmt.Sprintf("%s Read and follow %s too: it is what you were asked after the brief. Start now.",
 		strings.TrimSuffix(prompt, " Start now."), asked)
 }
 

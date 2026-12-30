@@ -943,6 +943,10 @@ func TestALostCrewGoesOnWithWhatItWasAskedLast(t *testing.T) {
 		if !strings.Contains(got, gone) || !strings.Contains(got, "follow the brief at "+brief) || !strings.Contains(got, "Read and follow "+input) || strings.Contains(got, same) || strings.Contains(got, unseen) {
 			t.Errorf("told %q", got)
 		}
+		// The one that stood in for it is gone as well.
+		if got := reopened(); !strings.Contains(got, gone) || !strings.Contains(got, "Read and follow "+input) {
+			t.Errorf("then told %q", got)
+		}
 	})
 	t.Run("the conversation gone of one that waits", func(t *testing.T) {
 		d, input, _, reopened := setup(t)
