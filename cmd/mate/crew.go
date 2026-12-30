@@ -33,6 +33,9 @@ func (c cli) cmdCrew(args []string, stdin io.Reader, stdout, stderr io.Writer) e
 		return cmdCrewRelaunch(args[1:], stdout, stderr)
 	case "budget":
 		return cmdCrewBudget(args[1:], stdout, stderr)
+	case "host":
+		// Run by mate itself; the usage above does not name it.
+		return cmdCrewHost(args[1:], stdout, stderr)
 	default:
 		return newUsageErrorf("unknown crew subcommand %q", args[0])
 	}

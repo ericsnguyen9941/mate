@@ -51,6 +51,22 @@ func itemOf(at time.Time, e harness.DirectEvent) Item {
 	return it
 }
 
+// openLog opens LogName to append to. A line a killed host did not finish
+// is ended, so it does not swallow the next one.
+func openLog(crewDir string) (*os.File, error) {
+	f, err := os.OpenFile(filepath.Join(crewDir, LogName), os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	last := make([]byte, 1)
+	if info, err := f.Stat(); err == nil && info.Size() > 0 {
+		if _, err := f.ReadAt(last, info.Size()-1); err == nil && last[0] != '\n' {
+			_, _ = f.WriteString("\n")
+		}
+	}
+	return f, nil
+}
+
 // tailBytes is how much of the log's end Tail reads: many hundred items.
 const tailBytes = 256 << 10
 

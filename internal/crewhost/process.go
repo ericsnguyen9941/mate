@@ -3,14 +3,12 @@ package crewhost
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -18,80 +16,6 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/platform"
 )
-
-// agentName is the record of the agent a host holds, so the next host can
-// end one that outlived a host that was killed: a closed stdin ends an
-// agent only after its turn, and two agents must not share a session.
-const agentName = "agent.json"
-
-type agentRecord struct {
-	PID int `json:"pid"`
-	// Started is when that process started, as ps says it: a pid alone may
-	// be another program's by now.
-	Started string `json:"started"`
-}
-
-func writeAgentRecord(crewDir string, pid int) error {
-	started, err := processStart(pid)
-	if err != nil {
-		return err
-	}
-	return writeJSON(filepath.Join(crewDir, agentName), agentRecord{PID: pid, Started: started})
-}
-
-func removeAgentRecord(crewDir string) { _ = os.Remove(filepath.Join(crewDir, agentName)) }
-
-// endLeftover ends the agent a dead host left running; ended is false when
-// there was none. The caller holds the Crew's host lock.
-func endLeftover(crewDir string) (ended bool, err error) {
-	data, err := os.ReadFile(filepath.Join(crewDir, agentName))
-	if os.IsNotExist(err) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	var rec agentRecord
-	if err := json.Unmarshal(data, &rec); err != nil || rec.PID <= 0 {
-		return false, fmt.Errorf("crewhost: %s is not a record of an agent; look at it, then remove it", agentName)
-	}
-	same := func() bool {
-		started, err := processStart(rec.PID)
-		return err == nil && started == rec.Started
-	}
-	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
-		if !same() {
-			break
-		}
-		ended = true
-		if err := platform.SignalGroup(rec.PID, sig); err != nil && !errors.Is(err, syscall.ESRCH) {
-			return ended, fmt.Errorf("crewhost: end the agent an earlier host left (pid %d): %w", rec.PID, err)
-		}
-		for deadline := time.Now().Add(killWait); same() && time.Now().Before(deadline); {
-			time.Sleep(50 * time.Millisecond)
-		}
-	}
-	if same() {
-		return ended, fmt.Errorf("crewhost: the agent an earlier host left (pid %d) still runs", rec.PID)
-	}
-	removeAgentRecord(crewDir)
-	return ended, nil
-}
-
-// processStart is when pid started, or an error when it does not run.
-func processStart(pid int) (string, error) {
-	cmd := exec.Command("ps", "-o", "stat=,lstart=", "-p", strconv.Itoa(pid))
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
-	out, err := cmd.Output()
-	if err != nil {
-		return "", fmt.Errorf("ps %d: %w", pid, err)
-	}
-	stat, started, ok := strings.Cut(strings.TrimSpace(string(out)), " ")
-	if !ok || strings.HasPrefix(stat, "Z") {
-		return "", fmt.Errorf("no process %d", pid)
-	}
-	return strings.TrimSpace(started), nil
-}
 
 // loginEnvWait bounds the captain's shell startup files.
 const loginEnvWait = 20 * time.Second
@@ -105,37 +29,70 @@ func LoginEnv(ctx context.Context, base []string) ([]string, error) {
 	if shell == "" {
 		return base, errors.New("crewhost: SHELL is not set; the agent runs without the login shell's environment")
 	}
+	if lookEnv(base, printerEnv) != "" {
+		// A program that does not know PrintEnvArg, a test binary for one,
+		// would come back here for ever.
+		return base, errors.New("crewhost: this process was started to print a login shell's environment, not to read one")
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return base, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, loginEnvWait)
-	defer cancel()
 	// Interactive as well as login: zsh and bash read .zshrc and .bashrc,
 	// where most installers write, for nothing else. The environment is
-	// printed by this binary, so no shell quotes it, and after a mark, as
-	// startup files print too.
-	cmd := exec.Command(shell, "-l", "-i", "-c", `exec "$MATE_ENV_PRINTER" `+PrintEnvArg)
-	cmd.Env = append(slices.Clone(base), "MATE_ENV_PRINTER="+exe)
+	// printed by this binary, so no shell quotes it, and between two marks,
+	// as startup files print too.
+	cmd := exec.Command(shell, "-l", "-i", "-c", `exec "$`+printerEnv+`" `+PrintEnvArg)
+	cmd.Env = append(slices.Clone(base), printerEnv+"="+exe)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.WaitDelay = time.Second
 	if err := platform.StartNewSession(cmd); err != nil {
 		return base, fmt.Errorf("crewhost: read the login shell's environment: %w", err)
 	}
-	stop := context.AfterFunc(ctx, func() { _ = platform.SignalGroup(cmd.Process.Pid, syscall.SIGKILL) })
-	defer stop()
-	if err := cmd.Wait(); err != nil {
+	ended := make(chan error, 1)
+	go func() { ended <- cmd.Wait() }()
+	ctx, cancel := context.WithTimeout(ctx, loginEnvWait)
+	defer cancel()
+	leader := cmd.Process.Pid
+	select {
+	case err = <-ended:
+		// A startup file's background job that holds the output is no
+		// failure of the shell's.
+		if errors.Is(err, exec.ErrWaitDelay) {
+			err = nil
+		}
+	case <-ctx.Done():
+		err = fmt.Errorf("its startup files did not end: %w", ctx.Err())
+		if t, lerr := listProcs(); lerr == nil {
+			// Its commands are found below it only while it runs.
+			hangUp(t.family([]proc{t[leader]}), 0)
+		} else {
+			_ = platform.SignalGroup(leader, syscall.SIGKILL)
+		}
+		select {
+		case <-ended:
+		case <-time.After(killWait):
+		}
+	}
+	// What the startup files left in the background goes as it does when a
+	// terminal closes. A daemon with a session of its own, an ssh-agent,
+	// stays: the environment names it.
+	hangUp(nil, leader)
+	if err != nil {
 		return base, fmt.Errorf("crewhost: read the login shell's environment: %s: %w", shell, err)
 	}
-	_, found, ok := bytes.Cut(out.Bytes(), []byte(envMark))
+	_, found, ok := strings.Cut(out.String(), envMark)
+	if ok {
+		found, _, ok = strings.Cut(found, envEnd)
+	}
 	if !ok {
 		return base, fmt.Errorf("crewhost: %s printed no environment", shell)
 	}
 	var env []string
-	for _, kv := range strings.Split(strings.TrimSuffix(string(found), "\x00"), "\x00") {
+	for kv := range strings.SplitSeq(found, "\x00") {
 		switch key, _, _ := strings.Cut(kv, "="); key {
-		case "", "MATE_ENV_PRINTER", "SHLVL", "PWD", "OLDPWD", "_":
+		case "", printerEnv, "SHLVL", "PWD", "OLDPWD", "_":
 		default:
 			env = append(env, kv)
 		}
@@ -146,13 +103,25 @@ func LoginEnv(ctx context.Context, base []string) ([]string, error) {
 	return env, nil
 }
 
+// hangUp ends processes a login shell started, or the group leader led, the
+// way a closing terminal does.
+func hangUp(known []proc, leader int) {
+	_, _ = endFamily(known, leader, syscall.SIGHUP, time.Second)
+}
+
 // PrintEnvArg is the mate command LoginEnv has the login shell run.
 const PrintEnvArg = "__print-env"
 
-const envMark = "\x00mate-env\x00"
+// printerEnv tells the login shell which binary prints the environment.
+const printerEnv = "MATE_ENV_PRINTER"
+
+const (
+	envMark = "\x00mate-env\x00"
+	envEnd  = "\x00mate-env-end\x00"
+)
 
 // PrintEnv is that command: this process's environment, for LoginEnv.
-func PrintEnv() string { return envMark + strings.Join(os.Environ(), "\x00") }
+func PrintEnv() string { return envMark + strings.Join(os.Environ(), "\x00") + envEnd }
 
 // launchEnv is base with what the launch unsets dropped, and what the
 // launch and then the harness's data channel set last.
@@ -186,18 +155,24 @@ func lookEnv(env []string, name string) string {
 }
 
 // lookProgram finds program on env's PATH, which is the agent's and not
-// this process's.
-func lookProgram(program string, env []string) (string, error) {
+// this process's. A path is taken from dir, where the agent starts.
+func lookProgram(program, dir string, env []string) (string, error) {
+	runnable := func(path string) bool {
+		info, err := os.Stat(path)
+		return err == nil && !info.IsDir() && info.Mode()&0o111 != 0
+	}
 	if strings.ContainsRune(program, filepath.Separator) {
+		if !filepath.IsAbs(program) {
+			program = filepath.Join(dir, program)
+		}
+		if !runnable(program) {
+			return "", fmt.Errorf("crewhost: %s is not a program", program)
+		}
 		return program, nil
 	}
 	path := lookEnv(env, "PATH")
 	for _, dir := range filepath.SplitList(path) {
-		if !filepath.IsAbs(dir) {
-			continue
-		}
-		full := filepath.Join(dir, program)
-		if info, err := os.Stat(full); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+		if full := filepath.Join(dir, program); filepath.IsAbs(dir) && runnable(full) {
 			return full, nil
 		}
 	}

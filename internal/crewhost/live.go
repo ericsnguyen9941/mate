@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -18,17 +19,19 @@ import (
 var ErrHeld = errors.New("crewhost: another host holds this crew")
 
 // lockHolder is what LockName says about the host that holds it, for a stop
-// of one that does not answer.
+// of one that does not answer. A stop takes the lock too, and names no pid:
+// nobody is to signal the process, the core for one, that is only ending
+// what a host left.
 type lockHolder struct {
-	PID     int `json:"pid"`
+	proc
 	Version int `json:"version"`
 }
 
 // lockWait outlasts every question held asks of the lock.
-const lockWait = 300 * time.Millisecond
+const lockWait = 2 * time.Second
 
-// takeLock takes the Crew's host lock for this process, or ErrHeld.
-func takeLock(crewDir string) (unlock func(), err error) {
+// takeLock takes the Crew's host lock for holder, or ErrHeld.
+func takeLock(crewDir string, holder lockHolder) (unlock func(), err error) {
 	f, err := os.OpenFile(filepath.Join(crewDir, LockName), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
@@ -47,7 +50,7 @@ func takeLock(crewDir string) (unlock func(), err error) {
 		}
 		return nil, err
 	}
-	data, err := json.Marshal(lockHolder{PID: os.Getpid(), Version: ProtocolVersion})
+	data, err := json.Marshal(holder)
 	if err == nil {
 		err = f.Truncate(0)
 	}
@@ -76,8 +79,9 @@ func held(crewDir string) (lockHolder, bool, error) {
 	if err != nil || free {
 		return holder, false, err
 	}
-	// The pid is written just after the lock is taken: a read in between
-	// finds none, which signals nobody.
+	// The pid is written just after the lock is taken. A read in between
+	// finds none, or the last holder's, which runs no more: nobody is
+	// signalled for it.
 	_ = json.NewDecoder(f).Decode(&holder)
 	return holder, true, nil
 }
@@ -97,8 +101,8 @@ func Alive(ctx context.Context, crewDir string) (alive, asked bool) {
 	if ctx.Err() != nil {
 		return false, false
 	}
-	_, alive, err := held(crewDir)
-	return alive, err == nil
+	holder, taken, err := held(crewDir)
+	return taken && holder.PID > 0, err == nil
 }
 
 // Ended is what End found and did.
@@ -109,77 +113,159 @@ type Ended struct {
 	Forced string
 }
 
+const (
+	// startWait is how long a host that holds the lock may take to bind its
+	// socket, which is the first thing it does.
+	startWait = 5 * time.Second
+	// answersWithin is how long a host may take to say how its agent is
+	// before it counts as hung. One that is still starting has bound its
+	// socket and answers once the agent runs.
+	answersWithin = 5 * time.Second
+	// endWait bounds another stop's work under the lock.
+	endWait = 4 * killWait
+)
+
 // End ends the agent of the Crew in crewDir and its host, whatever state
 // they are in, and on a nil error has proven both gone: a host that answers
 // stops its agent, which has wait to exit on its own; one that does not is
-// signalled; and an agent a dead host left is ended too. A Crew with
-// neither is not an error. Once begun it runs to its end even when ctx is
-// done: a stop cut short would leave the agent running unheld.
+// signalled; and an agent a dead host left is ended too. It withdraws the
+// launch, so a host that was started and does not hold the Crew yet never
+// will. A Crew with neither is not an error. Once begun it runs to its end
+// even when ctx is done: a stop cut short would leave the agent running
+// unheld.
 func End(ctx context.Context, crewDir string, wait time.Duration) (Ended, error) {
 	ctx = context.WithoutCancel(ctx)
 	var out Ended
-	holder, alive, err := held(crewDir)
-	if err != nil {
-		return out, err
+	if !exists(crewDir, LockName) && !exists(crewDir, LaunchName) {
+		return out, nil
 	}
-	if alive {
-		out.Live = true
-		if out.Forced, err = Dial(crewDir).Stop(ctx, wait); err != nil {
-			out.Forced = fmt.Sprintf("the crew's host did not answer its stop (%v)", err)
+	var unlock func()
+	// The lock may go to another stop, or a host that starts, in between.
+	for try := 0; unlock == nil; try++ {
+		holder, alive, err := held(crewDir)
+		if err != nil {
+			return out, err
 		}
-		if err := endHost(crewDir, holder, &out); err != nil {
+		if alive {
+			if err := endHolder(ctx, crewDir, holder, wait, &out); err != nil {
+				return out, err
+			}
+		}
+		if unlock, err = takeLock(crewDir, lockHolder{Version: ProtocolVersion}); err != nil && (try == 3 || !errors.Is(err, ErrHeld)) {
 			return out, err
 		}
 	}
-	unlock, err := takeLock(crewDir)
-	if err != nil {
-		return out, err
-	}
 	defer unlock()
-	left, err := endLeftover(crewDir)
-	if err != nil {
-		return out, err
+	if err := os.Remove(filepath.Join(crewDir, LaunchName)); err != nil && !os.IsNotExist(err) {
+		return out, fmt.Errorf("crewhost: withdraw the crew's launch: %w", err)
 	}
-	if left {
+	left, err := endLeftover(crewDir)
+	if left.any {
 		out.Live = true
 		if out.Forced == "" {
-			out.Forced = "the crew's host was gone and had left its agent running"
+			out.Forced = "the crew's host was gone and had left commands of its agent running"
+			if left.agent {
+				out.Forced = "the crew's host was gone and had left its agent running"
+			}
 		}
+	}
+	if err != nil {
+		return out, err
 	}
 	_ = os.Remove(SocketPath(crewDir))
 	return out, nil
 }
 
-// endHost waits for the host that was told to stop to let its lock go, and
-// signals the process that holds it when it does not.
-func endHost(crewDir string, holder lockHolder, out *Ended) error {
-	free := func(wait time.Duration) bool {
-		for deadline := time.Now().Add(wait); ; time.Sleep(20 * time.Millisecond) {
-			if _, still, err := held(crewDir); err == nil && !still {
-				return true
-			}
-			if time.Now().After(deadline) {
-				return false
-			}
-		}
-	}
-	if free(killWait) {
-		return nil
-	}
-	if now, still, err := held(crewDir); err == nil && still && now.PID > 0 {
-		holder = now
-	}
-	if holder.PID <= 0 {
-		return errors.New("crewhost: the crew's host still runs after its stop and its lock names no pid; nothing was signalled")
-	}
-	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
-		if err := platform.Signal(holder.PID, sig); err != nil && !errors.Is(err, syscall.ESRCH) {
-			return fmt.Errorf("crewhost: signal the crew's host (pid %d): %w", holder.PID, err)
-		}
-		out.Forced = fmt.Sprintf("the crew's host did not exit after its stop; sent %v to pid %d", sig, holder.PID)
-		if free(3 * killWait) {
+func exists(dir, name string) bool {
+	_, err := os.Lstat(filepath.Join(dir, name))
+	return !os.IsNotExist(err)
+}
+
+// endHolder ends whoever holds the Crew's lock: a host is asked to stop, and
+// signalled when it does not answer or stays; another stop is waited for.
+func endHolder(ctx context.Context, crewDir string, holder lockHolder, wait time.Duration, out *Ended) error {
+	forced, answered, err := askStop(ctx, crewDir, wait)
+	out.Live = out.Live || answered || holder.PID > 0
+	if err == nil {
+		out.Forced = forced
+		if lockFree(crewDir, killWait) {
 			return nil
 		}
 	}
-	return fmt.Errorf("crewhost: the crew's host (pid %d) still runs after SIGKILL", holder.PID)
+	why := "did not exit after its stop"
+	if err != nil {
+		why = fmt.Sprintf("did not answer its stop (%v)", err)
+	}
+	for _, s := range []struct {
+		sig  syscall.Signal
+		name string
+	}{{syscall.SIGTERM, "SIGTERM"}, {syscall.SIGKILL, "SIGKILL"}} {
+		holder, still, err := held(crewDir)
+		if err != nil {
+			return err
+		}
+		if !still {
+			return nil
+		}
+		if holder.PID <= 0 {
+			if lockFree(crewDir, endWait) {
+				return nil
+			}
+			return errors.New("crewhost: another stop of this crew has not ended")
+		}
+		if holder.PID == os.Getpid() {
+			return errors.New("crewhost: the crew's host runs in this very process and did not end")
+		}
+		out.Live = true
+		t, err := listProcs()
+		if err != nil {
+			return fmt.Errorf("crewhost: signal the crew's host (pid %d): %w", holder.PID, err)
+		}
+		// When it does not run, or its pid is another program's by now, the
+		// lock is on its way to be free, or somebody else's.
+		if t.runs(holder.proc) {
+			if err := platform.Signal(holder.PID, s.sig); err != nil && !errors.Is(err, syscall.ESRCH) {
+				return fmt.Errorf("crewhost: signal the crew's host (pid %d): %w", holder.PID, err)
+			}
+			out.Forced = fmt.Sprintf("the crew's host %s; sent %s to pid %d", why, s.name, holder.PID)
+		}
+		// On SIGTERM a host stops its agent, which takes a while.
+		if lockFree(crewDir, 3*killWait) {
+			return nil
+		}
+	}
+	return errors.New("crewhost: the crew's host still runs after SIGKILL")
+}
+
+// askStop asks the host to stop its agent. The question goes first whether
+// it answers at all, so a hung host costs answersWithin and not wait. A host
+// that cannot be reached may be about to bind its socket.
+func askStop(ctx context.Context, crewDir string, wait time.Duration) (forced string, answered bool, err error) {
+	c := Dial(crewDir)
+	c.Timeout = answersWithin
+	for deadline := time.Now().Add(startWait); ; time.Sleep(50 * time.Millisecond) {
+		if _, err = c.State(ctx); err == nil || Refused(err) {
+			forced, err = c.Stop(ctx, wait)
+			return forced, true, err
+		}
+		var dial *net.OpError
+		if !errors.As(err, &dial) || dial.Op != "dial" || !time.Now().Before(deadline) {
+			return "", false, err
+		}
+		if _, still, herr := held(crewDir); herr == nil && !still {
+			return "", false, nil
+		}
+	}
+}
+
+// lockFree waits up to wait for nobody to hold the Crew's lock.
+func lockFree(crewDir string, wait time.Duration) bool {
+	for deadline := time.Now().Add(wait); ; time.Sleep(20 * time.Millisecond) {
+		if _, still, err := held(crewDir); err == nil && !still {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+	}
 }

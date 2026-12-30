@@ -113,16 +113,44 @@ func ReadLaunch(crewDir string) (Launch, error) {
 	return l, l.valid()
 }
 
-// writeJSON replaces path whole, readable by its owner alone: a launch and
-// an unsent message may carry what a brief does.
-func writeJSON(path string, v any) error {
+// writeJSON replaces path whole and waits until the disk has it.
+func writeJSON(path string, v any) error { return replaceJSON(path, v, true) }
+
+// replaceJSON replaces path whole, readable by its owner alone: a launch and
+// an unsent message may carry what a brief does. With synced a power cut
+// leaves the old file or the new one; without, perhaps an empty one.
+func replaceJSON(path string, v any, synced bool) error {
 	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o600); err != nil {
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	_, err = f.Write(append(data, '\n'))
+	if err == nil && synced {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if synced {
+		// The rename is in the directory. It has happened for every process
+		// by now, so a disk that will not sync it is no reason to say the
+		// file was not written.
+		if dir, err := os.Open(filepath.Dir(path)); err == nil {
+			_ = dir.Sync()
+			_ = dir.Close()
+		}
+	}
+	return nil
 }

@@ -1,14 +1,13 @@
 package crewhost
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,7 +18,6 @@ import (
 	"time"
 
 	"github.com/nguyenngocanh94/mate/internal/harness"
-	"github.com/nguyenngocanh94/mate/internal/platform"
 )
 
 // Status is what a held agent is doing.
@@ -73,9 +71,6 @@ type State struct {
 	Refused string `json:"refused,omitempty"`
 }
 
-// killWait is how long an agent has to die of a signal.
-const killWait = 3 * time.Second
-
 // message is one the agent has not taken yet.
 type message struct {
 	ID   string    `json:"id"`
@@ -120,18 +115,37 @@ type Options struct {
 
 // Host holds one agent process.
 type Host struct {
-	opts Options
-	conn harness.DirectConn
-	cmd  *exec.Cmd
-	log  *os.File
+	opts   Options
+	conn   harness.DirectConn
+	stderr io.Writer
+	log    *os.File
+	ln     net.Listener
 	// unlock lets the Crew's host lock go.
 	unlock func()
+
+	cmd *exec.Cmd
+	// agent is cmd's process as the record names it.
+	agent         proc
+	stdin, stdout *os.File
 
 	// done is closed by finish: Run returns.
 	done     chan struct{}
 	doneOnce sync.Once
-	// exited is closed when the agent's process has ended.
-	exited chan struct{}
+	// died is closed when the agent's process has ended, exited when all it
+	// left has too and its last words are in the log; readAll at the end of
+	// its stdout.
+	died, exited, readAll chan struct{}
+	// looks asks lookLoop for a look at what runs below the agent.
+	looks chan struct{}
+	// answers counts the requests being answered.
+	answers sync.WaitGroup
+
+	// looking is held through a look and guards reaped, after which there is
+	// no agent to look below, and running, which is written under mu too. It
+	// is taken before mu.
+	looking sync.Mutex
+	reaped  bool
+	running []proc
 
 	mu         sync.Mutex
 	state      State
@@ -149,11 +163,21 @@ type Host struct {
 	// closing refuses new messages; eof closes the agent's stdin once out
 	// is written.
 	closing, eof bool
+	// forced is why the agent did not end on its own, why how it ended.
+	forced, why string
+	// released: the lock is let go, and the Crew's files are the next
+	// host's to write.
+	released bool
 }
+
+// errWithdrawn is a launch that is not the Crew's any more.
+var errWithdrawn = errors.New("crewhost: the crew was stopped, or launched anew, before this host held it")
 
 // Start takes the Crew's host lock, starts the agent and says the launch's
 // first message, then what an earlier host of the Crew could not hand over.
-// A Crew another host holds is ErrHeld.
+// A Crew another host holds is ErrHeld. The launch must still be the one in
+// the Crew's directory: End withdraws it, so a host that was slow to start
+// does not open an agent on a Crew that was stopped meanwhile.
 func Start(opts Options) (*Host, error) {
 	if err := opts.Launch.valid(); err != nil {
 		return nil, err
@@ -165,7 +189,11 @@ func Start(opts Options) (*Host, error) {
 	if err != nil {
 		return nil, err
 	}
-	unlock, err := takeLock(opts.CrewDir)
+	self, err := thisProc()
+	if err != nil {
+		return nil, fmt.Errorf("crewhost: %w", err)
+	}
+	unlock, err := takeLock(opts.CrewDir, lockHolder{proc: self, Version: ProtocolVersion})
 	if err != nil {
 		return nil, err
 	}
@@ -177,53 +205,60 @@ func Start(opts Options) (*Host, error) {
 	return h, nil
 }
 
-// start is Start under the lock.
-func start(opts Options, direct harness.DirectLaunch, unlock func()) (*Host, error) {
-	left, err := readMessages(opts.CrewDir)
-	if err != nil {
+// start is Start under the lock. The socket comes first: a stop that finds
+// the lock held finds somebody to ask.
+func start(opts Options, direct harness.DirectLaunch, unlock func()) (_ *Host, err error) {
+	if err := launchStands(opts.CrewDir, opts.Launch); err != nil {
 		return nil, err
 	}
-	if _, err := endLeftover(opts.CrewDir); err != nil {
-		return nil, err
-	}
-	env := launchEnv(opts.Env, opts.Launch, direct.Env)
-	program, err := lookProgram(opts.Launch.Program, env)
-	if err != nil {
-		return nil, err
-	}
-	log, err := os.OpenFile(filepath.Join(opts.CrewDir, LogName), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		return nil, err
+	if opts.Stderr == nil {
+		opts.Stderr = io.Discard
 	}
 	h := &Host{
-		opts: opts, conn: direct.Conn, log: log, unlock: unlock, taken: left.Taken,
-		done: make(chan struct{}), exited: make(chan struct{}), outReady: make(chan struct{}, 1),
+		opts: opts, conn: direct.Conn, unlock: unlock, stderr: &sharedWriter{w: opts.Stderr},
+		done: make(chan struct{}), died: make(chan struct{}), exited: make(chan struct{}), readAll: make(chan struct{}),
+		looks: make(chan struct{}, 1), outReady: make(chan struct{}, 1),
 	}
-	h.cmd = exec.Command(program, direct.Args...)
-	h.cmd.Dir, h.cmd.Env, h.cmd.Stderr = opts.Launch.Dir, env, opts.Stderr
-	stdin, err := h.cmd.StdinPipe()
-	if err != nil {
-		log.Close()
+	if h.ln, err = listen(SocketPath(opts.CrewDir)); err != nil {
 		return nil, err
 	}
-	stdout, err := h.cmd.StdoutPipe()
-	if err != nil {
-		log.Close()
+	defer func() {
+		if err != nil {
+			_ = h.ln.Close()
+			if h.log != nil {
+				_ = h.log.Close()
+			}
+		}
+	}()
+	if h.log, err = openLog(opts.CrewDir); err != nil {
 		return nil, err
 	}
-	if err := platform.StartNewGroup(h.cmd); err != nil {
-		log.Close()
-		return nil, fmt.Errorf("crewhost: start %s: %w", program, err)
+	left, err := h.readMessages()
+	if err != nil {
+		return nil, err
+	}
+	h.taken = left.Taken
+	ended, err := endLeftover(opts.CrewDir)
+	if err != nil {
+		return nil, err
+	}
+	if ended.any {
+		h.logf("ended what an earlier host had left running")
+	}
+	env := launchEnv(opts.Env, opts.Launch, direct.Env)
+	program, err := lookProgram(opts.Launch.Program, opts.Launch.Dir, env)
+	if err != nil {
+		return nil, err
+	}
+	if err := h.startAgent(program, direct.Args, env); err != nil {
+		return nil, err
 	}
 	now := time.Now()
-	h.state = State{Version: ProtocolVersion, PID: os.Getpid(), AgentPID: h.cmd.Process.Pid, Status: StatusStarting, Since: now, LastLineAt: now}
-	if err := writeAgentRecord(opts.CrewDir, h.cmd.Process.Pid); err != nil {
-		// Without the record a crashed host's agent could outlive it
-		// unseen, but this one runs: say so and go on.
-		fmt.Fprintln(opts.Stderr, "crewhost: record the agent's pid:", err)
+	h.state = State{Version: ProtocolVersion, PID: os.Getpid(), AgentPID: h.agent.PID, Status: StatusStarting, Since: now, LastLineAt: now}
+	h.logf("pid %d holds %s, pid %d", os.Getpid(), program, h.agent.PID)
+	if len(direct.Omitted) > 0 {
+		h.logf("the agent runs without what its data channel cannot carry: %s", strings.Join(direct.Omitted, ", "))
 	}
-	go h.writeLoop(stdin)
-	go h.readLoop(stdout)
 
 	h.mu.Lock()
 	h.send(h.conn.Open())
@@ -233,37 +268,84 @@ func start(opts Options, direct harness.DirectLaunch, unlock func()) (*Host, err
 		h.give(m)
 	}
 	h.mu.Unlock()
+	go h.writeLoop()
+	go h.readLoop()
+	go h.lookLoop()
+	go h.reap()
 	return h, nil
 }
+
+// launchStands reports whether l is still the launch in crewDir.
+func launchStands(crewDir string, l Launch) error {
+	now, err := ReadLaunch(crewDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return errWithdrawn
+	}
+	if err != nil {
+		return err
+	}
+	a, errA := json.Marshal(now)
+	b, errB := json.Marshal(l)
+	if err := errors.Join(errA, errB); err != nil {
+		return err
+	}
+	if string(a) != string(b) {
+		return errWithdrawn
+	}
+	return nil
+}
+
+// answerWait is how long a host that ends waits for the answers it still
+// owes: every stop is told how it went.
+const answerWait = 5 * time.Second
 
 // Run serves the socket until the agent ends or a stop ended it, then lets
 // the Crew's host lock go.
 func (h *Host) Run(ctx context.Context) error {
-	defer h.unlock()
-	ln, err := listen(SocketPath(h.opts.CrewDir))
-	if err != nil {
-		h.Stop(0)
-		return err
-	}
-	defer ln.Close()
-	go h.serve(ln)
+	defer h.release()
+	h.answers.Add(1)
+	go h.serve(h.ln)
+	why := ""
 	select {
-	case <-h.done:
 	case <-h.exited:
-		// A stop's caller is still to be answered; its finish follows.
-		h.mu.Lock()
-		closing := h.closing
-		h.mu.Unlock()
-		if closing {
-			select {
-			case <-h.done:
-			case <-time.After(killWait):
-			}
-		}
+	case <-h.done:
 	case <-ctx.Done():
+		why = "it was told to end; "
 		h.Stop(killWait)
 	}
+	_ = h.ln.Close()
+	answered := make(chan struct{})
+	go func() {
+		h.answers.Wait()
+		close(answered)
+	}()
+	closed(answered, answerWait)
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.why == "" {
+		h.why = "it still runs"
+	}
+	if h.forced != "" {
+		h.why += "; " + h.forced
+	}
+	h.logf("ends: %sthe agent's end: %s", why, h.why)
 	return nil
+}
+
+// release lets the lock go. After it, nothing of this host writes the
+// Crew's files, even when an agent that would not die outlives it.
+func (h *Host) release() {
+	h.mu.Lock()
+	h.released = true
+	h.mu.Unlock()
+	h.unlock()
+}
+
+// logf writes a line to the host's own output.
+func (h *Host) logf(format string, args ...any) {
+	fmt.Fprintf(h.stderr, "%s mate crew host %s %s: %s\n",
+		time.Now().UTC().Format(time.RFC3339), h.opts.Launch.Project, h.opts.Launch.Crew, fmt.Sprintf(format, args...))
 }
 
 func (h *Host) finish() { h.doneOnce.Do(func() { close(h.done) }) }
@@ -298,7 +380,7 @@ func (h *Host) Say(id, text string, wait time.Duration) (Delivery, error) {
 	}
 	m := h.waiting(id)
 	if m == nil {
-		if h.closing || h.gone(0) {
+		if h.closing || h.released {
 			h.mu.Unlock()
 			return "", errors.New("the agent is stopping")
 		}
@@ -315,14 +397,16 @@ func (h *Host) Say(id, text string, wait time.Duration) (Delivery, error) {
 	defer timer.Stop()
 	select {
 	case <-m.done:
-		if m.refused != "" {
-			return "", errors.New("the agent refused the message: " + m.refused)
-		}
-		return Took, nil
 	case <-h.exited:
 	case <-timer.C:
 	}
-	return Kept, nil
+	if !closed(m.done, 0) {
+		return Kept, nil
+	}
+	if m.refused != "" {
+		return "", errors.New("the agent refused the message: " + m.refused)
+	}
+	return Took, nil
 }
 
 // Interrupt ends the running turn.
@@ -334,55 +418,66 @@ func (h *Host) Interrupt() bool {
 	return len(lines) > 0
 }
 
-// Stop ends the agent: its turn is interrupted, its stdin closed once the
-// turn has ended, and an agent still there after wait has its process group
-// signalled. forced says why it did not exit on its own.
+// Stop ends the agent and all it runs: its turn is interrupted, its stdin
+// closed once the turn has ended, and an agent still there after wait is
+// signalled. forced says why it did not exit on its own. Any number may run
+// at once, and each is told how it went; the least patient sets the pace.
 func (h *Host) Stop(wait time.Duration) (forced string) {
+	h.mu.Lock()
+	first := !h.closing
+	h.closing = true
+	h.mu.Unlock()
+	// What runs now must be gone at the end, whoever the interrupted turn or
+	// the agent's own exit leaves it to.
+	h.look()
 	deadline := time.Now().Add(wait)
 	h.mu.Lock()
-	if !h.closing {
-		h.closing = true
+	if first {
 		h.send(h.conn.Interrupt())
 	}
-	for h.turning && time.Now().Before(deadline) {
-		h.mu.Unlock()
-		if h.gone(20 * time.Millisecond) {
-			return ""
+	h.mu.Unlock()
+	// A message given but not taken yet starts a turn even after stdin has
+	// closed, so it is waited for as the turn is, and interrupted (apply).
+	// The last quarter is the agent's to exit in.
+	for quiet := time.Now().Add(wait * 3 / 4); h.busy() && time.Now().Before(quiet); {
+		if h.dead(20 * time.Millisecond) {
+			break
 		}
-		h.mu.Lock()
 	}
+	h.mu.Lock()
 	h.eof = true
 	h.wakeWriter()
 	h.mu.Unlock()
-	if h.gone(time.Until(deadline)) {
-		return ""
-	}
-	for _, s := range []struct {
-		sig  syscall.Signal
-		name string
-	}{{syscall.SIGTERM, "SIGTERM"}, {syscall.SIGKILL, "SIGKILL"}} {
-		_ = platform.SignalGroup(h.cmd.Process.Pid, s.sig)
-		forced = fmt.Sprintf("the agent did not exit within %s; sent %s", wait, s.name)
-		if h.gone(killWait) {
-			return forced
+
+	if !h.dead(time.Until(deadline)) {
+		for _, s := range []struct {
+			sig  syscall.Signal
+			name string
+		}{{syscall.SIGTERM, "SIGTERM"}, {syscall.SIGKILL, "SIGKILL"}} {
+			h.signal(s.sig)
+			h.mu.Lock()
+			h.forced = fmt.Sprintf("the agent did not exit within %s; sent %s", wait, s.name)
+			h.mu.Unlock()
+			if h.dead(killWait) {
+				break
+			}
 		}
 	}
-	return forced + ", and it still runs"
+	// reap ends what it left.
+	ended := h.gone(4 * killWait)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !ended {
+		return strings.TrimPrefix(h.forced+", and it still runs", ", ")
+	}
+	return h.forced
 }
 
-// gone waits up to wait for the agent's process to have ended.
-func (h *Host) gone(wait time.Duration) bool {
-	select {
-	case <-h.exited:
-		return true
-	default:
-	}
-	select {
-	case <-h.exited:
-		return true
-	case <-time.After(wait):
-		return false
-	}
+// busy is whether a turn runs or a message is on its way to start one.
+func (h *Host) busy() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.turning || len(h.unsent) > 0
 }
 
 // give queues m for the agent; the caller holds mu.
@@ -418,7 +513,7 @@ func (h *Host) settle(id, refused string) {
 			h.state.Briefed = h.state.Briefed || m.first
 		}
 		if err := h.keep(h.unsent); err != nil {
-			fmt.Fprintln(h.opts.Stderr, "crewhost: keep the messages:", err)
+			h.logf("keep the messages: %v", err)
 		}
 		close(m.done)
 		return
@@ -439,64 +534,6 @@ func (h *Host) wakeWriter() {
 	case h.outReady <- struct{}{}:
 	default:
 	}
-}
-
-// writeLoop writes the agent's stdin, apart from every lock: an agent that
-// does not read must not stop its host from reading it. Closing stdin is
-// how an agent is told to exit.
-func (h *Host) writeLoop(stdin io.WriteCloser) {
-	defer stdin.Close()
-	for {
-		h.mu.Lock()
-		lines, eof := h.out, h.eof
-		h.out = nil
-		h.mu.Unlock()
-		for _, line := range lines {
-			if _, err := stdin.Write(append(line[:len(line):len(line)], '\n')); err != nil {
-				return
-			}
-		}
-		if len(lines) > 0 {
-			continue
-		}
-		if eof {
-			return
-		}
-		select {
-		case <-h.outReady:
-		case <-h.exited:
-			return
-		}
-	}
-}
-
-// readLoop reads the agent's stdout to its end, then reaps it.
-func (h *Host) readLoop(stdout io.Reader) {
-	r := bufio.NewReaderSize(stdout, 64<<10)
-	for {
-		line, err := r.ReadBytes('\n')
-		if line = bytes.TrimSpace(line); len(line) > 0 {
-			h.read(line)
-		}
-		if err != nil {
-			break
-		}
-	}
-	err := h.cmd.Wait()
-	// What the agent left running in its group goes with it, as closing a
-	// pane would have done.
-	_ = platform.SignalGroup(h.cmd.Process.Pid, syscall.SIGTERM)
-	why := "code 0"
-	if err != nil {
-		why = err.Error()
-	}
-	h.mu.Lock()
-	h.record(Item{At: time.Now(), Kind: ItemExit, Text: why, Failed: err != nil && !h.closing})
-	_ = h.log.Close()
-	h.log = nil
-	h.mu.Unlock()
-	removeAgentRecord(h.opts.CrewDir)
-	close(h.exited)
 }
 
 func (h *Host) read(line []byte) {
@@ -525,8 +562,13 @@ func (h *Host) apply(now time.Time, e harness.DirectEvent) {
 	case harness.DirectTurn:
 		h.turning = true
 		h.state.Need, h.state.NeedText, h.state.Refused, h.state.Failed = "", "", "", ""
+		h.wantLook()
+		if h.closing {
+			h.send(h.conn.Interrupt())
+		}
 	case harness.DirectStep:
 		h.steps = append(h.steps, e.Call)
+		h.wantLook()
 	case harness.DirectStepEnd:
 		for i, c := range h.steps {
 			if c.ID == e.Result.ID {
@@ -544,6 +586,7 @@ func (h *Host) apply(now time.Time, e harness.DirectEvent) {
 		}
 	case harness.DirectBackground:
 		h.background = e.Count
+		h.wantLook()
 	case harness.DirectNeeds:
 		// A question was already answered for the captain, who is not
 		// there: the turn goes on, and the Crew reports what it needs.
@@ -586,13 +629,16 @@ func (h *Host) record(it Item) {
 		_, err = h.log.Write(append(line, '\n'))
 	}
 	if err != nil {
-		fmt.Fprintln(h.opts.Stderr, "crewhost: write the log:", err)
+		h.logf("write the log: %v", err)
 	}
 }
 
 // keep writes MessagesName for the next host, with unsent as what the agent
 // has not taken; mu is held.
 func (h *Host) keep(unsent []*message) error {
+	if h.released {
+		return errors.New("the host has let the crew go")
+	}
 	box := messages{Unsent: []*message{}, Taken: h.taken}
 	for _, m := range unsent {
 		if !m.first {
@@ -602,18 +648,27 @@ func (h *Host) keep(unsent []*message) error {
 	return writeJSON(filepath.Join(h.opts.CrewDir, MessagesName), box)
 }
 
-func readMessages(crewDir string) (messages, error) {
-	var box messages
-	data, err := os.ReadFile(filepath.Join(crewDir, MessagesName))
+// readMessages is what the last host left. A file that does not parse was
+// damaged from outside: it is set aside for a person to read, since a Crew
+// that never starts again loses more than it.
+func (h *Host) readMessages() (messages, error) {
+	path := filepath.Join(h.opts.CrewDir, MessagesName)
+	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return box, nil
+		return messages{}, nil
 	}
 	if err != nil {
-		return box, err
+		return messages{}, err
 	}
+	var box messages
 	if err := json.Unmarshal(data, &box); err != nil {
-		return box, fmt.Errorf("crewhost: %s: %w", MessagesName, err)
+		if rerr := os.Rename(path, path+".bad"); rerr != nil {
+			return messages{}, fmt.Errorf("crewhost: %s: %w", MessagesName, errors.Join(err, rerr))
+		}
+		h.logf("%s could not be read (%v); it is now %s.bad, and a message in it was not given", MessagesName, err, MessagesName)
+		return messages{}, nil
 	}
+	box.Unsent = slices.DeleteFunc(box.Unsent, func(m *message) bool { return m == nil || m.ID == "" || slices.Contains(box.Taken, m.ID) })
 	return box, nil
 }
 

@@ -40,9 +40,11 @@ const (
 )
 
 type request struct {
-	Op   string `json:"op"`
-	ID   string `json:"id,omitempty"`
-	Text string `json:"text,omitempty"`
+	Op string `json:"op"`
+	// Version is the client's ProtocolVersion.
+	Version int    `json:"version"`
+	ID      string `json:"id,omitempty"`
+	Text    string `json:"text,omitempty"`
 	// WaitMS bounds a say's wait for the agent to take the message, and a
 	// stop's for the agent to exit on its own.
 	WaitMS int64 `json:"wait_ms,omitempty"`
@@ -60,14 +62,24 @@ type response struct {
 	Forced string `json:"forced,omitempty"`
 }
 
-// serve answers ln until it is closed.
+// serve answers ln until it is closed. The caller has counted it in answers.
 func (h *Host) serve(ln net.Listener) {
+	defer h.answers.Done()
 	for {
 		conn, err := ln.Accept()
-		if err != nil {
+		if errors.Is(err, net.ErrClosed) {
 			return
 		}
+		if err != nil {
+			// Out of descriptors, or a client that hung up first: a host that
+			// stopped listening for that could only be killed.
+			h.logf("accept: %v", err)
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
+		h.answers.Add(1)
 		go func() {
+			defer h.answers.Done()
 			defer conn.Close()
 			var req request
 			_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
@@ -75,7 +87,9 @@ func (h *Host) serve(ln net.Listener) {
 				_ = json.NewEncoder(conn).Encode(response{Error: err.Error()})
 				return
 			}
-			_ = json.NewEncoder(conn).Encode(h.answer(req))
+			resp := h.answer(req)
+			_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			_ = json.NewEncoder(conn).Encode(resp)
 			if req.Op == opStop {
 				h.finish()
 			}
@@ -85,6 +99,9 @@ func (h *Host) serve(ln net.Listener) {
 
 func (h *Host) answer(req request) response {
 	wait := time.Duration(req.WaitMS) * time.Millisecond
+	if (req.Op == opSay || req.Op == opInterrupt) && req.Version != ProtocolVersion {
+		return response{Error: otherVersion(ProtocolVersion, req.Version)}
+	}
 	switch req.Op {
 	case opState:
 		s := h.State()
@@ -102,6 +119,12 @@ func (h *Host) answer(req request) response {
 		return response{OK: true, Forced: h.Stop(wait)}
 	}
 	return response{Error: fmt.Sprintf("unknown op %q", req.Op)}
+}
+
+// otherVersion is the refusal of two versions to talk of anything but the
+// host's state and its stop.
+func otherVersion(host, client int) string {
+	return fmt.Sprintf("the crew's host speaks version %d of its protocol and this mate version %d: its state can be read and it can be stopped, nothing else; relaunch the crew to run it on this mate", host, client)
 }
 
 // listen binds the socket at path for its owner alone. The host lock says
@@ -160,6 +183,7 @@ func (c Client) do(ctx context.Context, req request) (response, error) {
 		_ = conn.SetDeadline(deadline)
 	}
 	defer context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })()
+	req.Version = ProtocolVersion
 	if err := json.NewEncoder(conn).Encode(req); err != nil {
 		return response{}, fmt.Errorf("crew host: %s: %w", req.Op, err)
 	}
@@ -185,18 +209,34 @@ func (c Client) State(ctx context.Context) (State, error) {
 	return *resp.State, nil
 }
 
+// speaks refuses a host of another version, before it is asked for what may
+// mean something else to it.
+func (c Client) speaks(ctx context.Context) error {
+	s, err := c.State(ctx)
+	if err == nil && s.Version != ProtocolVersion {
+		err = &RefusedError{Reason: otherVersion(s.Version, ProtocolVersion)}
+	}
+	return err
+}
+
 // Say gives the agent a message and waits up to wait for it to be taken. id
 // is a UUID (NewID) that stays the message's own. A *RefusedError kept
 // nothing. Any other error says nothing about the message: say it again
 // under the same id, to whichever host answers by then, and the agent gets
 // it once.
 func (c Client) Say(ctx context.Context, id, text string, wait time.Duration) (Delivery, error) {
+	if err := c.speaks(ctx); err != nil {
+		return "", err
+	}
 	resp, err := c.do(ctx, request{Op: opSay, ID: id, Text: text, WaitMS: wait.Milliseconds()})
 	return resp.Delivery, err
 }
 
 // Interrupt ends the running turn; it reports whether there was one.
 func (c Client) Interrupt(ctx context.Context) (bool, error) {
+	if err := c.speaks(ctx); err != nil {
+		return false, err
+	}
 	resp, err := c.do(ctx, request{Op: opInterrupt})
 	return resp.Interrupted, err
 }
@@ -205,8 +245,9 @@ func (c Client) Interrupt(ctx context.Context) (bool, error) {
 // own; forced says why it did not. End is the stop that also deals with a
 // host that does not answer.
 func (c Client) Stop(ctx context.Context, wait time.Duration) (forced string, err error) {
-	// Room for the signals that follow an agent that stays.
-	c.Timeout = 3*killWait + 5*time.Second
+	// Room for the signals that follow an agent that stays, and for those to
+	// what it leaves.
+	c.Timeout = 6*killWait + 5*time.Second
 	resp, err := c.do(ctx, request{Op: opStop, WaitMS: wait.Milliseconds()})
 	return resp.Forced, err
 }

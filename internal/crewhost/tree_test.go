@@ -1,0 +1,86 @@
+package crewhost
+
+import (
+	"os"
+	"slices"
+	"testing"
+	"time"
+)
+
+func TestFamilyIsWhatRunsBelowAndBesideTheKnown(t *testing.T) {
+	t.Parallel()
+	then := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	self := os.Getpid()
+	at := func(pid, ppid, pgid int) proc { return proc{PID: pid, ppid: ppid, pgid: pgid, Started: then} }
+	const base = 1 << 22 // above any real pid, this process's own too
+	agent, shell := base+100, base+200
+	all := procs{}
+	for _, p := range []proc{
+		at(1, 0, 1), at(self, 1, self),
+		at(agent, self, agent), at(agent+1, agent, agent), // the agent and a child in its group
+		at(shell, agent, shell), at(shell+1, shell, shell), // a shell in a group of its own
+		at(shell+2, 1, shell),    // its command, left to init
+		at(base+300, 1, 300),     // a stranger
+		at(base+400, self, self), // another child of the host
+	} {
+		all[p.PID] = p
+	}
+	pidsOf := func(known ...proc) (out []int) {
+		for _, p := range all.family(known) {
+			out = append(out, p.PID)
+		}
+		return out
+	}
+	if got, want := pidsOf(at(agent, 0, 0)), []int{agent, agent + 1, shell, shell + 1, shell + 2}; !slices.Equal(got, want) {
+		t.Errorf("family of the agent = %v, want %v", got, want)
+	}
+	// Known by an earlier look, the agent gone.
+	if got, want := pidsOf(at(shell+1, 0, 0)), []int{shell, shell + 1, shell + 2}; !slices.Equal(got, want) {
+		t.Errorf("family of a command = %v, want %v", got, want)
+	}
+	other := at(agent, 0, 0)
+	other.Started = then.Add(-time.Minute)
+	if got := pidsOf(other, at(base+999, 0, 0)); got != nil {
+		t.Errorf("family of a pid that started at another time = %v, want none", got)
+	}
+	// This process may run below the agent: `mate crew stop` typed by it.
+	if got := pidsOf(all[self]); got != nil {
+		t.Errorf("family of this process = %v", got)
+	}
+	if got := all.orphans(agent); got != nil {
+		t.Errorf("orphans of a leader that runs = %v", got)
+	}
+	delete(all, shell)
+	if got := all.orphans(shell); len(got) != 2 {
+		t.Errorf("orphans = %v, want the two the shell left", got)
+	}
+}
+
+// The start is the same whatever the language and the time zone of whoever
+// asks: the next host may be started from another shell.
+func TestAStartDoesNotDependOnTheReader(t *testing.T) {
+	t.Setenv("TZ", "Asia/Ho_Chi_Minh")
+	t.Setenv("LC_ALL", "vi_VN.UTF-8")
+	a, err := thisProc()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TZ", "America/New_York")
+	b, err := thisProc()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !a.Started.Equal(b.Started) || time.Since(a.Started) < 0 || time.Since(a.Started) > time.Hour {
+		t.Errorf("this process started at %v and %v", a.Started, b.Started)
+	}
+}
+
+func TestAFailedLookIsNotAnEmptyOne(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	if err := os.WriteFile(os.Getenv("PATH")+"/ps", []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := listProcs(); err == nil {
+		t.Errorf("listProcs = %v with a ps that prints nothing", got)
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nguyenngocanh94/mate/internal/crewhost"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
@@ -90,6 +91,7 @@ func (c cli) commands() []command {
 		{names: []string{"--version", "-V"}, summary: "print the version", run: cmdVersion},
 		{names: []string{"hook"}, summary: "the Claude Code hooks of a Mate's pane", run: withStdin(c.cmdHook), internal: true},
 		{names: []string{"pane"}, summary: "the program the console's columns run", run: cmdPane, internal: true},
+		{names: []string{crewhost.PrintEnvArg}, summary: "a login shell's environment, for a crew's host", run: cmdPrintEnv, internal: true},
 	}
 }
 
