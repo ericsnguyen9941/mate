@@ -374,9 +374,48 @@ func (r hostRunner) live(ctx context.Context, project, crew string, _ map[string
 	return alive, nil
 }
 
+// untakenLines are the lines a direct crew's agent never took, for whoever
+// ends the crew: they go with it.
+func untakenLines(w *store.Workspace, project, crew string) []string {
+	lines, err := crewhost.Unsent(w.CrewDir(project, crew))
+	if err != nil {
+		lines = append(lines, "(what its host kept cannot be read: "+oneLineErr(err)+")")
+	}
+	return lines
+}
+
+// haltDirectCrew ends what is left of a direct crew that lost its agent, or
+// has none. running is true, and nothing done, when somebody has started it
+// meanwhile. The task stays open, so what its host keeps is not dropped; the
+// lines are returned for whoever may never start it again.
+func haltDirectCrew(ctx context.Context, w *store.Workspace, project, crew string) (untaken []string, running bool, err error) {
+	unlock, err := w.LockCrewStop(ctx, project, crew)
+	if err != nil {
+		return nil, false, err
+	}
+	defer unlock()
+	meta, err := w.ReadCrewMeta(project, crew)
+	if err != nil {
+		return nil, false, err
+	}
+	if store.CrewRecorded(meta) {
+		if running, err = (hostRunner{w: w}).live(ctx, project, crew, meta); running || err != nil {
+			return nil, running, err
+		}
+	}
+	if _, err := crewhost.End(ctx, w.CrewDir(project, crew), crewStopWait); err != nil {
+		return nil, false, err
+	}
+	if store.CrewRecorded(meta) {
+		if err := w.WriteCrewMeta(project, crew, haltedCrewMeta(meta)); err != nil {
+			return nil, false, err
+		}
+	}
+	return untakenLines(w, project, crew), false, nil
+}
+
 // closeCrewHost ends what a host of the crew left, if any, and drops the
-// messages its agent never took: the crew is over, or its id is about to be
-// another crew's.
+// messages its agent never took: the id is about to be another crew's.
 func closeCrewHost(ctx context.Context, w *store.Workspace, project, crew string) error {
 	crewDir := w.CrewDir(project, crew)
 	if _, err := crewhost.End(ctx, crewDir, crewStopWait); err != nil {

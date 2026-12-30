@@ -41,11 +41,14 @@ func RemoveProjectStow(w *store.Workspace, deps Deps, caller string, stderr io.W
 type StoppedAgent struct {
 	// Crew is the crew id, empty for the Mate.
 	Crew string
-	// Stop is what the stop established. It is zero for an agent Herdr did
-	// not list, which needed no stop beyond clearing its run meta.
+	// Stop is what the stop established. For an agent Herdr did not list,
+	// or whose host was gone, which needed no stop beyond clearing its run
+	// meta, it is zero but for Untaken.
 	Stop StopResult
 	// Cleared is true for such an agent: only its run meta was cleared.
 	Cleared bool
+	// Direct is true for a crew that ran without a terminal.
+	Direct bool
 }
 
 // RemoveProjectResult is what RemoveProject did.
@@ -116,21 +119,30 @@ func RemoveProject(ctx context.Context, w *store.Workspace, deps Deps, project s
 		if crewstate.State(meta[MetaState]).Closed() {
 			continue
 		}
-		if !store.CrewRecorded(meta) && meta[store.MetaNode] == "" {
-			// A start of a halted crew that died may have left a host.
-			if err := closeCrewHost(ctx, w, project, id); err != nil {
-				fail("crew "+id, err)
-			}
+		recorded := store.CrewRecorded(meta)
+		if !recorded && meta[store.MetaNode] == "" && !store.CrewDirect(meta) {
 			continue
 		}
-		progress("stopping crew " + id)
-		// Herdr here knows nothing of a crew on a node: its stop asks there.
-		if meta[store.MetaNode] == "" && live.CrewGone(project, id, meta) {
-			// A dead host may have left its agent.
-			if err := closeCrewHost(ctx, w, project, id); err != nil {
+		if recorded || meta[store.MetaNode] != "" {
+			progress("stopping crew " + id)
+		}
+		switch {
+		case store.CrewDirect(meta) && (!recorded || live.CrewGone(project, id, meta)):
+			// A dead host may have left its agent, and so may a start of a
+			// halted crew that died.
+			untaken, running, err := haltDirectCrew(ctx, w, project, id)
+			if err != nil {
 				fail("crew "+id, err)
 				continue
 			}
+			if !running {
+				if recorded || len(untaken) > 0 {
+					out.Stopped = append(out.Stopped, StoppedAgent{Crew: id, Stop: StopResult{Untaken: untaken}, Cleared: true, Direct: true})
+				}
+				continue
+			}
+		// Herdr here knows nothing of a crew on a node: its stop asks there.
+		case meta[store.MetaNode] == "" && live.CrewGone(project, id, meta):
 			if err := w.WriteCrewMeta(project, id, clearCrewRunMeta(meta)); err != nil {
 				fail("crew "+id, err)
 				continue
@@ -143,7 +155,7 @@ func RemoveProject(ctx context.Context, w *store.Workspace, deps Deps, project s
 			fail("crew "+id, err)
 			continue
 		}
-		out.Stopped = append(out.Stopped, StoppedAgent{Crew: id, Stop: res})
+		out.Stopped = append(out.Stopped, StoppedAgent{Crew: id, Stop: res, Direct: store.CrewDirect(meta)})
 	}
 
 	mate, err := w.ReadMateMeta(project)

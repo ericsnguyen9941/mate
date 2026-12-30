@@ -578,20 +578,46 @@ func TestHaltDirectCrewKeepsWhatARelaunchNeeds(t *testing.T) {
 	})
 }
 
+// owe leaves the crew with a line its agent does not take.
+func (d *directCrews) owe(t *testing.T, text string) {
+	t.Helper()
+	d.Set(crewtest.Hold)
+	crewtest.Say(t, d.dir, "work on", crewhost.StatusWorking)
+	if _, err := crewhost.Dial(d.dir).Say(context.Background(), crewhost.NewID(), text, 0); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A stop whose teardown fails has ended the agent and not the crew.
+func TestStopDirectCrewWhoseWorktreeStaysKeepsItsMessages(t *testing.T) {
+	d := newDirectCrews(t)
+	worktree := d.spawn(t).Worktree
+	d.owe(t, "for later")
+	git(t, worktree, "worktree", "lock", worktree)
+	if _, err := spawn.StopCrew(context.Background(), d.w, d.deps, "shop", "k3", false); err == nil {
+		t.Fatal("a locked worktree was removed")
+	}
+	if meta := d.meta(t); store.CrewRecorded(meta) || meta[spawn.MetaState] != spawn.CrewStateSpawned {
+		t.Errorf("meta = %v; the core would start this crew again", meta)
+	}
+	git(t, worktree, "worktree", "unlock", worktree)
+	d.relaunch(t, spawn.RelaunchOptions{Resume: true})
+	crewtest.Eventually(t, "the agent has the line", func() bool { return d.told("for later") == 1 })
+}
+
 func TestStopDirectCrewEndsItsHostAndDropsItsMessages(t *testing.T) {
 	d := newDirectCrews(t)
 	d.spawn(t)
-	d.Set(crewtest.Hold)
-	crewtest.Say(t, d.dir, "work on", crewhost.StatusWorking)
-	if _, err := crewhost.Dial(d.dir).Say(context.Background(), crewhost.NewID(), "too late", 0); err != nil {
-		t.Fatal(err)
-	}
+	d.owe(t, "too late")
 	res, err := spawn.StopCrew(context.Background(), d.w, d.deps, "shop", "k3", false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if res.AlreadyGone || !res.Confirmed || res.State != spawn.CrewStateFinished || !res.WorktreeRemoved || res.SessionID != session(1) {
 		t.Errorf("result = %+v", res)
+	}
+	if !slices.Equal(res.Untaken, []string{"too late"}) || !strings.Contains(res.CrewLine("shop", "k3"), `1 line(s) its agent never took: "too late"`) {
+		t.Errorf("untaken = %q: %s", res.Untaken, res.CrewLine("shop", "k3"))
 	}
 	meta := d.meta(t)
 	if d.alive(t) || store.CrewRecorded(meta) || !store.CrewDirect(meta) || meta["pid"] != "" || meta["socket"] != "" {
@@ -640,9 +666,6 @@ func TestRemoveProjectEndsItsDirectCrews(t *testing.T) {
 		if d.alive(t) {
 			t.Error("a host still runs")
 		}
-		if _, err := os.Stat(filepath.Join(d.dir, crewhost.MessagesName)); !os.IsNotExist(err) {
-			t.Errorf("messages.json is left: %v", err)
-		}
 		return res
 	}
 	t.Run("running", func(t *testing.T) {
@@ -655,8 +678,49 @@ func TestRemoveProjectEndsItsDirectCrews(t *testing.T) {
 	t.Run("host dead, work not landed", func(t *testing.T) {
 		d := newDirectCrews(t)
 		commitInWorktree(t, d.spawn(t).Worktree, "a.txt", "a")
+		d.owe(t, "for later")
 		d.Kill(d.dir)
-		if res := remove(t, d); len(res.Stopped) != 1 || !res.Stopped[0].Cleared {
+		if res := remove(t, d); len(res.Stopped) != 1 || !res.Stopped[0].Cleared || !slices.Equal(res.Stopped[0].Stop.Untaken, []string{"for later"}) {
+			t.Errorf("stopped = %+v", res.Stopped)
+		}
+		if meta := d.meta(t); store.CrewRecorded(meta) || meta[spawn.MetaState] != spawn.CrewStateSpawned {
+			t.Errorf("meta = %v", meta)
+		}
+		// The crew is still open, and so is what it was promised.
+		if owed, err := crewhost.Unsent(d.dir); err != nil || !slices.Equal(owed, []string{"for later"}) {
+			t.Errorf("owed = %q, %v", owed, err)
+		}
+	})
+	t.Run("in the middle of a relaunch", func(t *testing.T) {
+		d := newDirectCrews(t)
+		d.spawn(t)
+		d.Kill(d.dir)
+		begun, goOn, over := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+		d.OnStart(func(string) { close(begun); <-goOn })
+		go func() {
+			_, err := spawn.RelaunchCrew(context.Background(), d.w, d.deps, "shop", "k3", "", spawn.RelaunchOptions{Resume: true})
+			over <- err
+		}()
+		<-begun
+		proceed := sync.OnceFunc(func() { close(goOn) })
+		res, err := spawn.RemoveProject(context.Background(), d.w, d.deps, "shop", spawn.RemoveProjectOptions{
+			Progress: func(string) { proceed() }, // the crew's host was dead when it looked
+		})
+		if rerr := <-over; rerr != nil {
+			t.Errorf("RelaunchCrew: %v", rerr)
+		}
+		if err != nil || !res.Removed || d.alive(t) || len(res.Stopped) != 1 || res.Stopped[0].Cleared {
+			t.Errorf("RemoveProject = %+v, %v; alive %v", res, err, d.alive(t))
+		}
+	})
+	t.Run("halted with a line owed", func(t *testing.T) {
+		d := newDirectCrews(t)
+		d.spawn(t)
+		d.owe(t, "for later")
+		if _, err := spawn.HaltCrew(context.Background(), d.w, d.deps, "shop", "k3"); err != nil {
+			t.Fatal(err)
+		}
+		if res := remove(t, d); len(res.Stopped) != 1 || !slices.Equal(res.Stopped[0].Stop.Untaken, []string{"for later"}) {
 			t.Errorf("stopped = %+v", res.Stopped)
 		}
 	})

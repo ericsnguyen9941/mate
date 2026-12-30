@@ -3,6 +3,7 @@ package spawn
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -89,6 +90,22 @@ type StopResult struct {
 	// state: the stop changed nothing, and Teardown and State are the ones
 	// recorded by the stop (or merge) that closed it.
 	AlreadyClosed bool
+	// Untaken are the lines a direct crew's agent never took. Whoever sent
+	// one was told that the crew's host keeps it.
+	Untaken []string
+}
+
+// UntakenNote says what Untaken holds, for the end of a one-line report,
+// empty when there is nothing.
+func (res StopResult) UntakenNote() string {
+	if len(res.Untaken) == 0 {
+		return ""
+	}
+	quoted := make([]string, len(res.Untaken))
+	for i, line := range res.Untaken {
+		quoted[i] = strconv.Quote(line)
+	}
+	return fmt.Sprintf("; %d line(s) its agent never took: %s", len(quoted), strings.Join(quoted, ", "))
 }
 
 // CrewLine is the one line a crew's stop prints, in the console and in the
@@ -117,10 +134,10 @@ func (res StopResult) CrewLine(project, crew string) string {
 	switch res.Teardown {
 	case TeardownClean:
 		return fmt.Sprintf("%s/%s: agent %s (%s), tab %s; worktree%s and branch removed (%s was already landed in default); state %s%s",
-			project, crew, agent, stopped, tab, orphan, res.Branch, res.State, res.Cleanup.Note())
+			project, crew, agent, stopped, tab, orphan, res.Branch, res.State, res.Cleanup.Note()+res.UntakenNote())
 	case TeardownDiscarded:
 		return fmt.Sprintf("%s/%s: agent %s (%s), tab %s; worktree%s and branch removed with --discard (%d commit(s) ahead, %d dirty file(s) discarded); state %s%s",
-			project, crew, agent, stopped, tab, orphan, res.Ahead, res.DirtyFiles, res.State, res.Cleanup.Note())
+			project, crew, agent, stopped, tab, orphan, res.Ahead, res.DirtyFiles, res.State, res.Cleanup.Note()+res.UntakenNote())
 	default:
 		return fmt.Sprintf("%s/%s: agent %s (%s), tab %s; worktree and branch kept; state %s",
 			project, crew, agent, stopped, tab, res.State)

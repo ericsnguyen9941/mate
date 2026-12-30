@@ -247,9 +247,12 @@ func (h thisMachine) stop(ctx context.Context, project, crew string, meta map[st
 		out.AlreadyGone, out.Forced, out.Confirmed = !stopped.live, stopped.forced, stopped.confirmed
 		out.TabClosed = true
 		if store.CrewDirect(meta) {
-			// What its agent never took is not for a later crew of this id.
-			if err := crewhost.Forget(w.CrewDir(project, crew)); err != nil {
-				return StopResult{}, err
+			out.Untaken = untakenLines(w, project, crew)
+			// Should the teardown fail, the crew is one that was halted: with
+			// an agent on record it would be one whose host died, and the
+			// core would start it again.
+			if err := w.WriteCrewMeta(project, crew, haltedCrewMeta(meta)); err != nil {
+				return out, err
 			}
 		}
 		stoppedMeta = clearCrewRunMeta(meta)
@@ -315,7 +318,17 @@ func (h thisMachine) stop(ctx context.Context, project, crew string, meta map[st
 		stoppedMeta[crewstate.MetaVerdict] = verdict
 	}
 	out.Teardown, out.State = teardown, state
-	return out, writeCrewTeardownMeta(w, project, crew, stoppedMeta, deps.now(), teardown, state)
+	if err := writeCrewTeardownMeta(w, project, crew, stoppedMeta, deps.now(), teardown, state); err != nil {
+		return out, err
+	}
+	if store.CrewDirect(meta) {
+		// What its agent never took is not for a later crew of this id. Not
+		// earlier: a teardown that fails leaves a crew to relaunch.
+		if err := crewhost.Forget(w.CrewDir(project, crew)); err != nil {
+			return out, fmt.Errorf("crew %s/%s is closed, but what its host kept is not cleared: %w", project, crew, err)
+		}
+	}
+	return out, nil
 }
 
 // ReviewerVerdict is the Verdict a reviewer crew delivered, or "" for a

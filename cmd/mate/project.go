@@ -173,6 +173,8 @@ func projectRemove(ctx context.Context, w *store.Workspace, deps spawn.Deps, nam
 // stoppedAgentLine is the one line a removal prints per agent it stopped.
 func stoppedAgentLine(project string, s spawn.StoppedAgent) string {
 	switch {
+	case s.Cleared && s.Direct:
+		return fmt.Sprintf("%s/%s: no agent ran; run meta cleared%s", project, s.Crew, s.Stop.UntakenNote())
 	case s.Cleared && s.Crew != "":
 		return fmt.Sprintf("%s/%s: not listed by Herdr; run meta cleared", project, s.Crew)
 	case s.Crew != "":

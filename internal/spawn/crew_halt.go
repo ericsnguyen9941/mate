@@ -63,6 +63,12 @@ func HaltCrew(ctx context.Context, w *store.Workspace, deps Deps, project, crew 
 	if err != nil {
 		return false, err
 	}
+	return stopped.live, w.WriteCrewMeta(project, crew, haltedCrewMeta(meta))
+}
+
+// haltedCrewMeta is meta of a crew whose agent was ended and whose task is
+// still open.
+func haltedCrewMeta(meta map[string]string) map[string]string {
 	next := make(map[string]string, len(meta))
 	for k, v := range meta {
 		next[k] = v
@@ -74,5 +80,5 @@ func HaltCrew(ctx context.Context, w *store.Workspace, deps Deps, project, crew 
 	delete(next, MetaTab)
 	delete(next, store.MetaCrewPID)
 	delete(next, store.MetaCrewSocket)
-	return stopped.live, w.WriteCrewMeta(project, crew, next)
+	return next
 }

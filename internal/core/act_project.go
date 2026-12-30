@@ -81,8 +81,14 @@ func (e *Engine) removeProject(ctx context.Context, req coreapi.ActionRequest) (
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Project %s removed: %d agent(s) stopped; its files stay on disk, `mate project add %s` brings it back",
-		req.Target, len(res.Stopped), req.Target), nil
+	line := fmt.Sprintf("Project %s removed: %d agent(s) stopped; its files stay on disk, `mate project add %s` brings it back",
+		req.Target, len(res.Stopped), req.Target)
+	for _, s := range res.Stopped {
+		if note := s.Stop.UntakenNote(); note != "" {
+			line += "\n" + req.Target + "/" + s.Crew + strings.TrimPrefix(note, ";")
+		}
+	}
+	return line, nil
 }
 
 // openNews is Enter on a news in the box (CON-86): it asks the Project's
