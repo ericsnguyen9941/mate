@@ -113,6 +113,10 @@ func (a Agy) Capabilities() harness.Capabilities {
 			Reason: "quota-axi 0.1.69 has an agy row, but it bounds Gemini and Claude/GPT models in separate scopes and none provider-wide, and mate folds only provider-wide scopes (CON-279)",
 		},
 		MCPConfig: harness.Cap[harness.MCPConfigurer]{Status: harness.CapUnsupported, Reason: mcpUnsupported},
+		Direct: harness.Cap[harness.DirectAgent]{
+			Status: harness.CapUnknown,
+			Reason: "its data channel is not driven yet (docs/plans/native-app-2026-12-30.md)",
+		},
 	}
 }
 

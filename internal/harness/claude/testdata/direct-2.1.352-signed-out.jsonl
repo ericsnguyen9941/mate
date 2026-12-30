@@ -1,0 +1,4 @@
+{"type": "system", "subtype": "init", "session_id": "b42ef4e5-564b-45bd-9721-d96316204699", "model": "claude-haiku-5-5"}
+{"type": "user", "uuid": "2ce56d16-1af5-49c1-ae22-4aaae96b8052", "isReplay": true, "parent_tool_use_id": null, "message": {"role": "user", "content": "hi"}}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Not logged in · Please run /login"}]}, "parent_tool_use_id": null, "error": "authentication_failed"}
+{"type": "result", "subtype": "success", "is_error": true, "result": "Not logged in · Please run /login", "api_error_status": null, "terminal_reason": "api_error", "duration_ms": 99, "session_id": "b42ef4e5-564b-45bd-9721-d96316204699"}

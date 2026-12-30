@@ -213,6 +213,9 @@ type Capabilities struct {
 	// carrying any is refused with ErrMCPUnsupported (RefuseMCPServers),
 	// and the Reason is what the dashboard shows as "harness unsupported".
 	MCPConfig Cap[MCPConfigurer]
+	// Direct is running a Crew without a terminal, over the harness's own
+	// data channel (direct.go). Without it a Crew runs in a Herdr pane.
+	Direct Cap[DirectAgent]
 }
 
 // MCPConfigurer is how a harness is given MCP servers: the configuration

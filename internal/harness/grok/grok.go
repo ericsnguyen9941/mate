@@ -117,6 +117,10 @@ func (g Grok) Capabilities() harness.Capabilities {
 			Reason: "quota-axi has no provider row for Grok; the account allowance is grok's own grok usage, which dispatch does not read",
 		},
 		MCPConfig: harness.Cap[harness.MCPConfigurer]{Status: harness.CapUnsupported, Reason: mcpUnsupported},
+		Direct: harness.Cap[harness.DirectAgent]{
+			Status: harness.CapUnknown,
+			Reason: "its data channel is not driven yet (docs/plans/native-app-2026-12-30.md)",
+		},
 	}
 }
 

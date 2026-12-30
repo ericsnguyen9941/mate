@@ -113,6 +113,10 @@ func (p Pi) Capabilities() harness.Capabilities {
 			Reason: "pi has no allowance of its own: it calls whichever provider the --model names (deepseek, openrouter, ...), so no quota-axi row follows from the harness",
 		},
 		MCPConfig: harness.Cap[harness.MCPConfigurer]{Status: harness.CapVerified, Impl: piMCP{}, Evidence: harness.Evidence{Version: "pi 1.0.4", Measured: "2026-10-13", Proof: "docs/evidence/codex-pi-mcp-2026-10-13.md"}},
+		Direct: harness.Cap[harness.DirectAgent]{
+			Status: harness.CapUnknown,
+			Reason: "its data channel is not driven yet (docs/plans/native-app-2026-12-30.md)",
+		},
 	}
 }
 

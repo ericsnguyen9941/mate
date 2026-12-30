@@ -142,6 +142,15 @@ func (c Claude) Capabilities() harness.Capabilities {
 				Proof:    "live TestLiveClaudeMCPProbe and TestLiveClaudeMateLaunchMCP, stdio servers through claude -p only: under the Mate's flags a --mcp-config stdio server's tool was listed and called, fresh and on --resume, and no global server leaked; an http server, its OAuth login and the interactive pane are not measured (the Linear pilot, docs/evidence/linear-pilot-2026-10-12.md)",
 			},
 		},
+		Direct: harness.Cap[harness.DirectAgent]{
+			Status: harness.CapVerified,
+			Impl:   claudeDirect{},
+			Evidence: harness.Evidence{
+				Version:  "claude-code 2.1.352",
+				Measured: "2026-12-30 (docs/research/agent-data-channel-2026-12-30.md)",
+				Proof:    "a Crew's own flags over pipes: brief, CLAUDE.md, a project skill, hook and MCP server loaded, a message joined a running turn, an interrupt ended it and its command, background work woke the agent, the session survived /compact and --resume; internal/harness/claude/testdata/direct-2.1.352.jsonl",
+			},
+		},
 	}
 }
 
