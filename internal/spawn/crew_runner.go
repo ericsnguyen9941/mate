@@ -38,6 +38,8 @@ type crewStart struct {
 	prep   harness.Prepared
 	launch harness.LaunchSpec
 	prompt string
+	// conversation is the one the agent will be in (conversation).
+	conversation string
 }
 
 // crewStarted is what a start established.

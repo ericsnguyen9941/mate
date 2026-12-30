@@ -599,6 +599,7 @@ func spawnInWorktree(ctx context.Context, w *store.Workspace, deps Deps, saga *c
 	if err != nil {
 		return CrewResult{}, err
 	}
+	start := crewStart{plan: plan, prep: prep, launch: launch, prompt: BriefPrompt(briefPath)}
 	var startedAt time.Time
 	if place != nil {
 		// Recorded before anything runs, for a mate that dies while it waits
@@ -608,13 +609,14 @@ func spawnInWorktree(ctx context.Context, w *store.Workspace, deps Deps, saga *c
 			return CrewResult{}, err
 		}
 		startedAt = deps.now()
+		start.conversation = conversation(startedAt.Format(time.RFC3339), 1)
 		meta := spawnMeta(plan, relWorktree, prep.SessionID, startedAt, startedAt)
 		maps.Copy(meta, place)
 		if err := w.WriteCrewMeta(plan.project, plan.crew, meta); err != nil {
 			return CrewResult{}, err
 		}
 	}
-	started, err := startCrewAgent(ctx, w, runner, crewStart{plan: plan, prep: prep, launch: launch, prompt: BriefPrompt(briefPath)})
+	started, err := startCrewAgent(ctx, w, runner, start)
 	if err != nil {
 		return CrewResult{}, err
 	}

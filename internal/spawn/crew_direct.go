@@ -192,6 +192,8 @@ func (r hostRunner) launch(s crewStart) (crewhost.Launch, error) {
 		Dir:      s.plan.worktree,
 		UnsetEnv: s.launch.UnsetEnv(),
 		Prompt:   s.prompt,
+
+		Conversation: s.conversation,
 	}
 	for _, v := range append(crewPaneEnv(s.plan, runtime.SessionHandle{}, r.w.CrewStatus(s.plan.project, s.plan.crew)), pinned...) {
 		if v.Key != config.EnvRuntimeSessionID { // there is no Herdr session

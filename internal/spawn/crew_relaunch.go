@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nguyenngocanh94/mate/internal/brief"
+	"github.com/nguyenngocanh94/mate/internal/crewhost"
 	"github.com/nguyenngocanh94/mate/internal/crewstate"
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/observability"
@@ -280,7 +281,78 @@ func (h thisMachine) relaunch(ctx context.Context, project, crew, note string, m
 		return RelaunchResult{}, err
 	}
 
+	// record is the crew's meta with an agent that runs where run says.
+	// Everything that said where the old agent ran is replaced; the task,
+	// branch, worktree and repo are kept. `state=spawned` is not an override
+	// (mvp.md section 4b): the crew's own last status verb, or an open
+	// incident, still decides what the console shows.
+	record := func(run map[string]string, sessionID string, launchedAt time.Time) map[string]string {
+		next := make(map[string]string, len(meta)+4)
+		for k, v := range meta {
+			next[k] = v
+		}
+		for _, key := range runnerMetaKeys {
+			delete(next, key)
+		}
+		maps.Copy(next, run)
+		next[MetaSessionID] = sessionID
+		next[MetaTranscript] = ""
+		next[MetaLaunchedAt] = launchedAt.Format(time.RFC3339)
+		next[MetaState] = CrewStateSpawned
+		if strings.TrimSpace(next[MetaStartedAt]) == "" {
+			next[MetaStartedAt] = deps.now().Format(time.RFC3339)
+		}
+		delete(next, MetaResumed)
+		delete(next, MetaResumedFrom)
+		if decision.Resume {
+			next[MetaResumed] = "true"
+			next[MetaResumedFrom] = decision.SessionID
+		}
+		next[MetaSessions] = strconv.Itoa(ordinal)
+		if !decision.Resume {
+			// A new conversation: a hand-back written before this byte belongs
+			// to the session that is gone, and the crew is not resting on it.
+			next[MetaSessionStatusOffset] = strconv.FormatInt(statusSize(w.CrewStatus(project, crew)), 10)
+		}
+		delete(next, MetaStoppedAt)
+		delete(next, MetaTeardown)
+		delete(next, MetaFailedReason)
+		return next
+	}
+
 	// 3. The new agent.
+	place, err := runner.place(plan)
+	if err != nil {
+		return RelaunchResult{}, err
+	}
+	var untaken []string
+	if store.CrewDirect(meta) {
+		// Read now: the launch to come replaces it.
+		if untaken, err = untakenInputs(w, project, crew, ordinal+1, inputPath); err != nil {
+			runnerNote = strings.TrimPrefix(runnerNote+"; may have missed the first line of its last start: "+oneLineErr(err), "; ")
+		}
+	}
+	start := func(prompt string) (crewStarted, error) {
+		s := crewStart{plan: plan, prep: prep, launch: launch, prompt: withInputs(prompt, untaken), conversation: conversation(meta[MetaStartedAt], ordinal)}
+		if place != nil {
+			// As a spawn does: a mate that dies while it waits leaves the
+			// record of the conversation that its agent is in.
+			session := prep.SessionID
+			if session == "" {
+				session = decision.SessionID
+			}
+			if err := w.WriteCrewMeta(project, crew, record(place, session, deps.now())); err != nil {
+				return crewStarted{}, err
+			}
+		}
+		started, err := startCrewAgent(ctx, w, runner, s)
+		if err != nil && place != nil {
+			if werr := w.WriteCrewMeta(project, crew, meta); werr != nil {
+				err = errors.Join(err, werr)
+			}
+		}
+		return started, err
+	}
 	prompt := RelaunchPrompt(briefPath, note)
 	if decision.Note != "" {
 		prompt = resumeLostPrompt(briefPath, note, decision.Note)
@@ -288,7 +360,7 @@ func (h thisMachine) relaunch(ctx context.Context, project, crew, note string, m
 	if opt.Fresh != nil {
 		prompt = FreshSessionPrompt(inputPath, ordinal, note)
 	}
-	started, err := startCrewAgent(ctx, w, runner, crewStart{plan: plan, prep: prep, launch: launch, prompt: prompt})
+	started, err := start(prompt)
 	if err != nil {
 		var nowhere *noPlaceError
 		if !decision.Resume || ctx.Err() != nil || errors.As(err, &nowhere) {
@@ -308,9 +380,10 @@ func (h thisMachine) relaunch(ctx context.Context, project, crew, note string, m
 		if launch, err = buildCrewLaunchSpec(ctx, plan, prep); err != nil {
 			return RelaunchResult{}, err
 		}
-		prompt = resumeLostPrompt(briefPath, note, decision.Note)
-		started, err = startCrewAgent(ctx, w, runner, crewStart{plan: plan, prep: prep, launch: launch, prompt: prompt})
-		if err != nil {
+		if store.CrewDirect(meta) {
+			ordinal++ // its host tells one conversation from the next by it
+		}
+		if started, err = start(resumeLostPrompt(briefPath, note, decision.Note)); err != nil {
 			return RelaunchResult{}, err
 		}
 	}
@@ -341,41 +414,8 @@ func (h thisMachine) relaunch(ctx context.Context, project, crew, note string, m
 	result.Repo, result.Branch, result.Worktree, result.BriefPath = repoCfg.Name, meta[MetaBranch], worktree, briefPath
 	result.Ordinal, result.InputPath = ordinal, inputPath
 
-	// 4. The meta, written last. Everything that said where the old agent
-	// ran is replaced; the task, branch, worktree and repo are kept. `state=spawned`
-	// is not an override (mvp.md section 4b): the crew's own last status
-	// verb, or an open incident, still decides what the console shows.
-	next := make(map[string]string, len(meta)+4)
-	for k, v := range meta {
-		next[k] = v
-	}
-	for _, key := range runnerMetaKeys {
-		delete(next, key)
-	}
-	maps.Copy(next, started.meta)
-	next[MetaSessionID] = result.SessionID
-	next[MetaTranscript] = ""
-	next[MetaLaunchedAt] = result.launchedAt.Format(time.RFC3339)
-	next[MetaState] = CrewStateSpawned
-	if strings.TrimSpace(next[MetaStartedAt]) == "" {
-		next[MetaStartedAt] = deps.now().Format(time.RFC3339)
-	}
-	delete(next, MetaResumed)
-	delete(next, MetaResumedFrom)
-	if result.Resumed {
-		next[MetaResumed] = "true"
-		next[MetaResumedFrom] = result.ResumedFrom
-	}
-	next[MetaSessions] = strconv.Itoa(ordinal)
-	if !result.Resumed {
-		// A new conversation: a hand-back written before this byte belongs
-		// to the session that is gone, and the crew is not resting on it.
-		next[MetaSessionStatusOffset] = strconv.FormatInt(statusSize(w.CrewStatus(project, crew)), 10)
-	}
-	delete(next, MetaStoppedAt)
-	delete(next, MetaTeardown)
-	delete(next, MetaFailedReason)
-	if err := w.WriteCrewMeta(project, crew, next); err != nil {
+	// 4. The meta, written last.
+	if err := w.WriteCrewMeta(project, crew, record(started.meta, result.SessionID, result.launchedAt)); err != nil {
 		return RelaunchResult{}, err
 	}
 	return result, nil
@@ -467,6 +507,34 @@ func crewResumeDecision(deps Deps, plan crewPlan, meta map[string]string, opt Re
 		return resumeDecision{Note: fmt.Sprintf("the crew's meta records no %s session to resume; started a fresh session instead", plan.kind)}
 	}
 	return checkResume(plan.profile, decision)
+}
+
+// untakenInputs are the inputs of fresh sessions, up to session last, that
+// the first line of the crew's last start named and no agent took: what
+// opened such a session is written nowhere else. A line lost again names
+// them again. The input of the start to come, current, is not one.
+func untakenInputs(w *store.Workspace, project, crew string, last int, current string) ([]string, error) {
+	prompt, err := crewhost.UntakenPrompt(w.CrewDir(project, crew))
+	if err != nil || prompt == "" {
+		return nil, err
+	}
+	var out []string
+	for n := 2; n <= last; n++ {
+		path := w.CrewSessionInput(project, crew, n)
+		if _, err := os.Stat(path); err == nil && path != current && strings.Contains(prompt, path) {
+			out = append(out, path)
+		}
+	}
+	return out, nil
+}
+
+// withInputs points a first line at inputs as well.
+func withInputs(prompt string, inputs []string) string {
+	if len(inputs) == 0 {
+		return prompt
+	}
+	return fmt.Sprintf("%s Read and follow %s too: no session of yours has seen it. Start now.",
+		strings.TrimSuffix(prompt, " Start now."), strings.Join(inputs, " and "))
 }
 
 func withKey(meta map[string]string, key, value string) map[string]string {

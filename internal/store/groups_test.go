@@ -277,6 +277,7 @@ var methodGroups = []methodGroup{
 			"TryMateMaintenance",
 			"TryMateLock",
 			"WithCrewSend",
+			"WithCrewSay",
 		},
 	},
 	{

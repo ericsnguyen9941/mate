@@ -2,6 +2,7 @@ package spawn_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -301,6 +302,68 @@ func TestRelaunchDirectCrewFindsASessionTheMetaLacks(t *testing.T) {
 	}
 }
 
+// The log's end no longer says which session opened, once an agent has worked
+// for a while. The id the core kept in the meta does (KeepCrewSession).
+func TestRelaunchDirectCrewGoesOnWithASessionTheLogNoLongerNames(t *testing.T) {
+	d := newDirectCrews(t)
+	d.spawn(t)
+	if err := d.w.UpdateCrewMeta("shop", "k3", map[string]string{spawn.MetaSessionID: ""}); err != nil {
+		t.Fatal(err)
+	}
+	if err := spawn.KeepCrewSession(context.Background(), d.w, "shop", "k3"); err != nil {
+		t.Fatal(err)
+	}
+	d.Kill(d.dir)
+	log := filepath.Join(d.dir, crewhost.LogName)
+	line, err := json.Marshal(crewhost.Item{At: time.Now(), Kind: string(harness.DirectSaid), Text: strings.Repeat("much work ", 100)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(log, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(strings.Repeat(string(line)+"\n", 1000)); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if res := d.relaunch(t, spawn.RelaunchOptions{Resume: true}); !res.Resumed || res.SessionID != session(1) {
+		t.Errorf("result = %+v", res)
+	}
+	if want := []string{session(1), session(1) + " resumed"}; !slices.Equal(d.Ran(), want) {
+		t.Errorf("agents ran as %q, want %q", d.Ran(), want)
+	}
+}
+
+// The input of a fresh session that no agent read is named again by each
+// start until one does: the Mate's message is nowhere else.
+func TestRelaunchDirectCrewStillNamesAnInputNoAgentRead(t *testing.T) {
+	d := newDirectCrews(t)
+	d.spawn(t)
+	d.Set(crewtest.Deaf)
+	patient := d.deps.CrewHostTimeout
+	d.deps.CrewHostTimeout = 2 * time.Second
+	res := d.relaunch(t, spawn.RelaunchOptions{Fresh: &spawn.FreshSession{Message: "fix the header"}})
+	if res.BriefDelivered || res.InputPath == "" {
+		t.Fatalf("the deaf agent read it: %+v", res)
+	}
+	d.Kill(d.dir)
+	d.relaunch(t, spawn.RelaunchOptions{Resume: true})
+	d.Kill(d.dir)
+	d.Unset(crewtest.Deaf)
+	d.deps.CrewHostTimeout = patient
+	d.relaunch(t, spawn.RelaunchOptions{Resume: true})
+	last := func() string { told := d.Told(); return told[len(told)-1] }
+	if !strings.Contains(last(), res.InputPath) || !strings.Contains(last(), d.w.CrewBrief("shop", "k3")) {
+		t.Errorf("told %q, which does not name %s", last(), res.InputPath)
+	}
+	// Read, it is the session's own and not named again.
+	d.relaunch(t, spawn.RelaunchOptions{Resume: true})
+	if strings.Contains(last(), res.InputPath) {
+		t.Errorf("told again: %q", last())
+	}
+}
+
 // A conversation that is gone shows as a host that ends. The crew gets one
 // fresh session and is told.
 func TestRelaunchDirectCrewGoesFreshWhenTheSessionIsGone(t *testing.T) {
@@ -313,6 +376,49 @@ func TestRelaunchDirectCrewGoesFreshWhenTheSessionIsGone(t *testing.T) {
 	}
 	if told := d.Told(); !strings.Contains(told[len(told)-1], "your earlier conversation is not available") {
 		t.Errorf("told = %q", told)
+	}
+	if n := d.meta(t)[spawn.MetaSessions]; res.Ordinal != 2 || n != "2" {
+		t.Errorf("session %d, meta says %s; it is the second", res.Ordinal, n)
+	}
+}
+
+// What the last host left is no reason to keep a crew down.
+func TestRelaunchDirectCrewOverDamagedMessages(t *testing.T) {
+	d := newDirectCrews(t)
+	d.spawn(t)
+	d.Kill(d.dir)
+	if err := os.WriteFile(filepath.Join(d.dir, crewhost.MessagesName), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if res := d.relaunch(t, spawn.RelaunchOptions{Resume: true}); !res.Resumed || !strings.Contains(res.RunnerNote, "may have missed the first line of its last start") {
+		t.Errorf("result = %+v", res)
+	}
+}
+
+// A failed spawn holds the crew until it has taken everything back: the core
+// would start an agent in the worktree that is being removed.
+func TestAFailedSpawnHoldsTheCrewUntilItIsRecordedAsOne(t *testing.T) {
+	d := newDirectCrews(t)
+	d.Set(crewtest.NoStart)
+	next := make(chan map[string]string, 1)
+	d.OnStart(func(string) {
+		if held, err := d.w.CrewStopping("shop", "k3"); err != nil || !held {
+			t.Errorf("held = %v, %v", held, err)
+		}
+		go func() {
+			var meta map[string]string
+			if unlock, err := d.w.LockCrewStop(context.Background(), "shop", "k3"); err == nil {
+				meta, _ = d.w.ReadCrewMeta("shop", "k3")
+				unlock()
+			}
+			next <- meta
+		}()
+	})
+	if _, err := d.trySpawn(claude.KindClaude); err == nil {
+		t.Fatal("the agent did not start and the spawn did not fail")
+	}
+	if meta := <-next; meta[spawn.MetaState] != spawn.CrewStateFailed || meta[spawn.MetaAgent] != "" {
+		t.Errorf("whoever came next found %v", meta)
 	}
 }
 
@@ -402,11 +508,10 @@ func TestAStartEndsTheHostAnInterruptedOneLeft(t *testing.T) {
 	})
 }
 
-// killedInASpawn spawns k3 with a mate that dies while it waits for the
-// agent to take the brief. The host lives on.
-func killedInASpawn(t *testing.T) *directCrews {
+// killedWaiting runs start as a mate that dies while it waits for the agent
+// to take its first line. The host lives on.
+func (d *directCrews) killedWaiting(t *testing.T, start func(spawn.Deps)) {
 	t.Helper()
-	d := newDirectCrews(t)
 	d.Set(crewtest.Deaf)
 	deps := d.deps
 	died := false
@@ -421,15 +526,44 @@ func killedInASpawn(t *testing.T) *directCrews {
 	over := make(chan struct{})
 	go func() {
 		defer close(over)
-		_, _ = spawn.SpawnCrew(context.Background(), d.w, deps, spawn.SpawnCrewRequest{
-			Project: "shop", Crew: "k3", Harness: claude.KindClaude, BriefText: brieftest.Ship("work")})
+		start(deps)
 	}()
 	<-over
 	if !died || !d.alive(t) {
-		t.Fatal("the spawn was not cut short with its host alive")
+		t.Fatal("the start was not cut short with its host alive")
 	}
 	d.Unset(crewtest.Deaf)
+}
+
+func killedInASpawn(t *testing.T) *directCrews {
+	t.Helper()
+	d := newDirectCrews(t)
+	d.killedWaiting(t, func(deps spawn.Deps) {
+		_, _ = spawn.SpawnCrew(context.Background(), d.w, deps, spawn.SpawnCrewRequest{
+			Project: "shop", Crew: "k3", Harness: claude.KindClaude, BriefText: brieftest.Ship("work")})
+	})
 	return d
+}
+
+// So does one that is killed in a relaunch: what runs is the session that it
+// opened, not the one before.
+func TestACrewWhoseRelaunchWasKilledIsRecordedInItsNewSession(t *testing.T) {
+	ctx := context.Background()
+	d := newDirectCrews(t)
+	d.spawn(t)
+	d.killedWaiting(t, func(deps spawn.Deps) {
+		_, _ = spawn.RelaunchCrew(ctx, d.w, deps, "shop", "k3", "")
+	})
+	if err := spawn.KeepCrewSession(ctx, d.w, "shop", "k3"); err != nil {
+		t.Fatal(err)
+	}
+	if meta := d.meta(t); meta[spawn.MetaSessionID] != session(2) || meta[spawn.MetaSessions] != "2" || meta["pid"] != strconv.Itoa(d.state(t).PID) {
+		t.Errorf("meta = %v", meta)
+	}
+	d.Kill(d.dir)
+	if res := d.relaunch(t, spawn.RelaunchOptions{Resume: true}); res.SessionID != session(2) || res.Ordinal != 2 {
+		t.Errorf("result = %+v", res)
+	}
 }
 
 // A mate that is killed in the middle of a spawn leaves a crew that is on

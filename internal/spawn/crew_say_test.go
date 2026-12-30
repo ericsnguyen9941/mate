@@ -36,7 +36,7 @@ func (d *directCrews) sent(t *testing.T) []string {
 }
 
 func (d *directCrews) attemptPath() string {
-	return filepath.Join(d.w.CrewsDir("shop"), "k3.send.json")
+	return filepath.Join(d.w.CrewsDir("shop"), "k3.say.json")
 }
 
 func (d *directCrews) noAttempt(t *testing.T) {
@@ -91,25 +91,32 @@ func TestSayToADirectCrew(t *testing.T) {
 	}
 }
 
-func TestSayAgainAfterALostAnswerIsGivenAndLoggedOnce(t *testing.T) {
-	d := newDirectCrews(t)
-	d.spawn(t)
-	crewtest.Say(t, d.dir, "work on", crewhost.StatusWorking)
-	d.Set(crewtest.Hold)
-	// The host has the line and the caller does not hear so.
+// lose says text to a crew that keeps it (crewtest.Hold), and loses the
+// answer.
+func (d *directCrews) lose(t *testing.T, text string) {
+	t.Helper()
+	before := d.state(t).Unsent
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
 		defer cancel()
 		client := crewhost.Dial(d.dir)
 		for deadline := time.Now().Add(crewtest.Patience); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-			if s, err := client.State(context.Background()); err == nil && s.Unsent > 0 {
+			if s, err := client.State(context.Background()); err == nil && s.Unsent > before {
 				return
 			}
 		}
 	}()
-	if _, err := d.say(ctx, "once"); err == nil || !strings.Contains(err.Error(), "send the same line again") {
+	if _, err := d.say(ctx, text); err == nil || !strings.Contains(err.Error(), "send the same line again") {
 		t.Fatalf("err = %v", err)
 	}
+}
+
+func TestSayAgainAfterALostAnswerIsGivenAndLoggedOnce(t *testing.T) {
+	d := newDirectCrews(t)
+	d.spawn(t)
+	crewtest.Say(t, d.dir, "work on", crewhost.StatusWorking)
+	d.Set(crewtest.Hold)
+	d.lose(t, "once")
 	if got := d.sent(t); len(got) != 0 {
 		t.Fatalf("sent.log has %q of a line nobody knows was given", got)
 	}
@@ -138,6 +145,91 @@ func TestSayAgainAfterALostAnswerIsGivenAndLoggedOnce(t *testing.T) {
 	if said, err = d.say(context.Background(), "once"); err != nil || said.Again || d.told("once") != 2 || len(d.sent(t)) != 2 {
 		t.Errorf("on purpose: %+v, %v; told = %q", said, err, d.Told())
 	}
+}
+
+// Between a lost answer and the retry the error asks for, the crew may have
+// lost its host and its conversation, and others may have spoken to it.
+func TestARetryIsKnownWhateverHappenedSince(t *testing.T) {
+	d := newDirectCrews(t)
+	d.spawn(t)
+	crewtest.Say(t, d.dir, "work on", crewhost.StatusWorking)
+	d.Set(crewtest.Hold)
+	d.lose(t, "add the index")
+	if _, err := spawn.SayToCrew(context.Background(), d.w, "shop", "k3", spawn.CrewLine{Text: "captain here", Prefix: "app: ", Source: store.SourceApp}); err != nil {
+		t.Fatal(err)
+	}
+	if said, err := d.say(context.Background(), "add the index"); err != nil || !said.Again || said.Delivery != crewhost.Kept {
+		t.Fatalf("another line later: %+v, %v", said, err)
+	}
+	d.lose(t, "and the footer")
+	d.relaunch(t, spawn.RelaunchOptions{})
+	crewtest.Eventually(t, "the next session has both", func() bool { return d.told("add the index") == 1 && d.told("and the footer") == 1 })
+	if said, err := d.say(context.Background(), "and the footer"); err != nil || !said.Again || said.Delivery != crewhost.Took {
+		t.Fatalf("a session later: %+v, %v", said, err)
+	}
+	d.noAttempt(t)
+	if d.told("add the index") != 1 || d.told("and the footer") != 1 || !slices.Equal(d.sent(t), []string{"add the index", "and the footer"}) {
+		t.Errorf("told = %q, sent.log = %q", d.Told(), d.sent(t))
+	}
+}
+
+// What an agent took and then forgot with its conversation, the next one is
+// told.
+func TestARetryIsGivenToAConversationThatLacksTheLine(t *testing.T) {
+	for name, next := range map[string]func(*testing.T, *directCrews){
+		"fresh": func(t *testing.T, d *directCrews) { d.relaunch(t, spawn.RelaunchOptions{}) },
+		"not found": func(t *testing.T, d *directCrews) {
+			d.Set(crewtest.NoResume)
+			d.relaunch(t, spawn.RelaunchOptions{Resume: true})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := newDirectCrews(t)
+			d.spawn(t)
+			crewtest.Say(t, d.dir, "work on", crewhost.StatusWorking)
+			d.Set(crewtest.Hold)
+			d.lose(t, "add the index")
+			d.relaunch(t, spawn.RelaunchOptions{Resume: true})
+			crewtest.Eventually(t, "the session has it", func() bool { return d.told("add the index") == 1 })
+			next(t, d)
+			if said, err := d.say(context.Background(), "add the index"); err != nil || said.Again || d.told("add the index") != 2 {
+				t.Fatalf("%+v, %v; told = %q", said, err, d.Told())
+			}
+			d.noAttempt(t)
+		})
+	}
+}
+
+func TestTheSameWordsLongAfterALostAnswerAreMeant(t *testing.T) {
+	d := newDirectCrews(t)
+	d.spawn(t)
+	crewtest.Say(t, d.dir, "work on", crewhost.StatusWorking)
+	d.Set(crewtest.Hold)
+	d.lose(t, "continue")
+	if err := d.w.WithCrewSay("shop", "k3", func(open []store.CrewSayAttempt, save func([]store.CrewSayAttempt) error) error {
+		open[0].At = time.Now().Add(-11 * time.Minute)
+		return save(open)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Kept is kept, however long ago.
+	said, err := d.say(context.Background(), "continue")
+	if err != nil || !said.Again || said.Delivery != crewhost.Kept {
+		t.Fatalf("while it is kept: %+v, %v", said, err)
+	}
+	d.lose(t, "go on")
+	d.relaunch(t, spawn.RelaunchOptions{Resume: true})
+	crewtest.Eventually(t, "the agent has it", func() bool { return d.told("go on") == 1 })
+	if err := d.w.WithCrewSay("shop", "k3", func(open []store.CrewSayAttempt, save func([]store.CrewSayAttempt) error) error {
+		open[0].At = time.Now().Add(-11 * time.Minute)
+		return save(open)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if said, err = d.say(context.Background(), "go on"); err != nil || said.Again || d.told("go on") != 2 {
+		t.Fatalf("%+v, %v; told = %q", said, err, d.Told())
+	}
+	d.noAttempt(t)
 }
 
 func TestSayToADirectCrewThatCannotHear(t *testing.T) {

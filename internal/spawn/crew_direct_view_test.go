@@ -88,7 +88,9 @@ func serveRefusingHost(t *testing.T, crewDir string, refused crewhost.RefusedMes
 func TestALineTheAgentRefusedIsOfferedAgainUnderItsOwnID(t *testing.T) {
 	d := newDirectCrews(t)
 	id := crewhost.NewID()
-	host := serveRefusingHost(t, d.dir, crewhost.RefusedMessage{ID: id, Text: "use blue", Why: "not signed\nin"})
+	// The state cuts a long message short.
+	refused := "use blue" + strings.Repeat(" and more blue", 40)
+	host := serveRefusingHost(t, d.dir, crewhost.RefusedMessage{ID: id, Text: "use blue", Sum: crewhost.Sum(refused), Why: "not signed\nin"})
 	if err := d.w.WriteCrewMeta("shop", "k3", map[string]string{
 		"runner": "direct", spawn.MetaAgent: "crew-k3", "pid": strconv.Itoa(os.Getpid()), spawn.MetaHarness: "claude", spawn.MetaSessions: "1",
 	}); err != nil {
@@ -103,7 +105,7 @@ func TestALineTheAgentRefusedIsOfferedAgainUnderItsOwnID(t *testing.T) {
 			t.Errorf("peek lacks %q:\n%s", want, text)
 		}
 	}
-	for _, text := range []string{"use blue", "use red"} {
+	for _, text := range []string{refused, "use blue"} {
 		if _, err := spawn.SayToCrew(context.Background(), d.w, "shop", "k3", spawn.CrewLine{Text: text, Source: store.SourceMate}); err != nil {
 			t.Fatal(err)
 		}

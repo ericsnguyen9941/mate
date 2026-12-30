@@ -155,7 +155,7 @@ func ChangeOf(path string) (Change, bool) {
 		}
 	case rest[2] == crewsDirName && len(rest) == 4:
 		// A crew id has no dot (names.CrewPattern): `<c>.meta`,
-		// `<c>.status`, `<c>.send.json`, `<c>.prwatch`.
+		// `<c>.status`, `<c>.send.json`, `<c>.say.json`, `<c>.prwatch`.
 		crew, ext, _ := strings.Cut(name, ".")
 		c.Crew = crew
 		switch ext {

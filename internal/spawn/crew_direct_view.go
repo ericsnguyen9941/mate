@@ -17,8 +17,9 @@ import (
 const CrewHostSource = "host"
 
 // CrewHostState asks a direct crew's host how its agent is. alive is false
-// when no host runs, and s is then empty. An error says nothing about the
-// host.
+// when no host runs, and s is then empty. An error says nothing about how
+// the agent is; alive beside one is a host that has the crew and does not
+// answer.
 func CrewHostState(ctx context.Context, w *store.Workspace, project, crew string) (s crewhost.State, alive bool, err error) {
 	client := crewhost.Dial(w.CrewDir(project, crew))
 	client.Timeout = hostPingTimeout
