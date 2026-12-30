@@ -356,6 +356,46 @@ func TestStopInterruptsATurnThatIsOnItsWay(t *testing.T) {
 	}
 }
 
+// A stop with messages waiting for the turn to end: none is taken only to be
+// cut off, and the next host gives each once.
+func TestStopLeavesWaitingMessagesToTheNextHost(t *testing.T) {
+	t.Parallel()
+	c := newCrew(t)
+	h := c.hold(nil, "work", "holds")
+	eventually(t, "the turn runs", func() bool { return h.State().Status == StatusWorking })
+	ids := []string{NewID(), NewID()}
+	for i, text := range []string{"one", "two"} {
+		if got, err := h.Say(ids[i], text, 0); err != nil || got != Kept {
+			t.Fatalf("Say = %q, %v, want kept", got, err)
+		}
+	}
+	within(t, "Stop", func() {
+		if forced := h.Stop(patience / 2); forced != "" {
+			t.Errorf("Stop forced: %s", forced)
+		}
+	})
+	<-h.ended
+	if got, want := c.told(), []string{"false work"}; !slices.Equal(got, want) {
+		t.Errorf("the stopped agent has %q, want %q", got, want)
+	}
+	if got, want := c.kept(), []string{"one", "two"}; !slices.Equal(got, want) {
+		t.Fatalf("on disk: %q, want %q", got, want)
+	}
+
+	h = c.hold(nil, "back", "holds")
+	for i, text := range []string{"one", "two"} {
+		if got, err := h.Say(ids[i], text, patience); err != nil || got != Took {
+			t.Errorf("Say %s again = %q, %v", text, got, err)
+		}
+	}
+	if got, want := c.told(), []string{"false work", "false back", "true one", "true two"}; !slices.Equal(got, want) {
+		t.Errorf("the agents have %q, want %q", got, want)
+	}
+	if got := c.kept(); len(got) != 0 {
+		t.Errorf("still on disk: %q", got)
+	}
+}
+
 func TestEveryStopIsAnswered(t *testing.T) {
 	t.Parallel()
 	c := newCrew(t)

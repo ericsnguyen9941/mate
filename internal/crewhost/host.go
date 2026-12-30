@@ -443,7 +443,7 @@ func (h *Host) Stop(wait time.Duration) (forced string) {
 	deadline := time.Now().Add(wait)
 	h.mu.Lock()
 	if first {
-		h.send(h.conn.Interrupt())
+		h.send(h.conn.Stop())
 	}
 	h.mu.Unlock()
 	// The last quarter is the agent's to exit in.
@@ -486,10 +486,12 @@ func (h *Host) Stop(wait time.Duration) (forced string) {
 const turnWait = time.Second
 
 // busy is whether a stop that began at began still has a turn to wait for.
-// A message given and not taken starts one even after stdin has closed, so
-// it is waited for too, and its turn interrupted (apply); but an agent that
-// has long opened its session and does not take it is not going to. One just
-// taken is about to start its turn, unless the resumed session had it.
+// A message on its way to the agent starts one even after stdin has closed,
+// when nothing can interrupt it any more, so it is waited for too. The conn
+// alone knows which are on their way and which it still keeps, and will
+// never give (DirectConn.Stop): an agent that has opened its session has
+// killWait to take one. One just taken is about to start its turn, unless
+// the resumed session had it.
 func (h *Host) busy(began time.Time) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -583,9 +585,6 @@ func (h *Host) apply(now time.Time, e harness.DirectEvent) {
 		h.turning, h.tookAt = true, time.Time{}
 		h.state.Need, h.state.NeedText, h.state.Refused, h.state.Failed = "", "", "", ""
 		h.wantLook()
-		if h.closing {
-			h.send(h.conn.Interrupt())
-		}
 	case harness.DirectStep:
 		h.steps = append(h.steps, e.Call)
 		h.wantLook()
