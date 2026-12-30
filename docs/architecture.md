@@ -457,8 +457,10 @@ same, and the spawn says why (`thisMachine.newRunner`,
 
 **Files**, in `projects/<p>/crews/<c>/`. A *stop* is any end of the agent
 (`crewhost.End`: `mate crew stop`, a budget's halt, a relaunch, a fresh
-session); a *close* is `mate crew stop` or the Project's removal, which also
-withdraws the messages (`crewhost.Forget`).
+session, the Project's removal); a *close* is `mate crew stop` once its
+teardown is done, or another Crew under the same id, which also withdraws the
+messages (`crewhost.Forget`). A stop that drops messages the agent never took
+prints them.
 
 | File | What it holds | After a stop | After a relaunch | After a close |
 | -- | -- | -- | -- | -- |
@@ -472,14 +474,18 @@ withdraws the messages (`crewhost.Forget`).
 
 **A line, exactly once.** `mate send`, `mate brief append|revise` and the
 engine's `reply` all go through `spawn.SayToCrew`. Under the Crew's send lock
-(`crews/<c>.send.json.lock`) it saves the attempt with an id in
-`crews/<c>.send.json`, then says the line to the host under that id. The host
+(`crews/<c>.say.json.lock`) it adds the attempt with an id to
+`crews/<c>.say.json`, then says the line to the host under that id. The host
 writes it into `messages.json` before the agent sees it, gives it to a working
 agent as to an idle one, and answers *taken*, or *kept* when the agent has
 not taken it within 3 s. Then one line goes into `sent.log` and the attempt is
-removed. An answer that was lost leaves the attempt: the same line sent again
-in the same conversation goes under the same id, which the host gives to the
-agent once and `sent.log` holds once. A host that died with messages untaken
+removed. An answer that was lost leaves the attempt, whatever is sent in
+between. The same line sent again asks the host first (`Client.Find`): one it
+still keeps, or that this conversation (`Launch.Conversation`) took within the
+last 10 minutes, goes under the old id, which the host gives to the agent once
+and `sent.log` holds once; any other is a new line. A fresh session, also one
+a failed resume fell back to, is another conversation and has taken nothing.
+A host that died with messages untaken
 leaves them to the next one, which offers them marked `Again`, and the
 harness's conn looks for each in the resumed session first. A line the agent
 turned down after it was kept stays in the host's state until it is sent
@@ -495,18 +501,22 @@ background task and has said nothing past the working limit, a line the agent
 refused after it was kept, and a host that does not answer.
 
 **One agent per Crew.** Two locks cover its life. `crews/<c>.stop.lock`
-(`store.Workspace.LockCrewStop`) is held by a stop, a halt and every relaunch
-of a direct Crew from before the old agent ends until the meta is right again:
-the observer and the watch do not call the Crew lost meanwhile. `host.lock` is
+(`store.Workspace.LockCrewStop`) is held by the spawn, a stop, a halt, every
+relaunch and the Project's removal of a direct Crew until the meta is right
+again: the observer and the watch do not call the Crew lost meanwhile. A
+command that is killed lets go of it, so the meta is right at every step: a
+start records the Crew before it starts a host (`crewRunner.place`), and a
+stop records that no agent runs before it tears down. `host.lock` is
 the host's own; `crewhost.End`, which every start goes through first, ends the
 host, takes the lock itself and under it ends whatever agent a killed host
 left, so a nil error proves both gone.
 
 **When the host dies**, the engine's watch finds it dead in two looks in a row
 under the same `pid` and starts it again on its session through
-`recovery.RestartCrewHost`, at most 3 times in 10 minutes and 6 in 2 hours per Crew; after that
-`mate core status`, the Crew's row and a notification say so, and it waits for
-a relaunch by hand. A start of the engine brings back a direct Crew whose host
+`recovery.RestartCrewHost`, at most 3 times in 10 minutes and 6 in 2 hours per
+Crew; after that `mate core status`, the Crew's row and a notification say so,
+and it waits for a relaunch by hand. A Crew whose last status line waits for
+somebody is told to go on waiting, not to start. A start of the engine brings back a direct Crew whose host
 is gone also when Herdr cannot be asked. Stopping the core sends the hosts
 nothing.
 
@@ -544,8 +554,9 @@ interfaces on the side of each reader, is planned in
 | `projects/<p>/sent.log` | `store` | outbox, `mate send`, hook, refresh, autopilot, the console | box, timeline |
 | `projects/<p>/incidents.log` | `store` | watch, outbox, timeline, `mate crew budget` | box |
 | `projects/<p>/crews/<c>.meta` | `store` | spawn, `mate crew …`, prwatch, autopilot | query, watch, timeline, recovery. `runner=direct` is a Crew on a host of its own, with that host's `pid` and `socket`; no `runner` is a Crew in Herdr |
-| `projects/<p>/crews/<c>.stop.lock` | `store` | a stop, a halt, a relaunch of a direct Crew (flock) | the observer and the watch over Crew hosts, which leave the Crew alone meanwhile |
-| `projects/<p>/crews/<c>.send.json`, `.send.json.lock` | `store` | `mate send` and what sends like it: the attempt whose end is not known yet | the next send to that Crew |
+| `projects/<p>/crews/<c>.stop.lock` | `store` | a stop, a halt; for a direct Crew also its spawn, a relaunch and the Project's removal (flock) | the observer and the watch over Crew hosts, which leave the Crew alone meanwhile |
+| `projects/<p>/crews/<c>.send.json`, `.send.json.lock` | `store` | `mate send` and what sends like it, to a Crew in a pane: the attempt whose end is not known yet | the next send to that Crew |
+| `projects/<p>/crews/<c>.say.json`, `.say.json.lock` | `store` | the same for a direct Crew (`spawn.SayToCrew`), any number of attempts | the same |
 | `projects/<p>/crews/<c>/host.launch.json`, `host.sock`, `host.lock`, `agent.json`, `messages.json`, `agent.jsonl`, `host.log` | `crewhost` | spawn (`host.launch.json`); the Crew host | `crewhost.Client` and `crewhost.End` in `spawn`; `mate peek` (`agent.jsonl`). A direct Crew only; what survives a stop is in section 2 |
 | `projects/<p>/crews/<c>.node.json`, `.node.json.lock` | `store` | `internal/node` (`Apply`): how far this machine's copy of a Crew on a node has come | the same, in the core's stream and in a command's own pull |
 | `nodes/<n>.json` | `store` | the core's stream and every pull: when a node was last heard, or why it cannot be | `mate node list`, `mate crew dispatch`, query |
