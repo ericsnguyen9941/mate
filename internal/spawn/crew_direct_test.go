@@ -364,6 +364,55 @@ func TestRelaunchDirectCrewStillNamesAnInputNoAgentRead(t *testing.T) {
 	}
 }
 
+// Whoever asked for a fresh session that did not come up asks again: no other
+// start gives the crew that request too.
+func TestAFailedFreshRelaunchTakesItsRequestBack(t *testing.T) {
+	d := newDirectCrews(t)
+	d.spawn(t)
+	input := d.w.CrewSessionInput("shop", "k3", 2)
+	fresh := spawn.RelaunchOptions{Fresh: &spawn.FreshSession{Message: "fix the header"}}
+	d.Set(crewtest.NoStart)
+	if res, err := spawn.RelaunchCrew(context.Background(), d.w, d.deps, "shop", "k3", "", fresh); err == nil {
+		t.Fatalf("RelaunchCrew = %+v, with an agent that does not start", res)
+	}
+	if _, err := os.Stat(input); !os.IsNotExist(err) {
+		t.Errorf("%s stays: %v", input, err)
+	}
+	d.Unset(crewtest.NoStart)
+	d.relaunch(t, spawn.RelaunchOptions{Resume: true})
+	d.relaunch(t, fresh)
+	named := 0
+	for _, line := range d.Told() {
+		if strings.Contains(line, input) {
+			named++
+		}
+	}
+	if named != 1 {
+		t.Errorf("the request was given %d times: %q", named, d.Told())
+	}
+}
+
+// An agent that runs may still take the request, though mate could not write
+// down that it does.
+func TestAFreshRelaunchThatIsNotRecordedLeavesItsRequest(t *testing.T) {
+	d := newDirectCrews(t)
+	d.spawn(t)
+	d.Set(crewtest.Deaf)
+	d.deps.CrewHostTimeout = 2 * time.Second
+	d.OnStart(func(string) {
+		if err := errors.Join(os.Remove(d.w.CrewMeta("shop", "k3")), os.Mkdir(d.w.CrewMeta("shop", "k3"), 0o700)); err != nil {
+			t.Error(err)
+		}
+	})
+	_, err := spawn.RelaunchCrew(context.Background(), d.w, d.deps, "shop", "k3", "", spawn.RelaunchOptions{Fresh: &spawn.FreshSession{Message: "fix the header"}})
+	if err == nil || !d.alive(t) {
+		t.Fatalf("err = %v, alive = %v", err, d.alive(t))
+	}
+	if _, err := os.Stat(d.w.CrewSessionInput("shop", "k3", 2)); err != nil {
+		t.Error(err)
+	}
+}
+
 // A conversation that is gone shows as a host that ends. The crew gets one
 // fresh session and is told.
 func TestRelaunchDirectCrewGoesFreshWhenTheSessionIsGone(t *testing.T) {

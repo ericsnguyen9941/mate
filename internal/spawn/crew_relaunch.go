@@ -195,7 +195,7 @@ func RelaunchCrew(ctx context.Context, w *store.Workspace, deps Deps, project, c
 }
 
 // relaunch is RelaunchCrew for an open crew of this machine.
-func (h thisMachine) relaunch(ctx context.Context, project, crew, note string, meta map[string]string, opt RelaunchOptions) (RelaunchResult, error) {
+func (h thisMachine) relaunch(ctx context.Context, project, crew, note string, meta map[string]string, opt RelaunchOptions) (_ RelaunchResult, err error) {
 	w, deps := h.w, h.deps
 	if store.CrewDirect(meta) {
 		meta[MetaSessionID] = CrewHostSession(ctx, w, project, crew, meta)
@@ -260,11 +260,20 @@ func (h thisMachine) relaunch(ctx context.Context, project, crew, note string, m
 	if !decision.Resume {
 		ordinal++
 	}
-	inputPath := ""
+	inputPath, running := "", false
 	if opt.Fresh != nil {
 		inputPath = w.CrewSessionInput(project, crew, ordinal)
 		if err := writeSessionInput(ctx, w, deps, project, crew, ordinal, briefPath, worktree, repoCfg, *opt.Fresh); err != nil {
 			return RelaunchResult{}, err
+		}
+		if store.CrewDirect(meta) {
+			// Whoever asked is told that it failed and asks again: no later
+			// start may name this input beside the new one.
+			defer func() {
+				if err != nil && !running {
+					_ = os.Remove(inputPath)
+				}
+			}()
 		}
 	}
 
@@ -415,6 +424,7 @@ func (h thisMachine) relaunch(ctx context.Context, project, crew, note string, m
 			return RelaunchResult{}, err
 		}
 	}
+	running = true
 	result := RelaunchResult{
 		Agent:           started.meta[MetaAgent],
 		Session:         started.meta[MetaSession],
