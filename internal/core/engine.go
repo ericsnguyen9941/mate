@@ -187,7 +187,8 @@ const StopWait = 45 * time.Second
 // Start starts the reading of workspace.yaml, the watch on the files
 // written past the change feed (CON-266), the watcher, then the sender,
 // then the pilot - so the daemon never queues a digest no sender would type
-// - then recovery and the watch over the headless hosts (CON-226), and last
+// - then recovery and the watch over the headless hosts (CON-226) and the
+// direct Crews' hosts, and last
 // what serves the captain: the dashboard, then the notifications, which
 // link to it. The order is the one runConsole kept in its own body before
 // CON-207 and CON-208, with the host watch added after recovery. Stop
@@ -199,6 +200,8 @@ type Engine struct {
 	// hosts watches each headless Mate's host of its own (CON-226); nil
 	// without a workspace or a Herdr runtime to start a Mate through.
 	hosts *hostWatch
+	// crewHosts watches each direct Crew's host, under the same condition.
+	crewHosts *hostWatch
 	// nodes keeps the copy of the crews on other machines current.
 	nodes  *node.Loop
 	reload *configReloader
@@ -304,6 +307,8 @@ func New(o Options) *Engine {
 			// spawn.StartMate, which the restart runs, refuses without one.
 			e.hosts = e.newHostWatch()
 			e.hosts.stat = e.stats.Loop(LoopHostWatch)
+			e.crewHosts = e.newCrewHostWatch()
+			e.crewHosts.stat = e.stats.Loop(LoopCrewHostWatch)
 		}
 		if o.Spawn.Runtime != nil {
 			e.nodes = &node.Loop{WS: o.Workspace, Git: gitx.New(), Changed: func(project, crew string) {
@@ -398,7 +403,7 @@ func (e *Engine) parts() []part {
 		out = append(out, part{"recovery", e.recovery})
 	}
 	if e.hosts != nil {
-		out = append(out, part{"host watch", e.hosts})
+		out = append(out, part{"host watch", e.hosts}, part{"crew host watch", e.crewHosts})
 	}
 	if e.nodes != nil {
 		out = append(out, part{"nodes", e.nodes})

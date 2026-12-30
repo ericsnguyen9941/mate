@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -493,6 +494,30 @@ func TestMigrateRefusesBeforeMovingAnything(t *testing.T) {
 	}
 	if got := repoPaths(t, w, "blog"); strings.Join(got, ",") != "blog/site" {
 		t.Fatalf("blog's repo paths = %v", got)
+	}
+}
+
+// An open direct crew is refused like any other, with its host alive or dead,
+// and a closed one is no reason.
+func TestMigrateRefusesAnOpenDirectCrew(t *testing.T) {
+	w := oldWorkspace(t, project{"shop", []string{"web"}})
+	deps, _, _ := liveDeps(t)
+	meta := map[string]string{"task": "fix", "state": "spawned", "repo": "web", "runner": "direct", "agent": "crew-k2", "pid": "1"}
+	if err := w.WriteCrewMeta("shop", "k2", meta); err != nil {
+		t.Fatal(err)
+	}
+	_, err := migrate.Run(context.Background(), w, deps, io.Discard)
+	if got := refused(t, err); len(got) != 1 || !strings.Contains(got[0], "crew shop/k2 is spawned in repo web") {
+		t.Fatalf("refused with %q", got)
+	}
+	if err := w.WriteCrewMeta("shop", "k2", map[string]string{"state": "finished", "repo": "web", "runner": "direct"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := migrate.Run(context.Background(), w, deps, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if got := repoPaths(t, w, "shop"); strings.Join(got, ",") != "shop/web" {
+		t.Fatalf("repo paths = %v", got)
 	}
 }
 

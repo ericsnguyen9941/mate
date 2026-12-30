@@ -2,6 +2,7 @@ package query
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/nguyenngocanh94/mate/internal/runtime"
@@ -190,5 +191,45 @@ func TestMateGone(t *testing.T) {
 		if got := tc.live.MateGone("shop", tc.meta); got != tc.want {
 			t.Errorf("%s: gone = %v, want %v", name, got, tc.want)
 		}
+	}
+}
+
+// A direct crew is its host's to answer for: what Herdr lists, or that Herdr
+// is down, says nothing about it.
+func TestLoadLiveItsHostAnswersForADirectCrew(t *testing.T) {
+	ws := newWorkspace(t, "shop")
+	write := func(meta map[string]string) {
+		t.Helper()
+		if err := ws.WriteCrewMeta("shop", "k1", meta); err != nil {
+			t.Fatal(err)
+		}
+	}
+	load := func(live Liveness) CrewNode {
+		t.Helper()
+		snap, err := LoadLive(context.Background(), ws, testHarnesses, nil, live)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return crewByID(snap.Projects[0], "k1")
+	}
+	says := func(alive bool) Liveness {
+		return Liveness{Asked: true, CrewHosts: map[CrewKey]bool{{Project: "shop", Crew: "k1"}: alive}}
+	}
+	write(map[string]string{"runner": "direct", "agent": "crew-k1", "pid": "4242", "state": "spawned"})
+	for name, live := range map[string]Liveness{"alive": says(true), "not asked": {Asked: true}, "nobody asked": {}} {
+		c := load(live)
+		if c.Binding.State != Known || c.Binding.Value.Status != BindingActive || c.Binding.Value.Runtime != "host" || c.Binding.Value.Pane != "" {
+			t.Errorf("%s: binding = %+v", name, c.Binding)
+		}
+		if got := findAction(t, c.Actions, "stop"); !got.Available {
+			t.Errorf("%s: stop = %+v", name, got)
+		}
+	}
+	if c := load(says(false)); c.Binding.State != Absent || !strings.Contains(c.Binding.Reason, "pid 4242") {
+		t.Errorf("dead: binding = %+v", c.Binding)
+	}
+	write(map[string]string{"runner": "direct", "state": "spawned"})
+	if c := load(says(true)); c.Binding.State != Absent || !strings.Contains(c.Binding.Reason, "stopped") {
+		t.Errorf("stopped: binding = %+v", c.Binding)
 	}
 }

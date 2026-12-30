@@ -85,6 +85,7 @@ func (e *Engine) Status() coreapi.CoreStatus {
 		s.Notices = append(s.Notices, line)
 	}
 	s.Notices = append(s.Notices, hostNotices(e.hosts.read())...)
+	s.Notices = append(s.Notices, hostNotices(e.crewHosts.read())...)
 	s.Notices = append(s.Notices, e.o.Notices...)
 	return s
 }

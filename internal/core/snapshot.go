@@ -216,6 +216,7 @@ func (e *Engine) assemble(ctx context.Context) (query.Snapshot, error) {
 	// After the observer's notice, which replaces the status line: the
 	// watch's word is added to it.
 	snap = withHostWatch(snap, e.hosts.read())
+	snap = withCrewHostWatch(snap, e.crewHosts.read())
 	snap = withTimelineStale(snap, e.o.Ingest)
 	if e.o.Pilot != nil {
 		snap = withAutoStatus(snap, e.o.Pilot.Snapshot())

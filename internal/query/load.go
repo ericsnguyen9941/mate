@@ -512,6 +512,8 @@ func loadCrew(ws Workspace, project, id string, repos Field[[]RepoValue], view b
 	switch {
 	case meta[store.MetaNode] != "":
 		c.Binding = AbsentField[BindingValue](nodeBinding(ws, project, id, meta[store.MetaNode]))
+	case store.CrewDirect(meta):
+		c.Binding = directBinding(project, id, meta, live)
 	case pane == "":
 		c.Binding = AbsentField[BindingValue]("crews/" + id + ".meta records no pane")
 	case live.Asked && !live.Alive(meta["agent"]):
@@ -548,6 +550,24 @@ func loadCrew(ws Workspace, project, id string, repos Field[[]RepoValue], view b
 		Answered:     viewOK && box.Answered(view, id),
 	}))
 	return c
+}
+
+// directBinding is the binding of a Crew whose agent runs in a host of its
+// own: no Herdr handle, and what the host's liveness is known to be in the
+// note.
+func directBinding(project, id string, meta map[string]string, live Liveness) Field[BindingValue] {
+	record, host := "crews/"+id+".meta", "the crew's host (pid "+meta[store.MetaCrewPID]+")"
+	if !store.CrewRecorded(meta) {
+		return AbsentField[BindingValue](record + " records no agent; the crew runs without a terminal and is stopped")
+	}
+	if live.CrewGone(project, id, meta) {
+		return AbsentField[BindingValue](record + " records " + host + " but it is gone; restart brings it back")
+	}
+	note := "recorded in " + record + "; this does not prove " + host + " is alive"
+	if _, asked := live.CrewHosts[CrewKey{project, id}]; asked {
+		note = "recorded in " + record + "; " + host + " is alive"
+	}
+	return KnownNote(BindingValue{Status: BindingActive, AgentName: meta["agent"], Runtime: "host"}, note)
 }
 
 // lastStatusVerb is the verb of the crew's most recent recognised status
