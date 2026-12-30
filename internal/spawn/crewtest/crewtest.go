@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,9 +16,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nguyenngocanh94/mate/internal/brief/brieftest"
 	"github.com/nguyenngocanh94/mate/internal/crewhost"
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
+	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
 // Switches a test sets on the stand-in (Hosts.Set).
@@ -31,6 +34,9 @@ const (
 	Deaf = "deaf"
 	// Hold: the agent lets a message lie that comes while it works.
 	Hold = "hold"
+	// Stay: the agent reads no further than the next line, not even to see
+	// that it is to exit.
+	Stay = "stay"
 )
 
 // standIn is the agent. It keeps each message's id under its session, as
@@ -54,6 +60,7 @@ if [ -e "$home/no-start" ] || { [ -n "$resumed" ] && [ -e "$home/no-resume" ]; }
   exit 1
 fi
 while IFS= read -r line; do
+  while [ -e "$home/stay" ]; do sleep 0.1; done
   case "$line" in
   *'"type":"control_request"'*)
     if [ -n "$working" ]; then
@@ -152,6 +159,50 @@ func ShortDir(t *testing.T) string {
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	return dir
+}
+
+// Workspace is a workspace on a path short enough for a socket, with one
+// project whose crews are direct and whose repo has a commit to branch from.
+func Workspace(t *testing.T, project string) *store.Workspace {
+	t.Helper()
+	w, err := store.Init(ShortDir(t), store.Defaults{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(w.ProjectHome(project), project)
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"init", "--quiet", "--initial-branch", "main"},
+		{"config", "user.email", "crew-test@example.com"},
+		{"config", "user.name", "crew test"},
+		{"commit", "--quiet", "--allow-empty", "-m", "init"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %s: %v\n%s", args[0], err, out)
+		}
+	}
+	if err := w.AddProject(project, store.ProjectConfig{CrewRunner: store.CrewRunnerDirect,
+		Repos: []store.RepoConfig{{Path: repo, DefaultBranch: "main"}}}); err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+// Spawn starts a direct Crew of kind.
+func Spawn(t *testing.T, w *store.Workspace, deps spawn.Deps, project, crew string, kind harness.Kind) spawn.CrewResult {
+	t.Helper()
+	res, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
+		Project: project, Crew: crew, Harness: kind, BriefText: brieftest.Ship("work"),
+	})
+	if err != nil {
+		t.Fatalf("spawn %s/%s: %v", project, crew, err)
+	}
+	if res.PID == "" {
+		t.Fatalf("crew %s/%s is not direct: %s", project, crew, res.RunnerNote)
+	}
+	return res
 }
 
 func (h *Hosts) start(spec spawn.HostSpec) (int, <-chan struct{}, error) {

@@ -233,12 +233,15 @@ type Report struct {
 	// Warnings are non-fatal observations, notably a WaitForWorking that
 	// did not confirm.
 	Warnings []string
+	// Host is how the host of a crew with no terminal took the line. Nothing
+	// was typed then: only Agent and Text are set beside it.
+	Host string
 }
 
 // Delivered requires a cleared composer or an observed transition to busy.
 // Unknown and a pane that was already busy do not prove submission.
 func (r Report) Delivered() bool {
-	return (r.Typed || r.Resumed) && r.Presses > 0 &&
+	return r.Host != "" || (r.Typed || r.Resumed) && r.Presses > 0 &&
 		(r.After.State == StateEmpty || (r.After.State == StateBusy && r.Before.State != StateBusy))
 }
 

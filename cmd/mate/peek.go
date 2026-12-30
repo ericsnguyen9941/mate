@@ -22,7 +22,7 @@ const (
 
 // cmdPeek implements `mate peek <project> <crew> [--lines 40]`
 // (docs/mvp.md task 13, section 4 "Doc crew"): a read-only snapshot of the
-// crew's pane. It never types anything and never waits for the agent to do
+// crew's pane, or of the log of a crew that has none. It never types anything and never waits for the agent to do
 // anything, so it is always safe to run on a crew that might be busy.
 func cmdPeek(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("peek", flag.ContinueOnError)
@@ -69,8 +69,25 @@ func clampPeekLines(lines int) int {
 // drive it with a fake runtime instead of spawn.LiveDeps(). When the crew is
 // stopped, or Herdr no longer knows its agent, it falls back to the tail of
 // crews/<id>.status instead of failing: a peek is a diagnostic, and "the
-// agent is gone" is itself the answer worth printing.
+// agent is gone" is itself the answer worth printing. A crew with no pane
+// shows what its agent was told, said and ran, which outlives its host.
 func peekCrew(ctx context.Context, w *store.Workspace, deps spawn.Deps, project, crew string, lines int, stdout io.Writer) error {
+	meta, err := w.ReadCrewMeta(project, crew)
+	if err != nil {
+		return err
+	}
+	if store.CrewDirect(meta) {
+		text, running, err := spawn.PeekDirectCrew(ctx, w, project, crew, lines)
+		if err == nil && !running {
+			fmt.Fprintln(stdout, "agent absent; its last lines:")
+		}
+		fmt.Fprint(stdout, text)
+		if err != nil || running {
+			return err
+		}
+		fmt.Fprintln(stdout, "last status:")
+		return printStatusTail(w, project, crew, lines, stdout)
+	}
 	resolved, err := resolveCrewHandle(ctx, w, deps, project, crew)
 	if err != nil {
 		return err

@@ -230,6 +230,9 @@ const (
 	// HealthUnrecognised: nothing on screen looks like a composer - a
 	// dialog, a scrolled transcript, a harness still starting.
 	HealthUnrecognised HealthKind = "unrecognised"
+	// HealthNeeds: a crew with no terminal waits for something only a person
+	// can fix - a sign-in, a quota, an answer.
+	HealthNeeds HealthKind = "needs"
 	// HealthAgentGone: the meta names an agent Herdr no longer has.
 	HealthAgentGone HealthKind = "agent-gone"
 	// HealthNoAgent: the meta names no agent at all - nothing was ever
@@ -253,14 +256,19 @@ type Observation struct {
 	// Source names the observer that read the pane ("fixture", "jev").
 	// Only meaningful when AgentFound is true.
 	Source string
+	// Direct is a crew with no pane: AgentFound is whether its host runs,
+	// and Host the health that host reported, in place of a Composer.
+	Direct bool
+	Host   Health
 }
 
 // Health is the observation half of the `mate state` line.
 type Health struct {
 	Kind   HealthKind
 	Detail string
-	// Source is the observer that read the pane, empty when no pane was
-	// read (no agent recorded, or the agent is gone).
+	// Source is the observer that read the pane, or "host" for a crew with
+	// none, empty when nothing was read (no agent recorded, or the agent is
+	// gone).
 	Source string
 }
 
@@ -276,6 +284,12 @@ func (h Health) String() string {
 func Observe(o Observation) Health {
 	if !o.AgentRecorded {
 		return Health{Kind: HealthNoAgent, Detail: "no agent is recorded for this crew"}
+	}
+	if o.Direct {
+		if !o.AgentFound {
+			return Health{Kind: HealthAgentGone, Detail: "the crew's host is gone"}
+		}
+		return o.Host
 	}
 	if !o.AgentFound {
 		return Health{Kind: HealthAgentGone, Detail: "the recorded agent is not in herdr"}

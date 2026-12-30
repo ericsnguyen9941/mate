@@ -207,6 +207,19 @@ func TestObserve(t *testing.T) {
 			},
 			want: crewstate.Health{Kind: crewstate.HealthUnrecognised, Detail: "no composer recognised on screen"},
 		},
+		{
+			name: "a crew with no pane has its host's word",
+			in: crewstate.Observation{
+				AgentRecorded: true, AgentFound: true, Direct: true,
+				Host: crewstate.Health{Kind: crewstate.HealthNeeds, Detail: "quota", Source: "host"},
+			},
+			want: crewstate.Health{Kind: crewstate.HealthNeeds, Detail: "quota", Source: "host"},
+		},
+		{
+			name: "a crew with no pane whose host is gone",
+			in:   crewstate.Observation{AgentRecorded: true, Direct: true},
+			want: crewstate.Health{Kind: crewstate.HealthAgentGone, Detail: "the crew's host is gone"},
+		},
 	}
 
 	for _, tc := range tests {

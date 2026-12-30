@@ -21,7 +21,9 @@ import (
 
 // cmdSend implements `mate send <project> <crew> "<one line>"`
 // (docs/mvp.md task 13, section 4 "Mate -> Crew"): type one line into a
-// crew's pane and verify it landed, the way internal/send is built to.
+// crew's pane and verify it landed, the way internal/send is built to, or
+// give it to the host of a crew with no terminal. Such a host takes a line
+// for a busy agent as it is, so --queue changes nothing there.
 func cmdSend(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("send", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -121,10 +123,26 @@ func resolveSendSource(fromFlag string, getenv func(string) string) (string, err
 // instead of spawn.LiveDeps(). It resolves the crew's live agent handle from
 // crews/<id>.meta, sends the line through internal/send, and on success
 // appends the sent.log entry the box view (task 14) later reads. A refusal
-// or any resolution failure appends nothing.
+// or any resolution failure appends nothing. A crew with no terminal gets the
+// line through its host (spawn.SayToCrew).
 func sendToCrew(ctx context.Context, w *store.Workspace, deps spawn.Deps, project, crew, text, source string, opts send.Options) (send.Report, error) {
+	meta, err := w.ReadCrewMeta(project, crew)
+	if err != nil {
+		return send.Report{}, err
+	}
+	if store.CrewDirect(meta) {
+		line := spawn.CrewLine{Text: text, Source: source}
+		if opts.Marker {
+			line.Prefix = send.Marker
+		}
+		said, err := spawn.SayToCrew(ctx, w, project, crew, line)
+		if err != nil {
+			return send.Report{Agent: said.Agent}, err
+		}
+		return send.Report{Agent: said.Agent, Text: line.Prefix + text, Host: said.How()}, nil
+	}
 	var report send.Report
-	err := w.WithCrewSend(project, crew, func(prior *store.CrewSendAttempt, save func(*store.CrewSendAttempt) error) error {
+	err = w.WithCrewSend(project, crew, func(prior *store.CrewSendAttempt, save func(*store.CrewSendAttempt) error) error {
 		var err error
 		report, err = sendToCrewLocked(ctx, w, deps, project, crew, text, source, opts, prior, save)
 		return err
@@ -190,10 +208,13 @@ func sendToCrewLocked(ctx context.Context, w *store.Workspace, deps spawn.Deps, 
 // is false exactly when crews/<id>.meta names no agent (a stopped crew).
 // SessionRunning is only meaningful when AgentRecorded is true, and being
 // false there means Herdr's own session for the workspace is gone - the
-// agent may still be "recorded" but there is nothing live to reach.
+// agent may still be "recorded" but there is nothing live to reach. For a
+// Direct crew, which has no Handle and no Screen, it is whether the crew's
+// host runs.
 type resolvedCrew struct {
 	AgentRecorded  bool
 	SessionRunning bool
+	Direct         bool
 	Handle         runtime.AgentHandle
 	Kind           harness.Kind
 	// Screen is the harness's screen profile: how its pane is read and
@@ -220,6 +241,14 @@ func resolveCrewHandle(ctx context.Context, w *store.Workspace, deps spawn.Deps,
 	kind, err := deps.Harnesses.Parse(meta[spawn.MetaHarness])
 	if err != nil {
 		return resolvedCrew{}, err
+	}
+	if store.CrewDirect(meta) {
+		alive, asked := spawn.CrewHostAlive(ctx, w, project, crew)
+		if !asked {
+			return resolvedCrew{}, observability.NewError(observability.CodeRuntimeUnavailable,
+				fmt.Sprintf("the host of crew %s/%s could not be asked whether it runs", project, crew))
+		}
+		return resolvedCrew{AgentRecorded: true, SessionRunning: alive, Direct: true, Kind: kind}, nil
 	}
 	screens, err := deps.Harnesses.Screen(kind)
 	if err != nil {
@@ -269,6 +298,9 @@ func printSendRefusalDetails(stderr io.Writer, err error) {
 // "working" because that is what it means to a human reading this line: the
 // harness picked the line up and is now mid-turn.
 func sendSummaryLine(r send.Report) string {
+	if r.Host != "" {
+		return fmt.Sprintf("sent to %s (%s)", r.Agent, r.Host)
+	}
 	action := "typed"
 	if r.Resumed {
 		action = "resumed saved draft"

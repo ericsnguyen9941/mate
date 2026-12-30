@@ -145,6 +145,17 @@ func (e *Engine) reply(ctx context.Context, req coreapi.ActionRequest) (string, 
 		}
 		return fmt.Sprintf("replied to %s on node %s", req.Crew, on), nil
 	}
+	meta, err := ws.ReadCrewMeta(req.Target, req.Crew)
+	if err != nil {
+		return "", err
+	}
+	if store.CrewDirect(meta) {
+		said, err := spawn.SayToCrew(ctx, ws, req.Target, req.Crew, spawn.CrewLine{Text: text, Source: store.SourceUser})
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("replied to %s (%s)", said.Agent, said.How()), nil
+	}
 	handle, kind, err := spawn.CrewHandle(ctx, ws, deps, req.Target, req.Crew)
 	if err != nil {
 		return "", err
@@ -166,7 +177,8 @@ func (e *Engine) reply(ctx context.Context, req coreapi.ActionRequest) (string, 
 // peek is `p`: the crew's last peekLines of pane, returned as text for the
 // overlay. It writes nothing - not to the pane, not to sent.log - because
 // looking at a screen is not communication, and a peek in the box would be
-// a record of the reader rather than of the crew.
+// a record of the reader rather than of the crew. A crew with no pane shows
+// what its agent was told, said and ran.
 func (e *Engine) peek(ctx context.Context, req coreapi.ActionRequest) (string, error) {
 	ws, deps := e.o.Workspace, e.o.Spawn
 	if req.Crew == "" {
@@ -176,6 +188,17 @@ func (e *Engine) peek(ctx context.Context, req coreapi.ActionRequest) (string, e
 		Args: []string{"peek", "--lines", strconv.Itoa(peekLines), "--", req.Target, req.Crew},
 	}); on != "" || err != nil {
 		return reply.Stdout, err
+	}
+	meta, err := ws.ReadCrewMeta(req.Target, req.Crew)
+	if err != nil {
+		return "", err
+	}
+	if store.CrewDirect(meta) {
+		text, running, err := spawn.PeekDirectCrew(ctx, ws, req.Target, req.Crew, peekLines)
+		if err == nil && !running {
+			text = "agent absent; its last lines:\n" + text
+		}
+		return text, err
 	}
 	handle, kind, err := spawn.CrewHandle(ctx, ws, deps, req.Target, req.Crew)
 	if err != nil {

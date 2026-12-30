@@ -38,9 +38,7 @@ type directCrews struct {
 func newDirectCrews(t *testing.T) *directCrews {
 	t.Helper()
 	t.Setenv(claude.ClaudeConfigDirEnv, "")
-	w := shortWorkspace(t, "shop")
-	commitTo(t, w.RepoDir("shop/shop"))
-	setCrewRunner(t, w, store.CrewRunnerDirect)
+	w := crewtest.Workspace(t, "shop")
 	rt := runtime.NewFake()
 	deps := fakeDeps(t, rt)
 	var mu sync.Mutex
@@ -59,18 +57,6 @@ func newDirectCrews(t *testing.T) *directCrews {
 
 // session is the nth session id the test's crews were given.
 func session(n int) string { return "11111111-2222-3333-4444-00000000000" + strconv.Itoa(n) }
-
-func commitTo(t *testing.T, repo string) {
-	t.Helper()
-	git(t, repo, "config", "user.email", "crew-test@example.com")
-	git(t, repo, "config", "user.name", "crew test")
-	git(t, repo, "symbolic-ref", "HEAD", "refs/heads/main")
-	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("shop\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	git(t, repo, "add", "README.md")
-	git(t, repo, "commit", "-m", "init")
-}
 
 func setCrewRunner(t *testing.T, w *store.Workspace, value string) {
 	t.Helper()

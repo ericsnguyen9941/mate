@@ -55,7 +55,15 @@ func (e *Engine) explainNotice(ctx context.Context, req coreapi.ActionRequest) (
 	case req.TargetKind == "mate" && req.Crew == "":
 		handle, kind, err = spawn.MateHandle(ctx, fresh, deps, req.Target)
 	case req.TargetKind == "crew" && req.Crew != "":
-		handle, kind, err = spawn.CrewHandle(ctx, fresh, deps, req.Target, req.Crew)
+		var meta map[string]string
+		if meta, err = fresh.ReadCrewMeta(req.Target, req.Crew); err != nil {
+			return "", err
+		}
+		if store.CrewDirect(meta) {
+			screen, _, err = spawn.PeekDirectCrew(ctx, fresh, req.Target, req.Crew, notice.MaxLines)
+		} else {
+			handle, kind, err = spawn.CrewHandle(ctx, fresh, deps, req.Target, req.Crew)
+		}
 	default:
 		return "", errors.New("notice explanation needs a Mate or Crew")
 	}

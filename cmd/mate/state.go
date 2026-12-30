@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/nguyenngocanh94/mate/internal/box"
 	"github.com/nguyenngocanh94/mate/internal/crewstate"
@@ -63,6 +64,20 @@ func cmdState(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
+// crewHostNotes are the lines `mate state` prints under the state line of a
+// direct crew: the messages its agent has not taken.
+func crewHostNotes(ctx context.Context, w *store.Workspace, project, crew string) []string {
+	meta, err := w.ReadCrewMeta(project, crew)
+	if err != nil || !store.CrewDirect(meta) || !store.CrewRecorded(meta) {
+		return nil
+	}
+	s, _, err := spawn.CrewHostState(ctx, w, project, crew)
+	if err != nil {
+		return nil // the state line said so
+	}
+	return spawn.CrewHostNotes(s)
+}
+
 // writeStateReport prints the one state line and then the line
 // telling the Mate not to poll (auto_turn.go). The state line stays the
 // first line, so anything that reads it keeps working.
@@ -70,6 +85,9 @@ func writeStateReport(stdout io.Writer, w *store.Workspace, project, crew string
 	fmt.Fprint(stdout, result.Line())
 	fmt.Fprint(stdout, tokensSuffix(w, project, crew))
 	fmt.Fprintln(stdout)
+	for _, note := range crewHostNotes(context.Background(), w, project, crew) {
+		fmt.Fprintln(stdout, note)
+	}
 	printTurnEnd(stdout, turnStateLine)
 }
 
@@ -135,6 +153,14 @@ func stateOfCrew(ctx context.Context, w *store.Workspace, deps spawn.Deps, proje
 	resolved, err := resolveCrewHandle(ctx, w, deps, project, crew)
 	if err != nil {
 		return crewstate.Result{}, err
+	}
+	if resolved.Direct {
+		s, alive, err := spawn.CrewHostState(ctx, w, project, crew)
+		if err != nil {
+			return crewstate.Result{}, err
+		}
+		in.Observation = crewstate.Observation{AgentRecorded: true, Direct: true, AgentFound: alive, Host: spawn.CrewHostHealth(s, time.Now())}
+		return crewstate.Decide(in), nil
 	}
 	if resolved.AgentRecorded && resolved.SessionRunning {
 		// Styled, so a faint suggestion in the composer reads as the idle

@@ -1,0 +1,161 @@
+package spawn
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/nguyenngocanh94/mate/internal/crewhost"
+	"github.com/nguyenngocanh94/mate/internal/observability"
+	"github.com/nguyenngocanh94/mate/internal/store"
+)
+
+// crewSayWait is how long a line said to a direct crew waits to be taken. A
+// working agent takes it at its next step, which may be later: its host
+// keeps the line until then.
+const crewSayWait = 3 * time.Second
+
+// CrewLine is one line for a direct crew.
+type CrewLine struct {
+	Text string
+	// Prefix goes before Text to the agent and not into sent.log.
+	Prefix string
+	Source string
+}
+
+// CrewSaid is what became of a line said to a direct crew.
+type CrewSaid struct {
+	Agent    string
+	Delivery crewhost.Delivery
+	// Again is true when this finished an earlier attempt at the same line
+	// whose answer was lost.
+	Again bool
+}
+
+// How says it for a one-line report.
+func (s CrewSaid) How() string {
+	how := "the agent has it"
+	if s.Delivery == crewhost.Kept {
+		how = "its host keeps it, and the agent takes it at its next step"
+	}
+	if s.Again {
+		how += "; this finished an earlier attempt, so it gets the line once"
+	}
+	return how
+}
+
+// SayToCrew gives a direct crew one line and records it in sent.log. An
+// agent in the middle of a turn is no reason to refuse: the line goes to its
+// host. The attempt is saved under an id of its own before the host hears of
+// it, so after a lost answer the same line said again is given, and logged,
+// once.
+func SayToCrew(ctx context.Context, w *store.Workspace, project, crew string, line CrewLine) (CrewSaid, error) {
+	if strings.TrimSpace(line.Text) == "" || strings.ContainsAny(line.Text, "\r\n") {
+		return CrewSaid{}, observability.NewError(observability.CodeUsage,
+			"a line for a crew is one non-empty line; long content goes in a file the agent is pointed at")
+	}
+	var said CrewSaid
+	err := w.WithCrewSend(project, crew, func(prior *store.CrewSendAttempt, save func(*store.CrewSendAttempt) error) error {
+		var err error
+		said, err = sayLocked(ctx, w, project, crew, line, prior, save)
+		return err
+	})
+	return said, err
+}
+
+func sayLocked(ctx context.Context, w *store.Workspace, project, crew string, line CrewLine, prior *store.CrewSendAttempt, save func(*store.CrewSendAttempt) error) (CrewSaid, error) {
+	meta, err := w.ReadCrewMeta(project, crew)
+	if err != nil {
+		return CrewSaid{}, err
+	}
+	said := CrewSaid{Agent: meta[MetaAgent]}
+	if !store.CrewRecorded(meta) {
+		return said, observability.NewError(observability.CodeStateConflict,
+			fmt.Sprintf("crew %s/%s is stopped: crews/%s.meta names no agent", project, crew, crew))
+	}
+	alive, err := hostRunner{w: w}.live(ctx, project, crew, meta)
+	if err != nil {
+		return said, err
+	}
+	if !alive {
+		return said, observability.NewError(observability.CodeRuntimeUnavailable, fmt.Sprintf(
+			"the host of crew %s/%s is gone, so nothing was sent; `mate crew relaunch %s %s` starts its agent again", project, crew, project, crew))
+	}
+	client := crewhost.Dial(w.CrewDir(project, crew))
+	attempt := store.CrewSendAttempt{Identity: conversation(meta), Text: line.Prefix + line.Text, Source: line.Source}
+	if prior != nil && prior.ID != "" && prior.Identity == attempt.Identity && prior.Text == attempt.Text && prior.Source == attempt.Source {
+		attempt, said.Again = *prior, true
+	} else {
+		attempt.ID = lineID(ctx, client, attempt.Text)
+		if _, attempt.SentFrom, err = w.ReadSent(project, 0); err != nil {
+			return said, err
+		}
+		if err := save(&attempt); err != nil {
+			return said, err
+		}
+	}
+	said.Delivery, err = client.Say(ctx, attempt.ID, attempt.Text, crewSayWait)
+	switch {
+	case crewhost.Refused(err):
+		// Nothing of this call was kept. An earlier attempt may still have
+		// been, so its id stays for the next one.
+		if !said.Again {
+			if err := save(nil); err != nil {
+				return said, err
+			}
+		}
+		return said, observability.NewError(observability.CodeStateConflict,
+			fmt.Sprintf("crew %s/%s did not take the line: %v", project, crew, err))
+	case err != nil:
+		return said, observability.WrapError(observability.CodeRuntimeUnavailable, fmt.Sprintf(
+			"crew %s/%s may or may not have the line; send the same line again, and it gets it once", project, crew), err)
+	}
+	entry := store.SentEntry{Source: line.Source, Target: store.CrewTarget(crew), Text: line.Text}
+	if logged, err := sentSince(w, project, attempt.SentFrom, entry); err != nil {
+		return said, err
+	} else if !logged {
+		if err := w.AppendSent(project, entry); err != nil {
+			return said, err
+		}
+	}
+	return said, save(nil)
+}
+
+// lineID is the id a new line goes by: the one of a message with the same
+// words that the agent refused after its sender had gone, so that it is
+// offered again and not a second time beside the first, else its own.
+func lineID(ctx context.Context, client crewhost.Client, text string) string {
+	if s, err := client.State(ctx); err == nil {
+		for _, m := range s.RefusedMessages {
+			if m.Text == text {
+				return m.ID
+			}
+		}
+	}
+	return crewhost.NewID()
+}
+
+// conversation names the conversation a direct crew's agent is in: a resume
+// goes on with it, a fresh session is another. The harness's session id is
+// not used, since some name it only after the first message.
+func conversation(meta map[string]string) string {
+	id, _ := json.Marshal([]string{store.CrewRunnerDirect, meta[MetaStartedAt], meta[MetaSessions]})
+	return string(id)
+}
+
+// sentSince reports whether sent.log has entry at or after offset from: an
+// attempt that died between the log and its own end.
+func sentSince(w *store.Workspace, project string, from int64, entry store.SentEntry) (bool, error) {
+	entries, _, err := w.ReadSent(project, from)
+	if err != nil {
+		return false, err
+	}
+	for _, e := range entries {
+		if e.Source == entry.Source && e.Target == entry.Target && strings.Join(strings.Fields(e.Text), " ") == strings.Join(strings.Fields(entry.Text), " ") {
+			return true, nil
+		}
+	}
+	return false, nil
+}

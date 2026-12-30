@@ -7,13 +7,18 @@ import (
 	"path/filepath"
 )
 
-// CrewSendAttempt records ownership of text that may still be in a composer.
-// It is not an inbox or proof of delivery. Identity includes the crew launch
-// and the runtime session, so a replacement cannot inherit a draft receipt.
+// CrewSendAttempt records ownership of text that may still be in a composer,
+// or, for a direct crew, on its way to the crew's host. It is not an inbox or
+// proof of delivery. Identity includes the crew launch and the runtime
+// session, so a replacement cannot inherit a draft receipt.
 type CrewSendAttempt struct {
 	Identity string `json:"identity"`
 	Text     string `json:"text"`
 	Source   string `json:"source"`
+	// ID is the message's own at a direct crew's host, and SentFrom where
+	// sent.log ended before it: with them a retry is given and logged once.
+	ID       string `json:"id,omitempty"`
+	SentFrom int64  `json:"sent_from,omitempty"`
 }
 
 // WithCrewSend serializes sends across CLI/console processes. Save is atomic
