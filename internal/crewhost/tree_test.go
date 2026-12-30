@@ -11,7 +11,7 @@ func TestFamilyIsWhatRunsBelowAndBesideTheKnown(t *testing.T) {
 	t.Parallel()
 	then := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
 	self := os.Getpid()
-	at := func(pid, ppid, pgid int) proc { return proc{PID: pid, ppid: ppid, pgid: pgid, Started: then} }
+	at := func(pid, ppid, pgid int) proc { return proc{PID: pid, PPID: ppid, pgid: pgid, Started: then} }
 	const base = 1 << 22 // above any real pid, this process's own too
 	agent, shell := base+100, base+200
 	all := procs{}
@@ -102,5 +102,34 @@ func TestAStartOutlivesAStepOfTheClock(t *testing.T) {
 		if got := all.runs(tc.known); got != tc.want {
 			t.Errorf("%s: runs = %v, want %v", name, got, tc.want)
 		}
+	}
+}
+
+func TestKeptIsWithoutWhatTheAgentLetGo(t *testing.T) {
+	t.Parallel()
+	then := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	at := func(pid, ppid, pgid int) proc { return proc{PID: pid, PPID: ppid, pgid: pgid, Started: then} }
+	agent := at(100, 2, 100)
+	noted := []proc{
+		at(200, 100, 200), // a command of the agent, in a group of its own
+		at(201, 200, 200), // what that runs
+		at(300, 100, 300), // a launcher that ends
+		at(301, 300, 301), // the daemon it started
+		at(302, 301, 302), // and what the daemon runs
+		at(303, 300, 300), // what it left in its own group
+		at(400, 100, 400),
+	}
+	now := procs{}
+	for _, p := range []proc{
+		at(200, 1, 200), at(201, 200, 200), at(301, 1, 301), at(302, 301, 302), at(303, 1, 300),
+	} {
+		now[p.PID] = p
+	}
+	var got []int
+	for _, p := range now.kept(agent, noted) {
+		got = append(got, p.PID)
+	}
+	if want := []int{200, 201, 300, 303, 400}; !slices.Equal(got, want) {
+		t.Errorf("kept = %v, want %v", got, want)
 	}
 }

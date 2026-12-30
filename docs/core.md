@@ -300,7 +300,8 @@ A Crew spawned under `crew_runner: direct` has a host of its own too, and the
 core treats it the same way: stopping or restarting the core sends it
 nothing, and while the core runs it looks at each of them every 5 seconds,
 starts one found dead twice in a row under the same `pid` again on its
-session, and gives up at the fourth death within 10 minutes, saying so in the
+session, and gives up at the fourth death within 10 minutes or the seventh
+within 2 hours, since every restart gives the agent a turn, saying so in the
 same places (`Crew shop/k3: host died 4 times in 10m; not restarting`; the
 Crew's row instead of the Mate's). What differs:
 

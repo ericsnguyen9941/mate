@@ -520,6 +520,9 @@ func TestADaemonOutlivesTheCrew(t *testing.T) {
 				c.t.Error(err)
 			}
 		},
+		"the agent is killed before the next look": func(c *crew, h hosted, daemon proc) {
+			_ = platform.Signal(h.State().AgentPID, syscall.SIGKILL)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -540,6 +543,53 @@ func TestADaemonOutlivesTheCrew(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The same with a host that was killed: the next stop, or host, goes by a note
+// that names the daemon.
+func TestADaemonOutlivesAKilledHost(t *testing.T) {
+	t.Parallel()
+	for name, agentEnds := range map[string]bool{"and an agent that runs on": false, "and its agent": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := newCrew(t)
+			c.launch("daemon soft", "stay")
+			p := c.start(nil)
+			daemon := c.sleeper(1)
+			c.recorded(daemon)
+			s, err := c.state()
+			if err != nil {
+				t.Fatal(err)
+			}
+			agent := c.process(s.AgentPID)
+			p.kill(t)
+			launcher := daemonParent(t, daemon)
+			if err := os.WriteFile(filepath.Join(c.dir, "ready"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "the launcher ends", func() bool { return !running(t, launcher) })
+			if agentEnds {
+				_ = platform.Signal(agent.PID, syscall.SIGKILL)
+				eventually(t, "the agent ends", func() bool { return !running(t, agent) })
+			}
+			if _, err := End(context.Background(), c.dir, 0); err != nil {
+				t.Fatal(err)
+			}
+			wantGone(t, "the agent", agent)
+			if !running(t, daemon) {
+				t.Error("the daemon was ended with the crew")
+			}
+		})
+	}
+}
+
+func daemonParent(t *testing.T, p proc) proc {
+	t.Helper()
+	all, err := listProcs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return all[all[p.PID].PPID]
 }
 
 func TestStopEndsAnAgentThatWillNot(t *testing.T) {

@@ -16,7 +16,7 @@ const agentName = "agent.json"
 
 // agentRecord is the agent's process and what ran below it when the host
 // last looked: the commands of an agent that has ended itself are init's,
-// and only this still says whose they were.
+// and only this still says whose they were (procs.kept).
 type agentRecord struct {
 	proc
 	Running []proc `json:"running,omitempty"`
@@ -64,6 +64,16 @@ func readAgentRecord(crewDir string) (*agentRecord, error) {
 	return nil, fmt.Errorf("crewhost: %s does not say which agent an earlier host left; end that agent if it still runs, then remove the file", path)
 }
 
+// leftOf is what still runs of the agent rec names and of what that ran. An
+// agent that runs says itself what is its own now, so what the host noted
+// counts only once it has ended.
+func (t procs) leftOf(rec *agentRecord) []proc {
+	if t.runs(rec.proc) {
+		return t.family([]proc{rec.proc})
+	}
+	return t.family(t.kept(rec.proc, rec.Running))
+}
+
 // leftover is what a dead host had left running: anything at all, and
 // whether its agent was among it.
 type leftover struct{ any, agent bool }
@@ -80,7 +90,7 @@ func endLeftover(crewDir string) (leftover, error) {
 		return leftover{}, fmt.Errorf("crewhost: look for the agent an earlier host left (pid %d): %w", rec.PID, err)
 	}
 	left := leftover{agent: t.runs(rec.proc)}
-	left.any, err = endFamily(append([]proc{rec.proc}, rec.Running...), 0, syscall.SIGTERM, killWait)
+	left.any, err = endFamily(t.leftOf(rec), 0, syscall.SIGTERM, killWait)
 	if err != nil {
 		return left, fmt.Errorf("crewhost: end the agent an earlier host left (pid %d): %w", rec.PID, err)
 	}

@@ -214,7 +214,7 @@ func Forget(crewDir string) error {
 		if err != nil {
 			return fmt.Errorf("crewhost: look for the agent an earlier host left (pid %d): %w", rec.PID, err)
 		}
-		if left := t.family(append([]proc{rec.proc}, rec.Running...)); len(left) > 0 {
+		if left := t.leftOf(rec); len(left) > 0 {
 			return fmt.Errorf("crewhost: the crew is not over: of what its agent ran, %s still run", pids(left))
 		}
 	}

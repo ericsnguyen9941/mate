@@ -35,6 +35,21 @@ const (
 	hostRestartWindow = 10 * time.Minute
 )
 
+// hostLimit is how many restarts a host gets within a time before the loop
+// gives it up.
+type hostLimit struct {
+	restarts int
+	within   time.Duration
+}
+
+// left is what of the restarts at still counts at now.
+func (l hostLimit) left(at []time.Time, now time.Time) []time.Time {
+	return slices.DeleteFunc(slices.Clone(at), func(t time.Time) bool { return now.Sub(t) >= l.within })
+}
+
+// mateHostLimits are a Mate's; a hostWatch that names none has them.
+var mateHostLimits = []hostLimit{{hostRestartLimit, hostRestartWindow}}
+
 // hostWatch is the engine's loop over the hosts. What tells a death from a
 // stop is mate.meta: a stop drops the host's `agent`, `pid` and `socket`
 // (spawn.StopMate), and a Mate whose meta no longer records a host of its
@@ -44,9 +59,12 @@ const (
 type hostWatch struct {
 	ws *store.Workspace
 	// of is whose hosts they are; nil is the headless Mates', by project.
-	of    hostOwners
-	every time.Duration
-	now   func() time.Time
+	of hostOwners
+	// limits, shortest first, each end the restarts on their own; none is
+	// mateHostLimits.
+	limits []hostLimit
+	every  time.Duration
+	now    func() time.Time
 	// alive asks the host of project (spawn.HostAlive): asked is false
 	// when the question was cut short.
 	alive func(ctx context.Context, project string) (alive, asked bool)
@@ -119,7 +137,7 @@ type watchedHost struct {
 	// alive or started again.
 	suspect bool
 	// restarts are when the loop started this Mate again, within the
-	// window.
+	// longest limit.
 	restarts []time.Time
 	// notice is the line a UI says about this Mate: why it was given up
 	// on, or why its last restart failed. Empty while all is well.
@@ -175,6 +193,9 @@ func (h *hostWatch) check(ctx context.Context) {
 	}
 	if h.of == nil {
 		h.of = mateHosts{h.ws}
+	}
+	if h.limits == nil {
+		h.limits = mateHostLimits
 	}
 	watched := map[string]bool{}
 	for _, owner := range h.of.owners() {
@@ -243,10 +264,14 @@ func (h *hostWatch) checkOne(ctx context.Context, project, pid string) {
 	}
 	m.suspect = false
 	now := h.now()
-	m.restarts = slices.DeleteFunc(m.restarts, func(at time.Time) bool { return now.Sub(at) >= hostRestartWindow })
-	if len(m.restarts) >= hostRestartLimit {
+	m.restarts = h.limits[len(h.limits)-1].left(m.restarts, now)
+	for _, l := range h.limits {
+		n := len(l.left(m.restarts, now))
+		if n < l.restarts {
+			continue
+		}
 		m.gaveUp, m.dirty = true, true
-		m.notice = fmt.Sprintf("%s: host died %d times in %dm; not restarting", h.of.name(project), len(m.restarts)+1, int(hostRestartWindow/time.Minute))
+		m.notice = fmt.Sprintf("%s: host died %d times in %dm; not restarting", h.of.name(project), n+1, int(l.within/time.Minute))
 		h.say(m.notice + "; start it again by hand")
 		h.tell(ctx, project, m.notice+"; start it again by hand")
 		return
@@ -273,7 +298,7 @@ func (h *hostWatch) checkOne(ctx context.Context, project, pid string) {
 		resumed = "started a fresh session"
 	}
 	h.say(fmt.Sprintf("%s: host pid %s died; started again (%d of %d in %dm), %s", h.of.name(project), pid,
-		len(m.restarts), hostRestartLimit, int(hostRestartWindow/time.Minute), resumed))
+		len(h.limits[0].left(m.restarts, now)), h.limits[0].restarts, int(h.limits[0].within/time.Minute), resumed))
 }
 
 func (h *hostWatch) say(line string) {
