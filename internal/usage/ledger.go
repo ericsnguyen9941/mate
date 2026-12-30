@@ -62,6 +62,11 @@ type ledgerRow struct {
 	// else the project's crew_tokens, zero when neither. TaskTotal is the
 	// spend measured against it, the same total the observer checks.
 	Budget int64
+	// Node is the machine the crew ran on, empty for this one. Its calls
+	// are not in this database: the row's numbers are unknown, not zero.
+	// TaskUnknown is the same of TaskTotal, a reviewer's node included.
+	Node        string
+	TaskUnknown bool
 }
 
 // writeLedger is the no-crew form: the Mate's row first (mvp.md M5 task
@@ -107,7 +112,7 @@ func writeLedger(ctx context.Context, out io.Writer, w Workspace, handle *db.DB,
 			CtxAvg: t.ContextAvg, CtxMax: t.ContextMax, CtxSum: t.ContextSum, CtxCalls: t.ContextCalls,
 			In: t.Input, Cached: cacheRead + cacheWrite, Out: t.Output, Total: t.Input + cacheRead + cacheWrite + t.Output,
 			Cost: t.Cost, CtxPct: t.ContextPct, Context: t.ContextTokens, CacheRead: cacheRead, CacheWrite: cacheWrite, Asked: t.Questions, WaitedMs: t.WaitedMs,
-			Span: spanWord(t.SpawnedAt, t.ClosedAt),
+			Span: spanWord(t.SpawnedAt, t.ClosedAt), Node: profileByID[crew].Node,
 		})
 	}
 	reviewersOf, reviewOf, err := w.ReviewLinks(project)
@@ -133,6 +138,7 @@ func writeLedger(ctx context.Context, out io.Writer, w Workspace, handle *db.DB,
 	if len(shown) < len(rows) {
 		fmt.Fprintf(out, "showing the mate and the %d largest of %d task(s) by TASK-TOTAL, each with its reviewers; the total line counts all of them\n", top, tasks)
 	}
+	printOnNodes(out, rows[1:])
 	printByModel(out, rows[1:])
 	printCompactWarning(out, harnesses, rows[1:], w.CrewAutocompact())
 	return nil
@@ -155,10 +161,11 @@ func rollUpReviews(rows []ledgerRow, reviewersOf map[string][]string, reviewOf m
 			}
 		}
 		r.Reviews = reviewersOf[r.ID]
-		r.TaskTotal = r.Total
+		r.TaskTotal, r.TaskUnknown = r.Total, r.Node != ""
 		for _, reviewer := range r.Reviews {
 			if j, ok := index[reviewer]; ok {
 				r.TaskTotal += rows[j].Total
+				r.TaskUnknown = r.TaskUnknown || rows[j].Node != ""
 			}
 		}
 	}
@@ -365,9 +372,13 @@ func printLedgerRows(out io.Writer, shown, all []ledgerRow) {
 	var totalCost float64
 	haveCost := false
 	for _, r := range shown {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\n",
-			r.ID, dashIfEmpty(r.State), dashIfEmpty(r.Model), dashIfEmpty(r.Effort), r.Turns,
-			query.HumanizeTokens(r.In), query.HumanizeTokens(r.CacheRead), query.HumanizeTokens(r.CacheWrite), query.HumanizeTokens(r.Out), query.HumanizeTokens(r.Total),
+		turns, tokens := strconv.FormatInt(r.Turns, 10), query.HumanizeTokens
+		if r.Node != "" {
+			turns, tokens = "?", func(int64) string { return "?" }
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\n",
+			r.ID, dashIfEmpty(r.State), dashIfEmpty(r.Model), dashIfEmpty(r.Effort), turns,
+			tokens(r.In), tokens(r.CacheRead), tokens(r.CacheWrite), tokens(r.Out), tokens(r.Total),
 			taskTotalWord(r), budgetColumn(r), budgetPercent(r), reviewsWord(r),
 			costWord(r.Cost), contextWord(r.Context), contextWord(r.CtxAvg), ctxWord(r.CtxPct), r.Asked, waitedWord(r.WaitedMs), r.Span)
 	}
@@ -401,7 +412,24 @@ func taskTotalWord(r ledgerRow) string {
 	if r.ReviewOf != "" || r.ID == "mate" {
 		return "-"
 	}
+	if r.TaskUnknown {
+		return "?"
+	}
 	return query.HumanizeTokens(r.TaskTotal)
+}
+
+// printOnNodes says which rows the total line leaves out, and where their
+// numbers are.
+func printOnNodes(out io.Writer, tasks []ledgerRow) {
+	var on []string
+	for _, r := range tasks {
+		if r.Node != "" {
+			on = append(on, r.ID+" ("+r.Node+")")
+		}
+	}
+	if len(on) > 0 {
+		fmt.Fprintf(out, "not in the total: %d crew(s) that ran on a node, whose own mate.db has their usage: %s\n", len(on), strings.Join(on, ", "))
+	}
 }
 
 // fillBudgets sets each task row's Budget: the crew's own `budget=` (the
@@ -445,6 +473,9 @@ func budgetColumn(r ledgerRow) string {
 func budgetPercent(r ledgerRow) string {
 	if r.Budget <= 0 || r.ReviewOf != "" || r.ID == "mate" {
 		return "-"
+	}
+	if r.TaskUnknown {
+		return "?"
 	}
 	return fmt.Sprintf("%d%%", r.TaskTotal*100/r.Budget)
 }

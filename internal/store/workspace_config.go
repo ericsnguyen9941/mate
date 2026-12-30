@@ -62,6 +62,11 @@ type WorkspaceConfig struct {
 	// DefaultLaneCap wide.
 	Lanes    map[string]int `yaml:"lanes,omitempty"`
 	Projects []ProjectRef   `yaml:"projects"`
+	// Cluster, Nodes and NodeOf are the workspace's place in a cluster
+	// (node.go): a hub's id and its nodes, or on a node its hub's id.
+	Cluster string       `yaml:"cluster,omitempty"`
+	Nodes   []NodeConfig `yaml:"nodes,omitempty"`
+	NodeOf  string       `yaml:"node_of,omitempty"`
 }
 
 // DefaultLaneCap is how many crews may hold a lane workspace.yaml does not
@@ -129,6 +134,7 @@ func (cfg *WorkspaceConfig) clone() WorkspaceConfig {
 	out := *cfg
 	out.Projects = append([]ProjectRef(nil), cfg.Projects...)
 	out.Lanes = maps.Clone(cfg.Lanes)
+	out.Nodes = append([]NodeConfig(nil), cfg.Nodes...)
 	return out
 }
 

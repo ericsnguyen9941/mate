@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/nguyenngocanh94/mate/internal/config"
@@ -208,21 +207,10 @@ func MergeCrew(ctx context.Context, w *store.Workspace, deps Deps, project, crew
 	repo := w.RepoDir(repoCfg.Path)
 	git := deps.git()
 
-	// 4. The crew's worktree. Uncommitted work is not on the branch, so a
-	// merge would land something other than what was reviewed.
-	if rel := meta[MetaWorktree]; rel != "" {
-		worktree := filepath.Join(w.Root(), filepath.FromSlash(rel))
-		if _, statErr := os.Stat(worktree); statErr == nil {
-			dirty, err := git.IsDirty(ctx, worktree)
-			if err != nil {
-				return MergeResult{}, err
-			}
-			if dirty > 0 {
-				return MergeResult{}, mergeRefusal(observability.CodeStateConflict,
-					fmt.Sprintf("crew %s/%s has %d uncommitted file(s) in %s; have the crew commit or drop them, then merge",
-						project, crew, dirty, worktree))
-			}
-		}
+	// 4. The crew's worktree, wherever it is. Uncommitted work is not on the
+	// branch, so a merge would land something other than what was reviewed.
+	if meta, err = placeOf(w, deps, meta[store.MetaNode]).readyToMerge(ctx, project, crew, meta); err != nil {
+		return MergeResult{}, err
 	}
 
 	// A crew that delivers through a pull request is landed by merging it

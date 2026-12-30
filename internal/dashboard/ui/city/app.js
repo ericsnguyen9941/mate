@@ -218,10 +218,11 @@ function applyBoard(t) {
 }
 
 function boardStats(bp, days) {
-  const s = { days, tokens: 0, finished: 0, passed: 0 };
+  const s = { days, tokens: 0, finished: 0, unmeasured: 0, passed: 0 };
   for (const d of bp.days ?? []) {
     s.tokens += d.tokens?.total ?? 0;
     s.finished += d.closed?.finished ?? 0;
+    s.unmeasured += d.done_unmeasured ?? 0;
     s.passed += d.reviews?.pass ?? 0;
   }
   return s;

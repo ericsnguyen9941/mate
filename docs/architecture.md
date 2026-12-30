@@ -42,7 +42,7 @@ names the layers its imports and importers allow.
 | 1 leaf (lá) | Types, rules, formats and OS shims that import no other layer | `assets`, `brief`, `capability`, `config`, `consolecmd`, `crewstate`, `fswatch`, `loopstat`, `memory`, `names`, `observability`, `platform`, `process`, `telemetry` |
 | 2 storage (lưu trữ) | The workspace store and the database and config files beside it | `store`, `db`, `plugin`, `learnings` |
 | 3 read (đọc) | Read models over stored state, and the ports they read through | `query`, `coreapi`, `box`, `timeline/scene`, `timeline/read`, `diagnostics`, `dispatch`, `harness`, `runtime` |
-| 4 integration (tích hợp) | Adapters to something outside mate: harness CLIs, Herdr, the terminal host, git, `gh`, Jev, OS notifications | `harness/catalog`, `harness/agy`, `harness/claude`, `harness/codex`, `harness/grok`, `harness/pi`, `screen`, `screen/fixture`, `screen/jev`, `screen/chain`, `send`, `notice`, `host`, `panerun`, `gitx`, `github`, `facts`, `quota`, `teardown`, `notifications`, `matehost`, `coreclient`, `runtime/herdr` |
+| 4 integration (tích hợp) | Adapters to something outside mate: harness CLIs, Herdr, the terminal host, git, `gh`, Jev, OS notifications | `harness/catalog`, `harness/agy`, `harness/claude`, `harness/codex`, `harness/grok`, `harness/pi`, `screen`, `screen/fixture`, `screen/jev`, `screen/chain`, `send`, `notice`, `host`, `panerun`, `gitx`, `github`, `facts`, `quota`, `teardown`, `notifications`, `matehost`, `coreclient`, `node`, `runtime/herdr` |
 | 5 service (dịch vụ) | Application logic that combines the layers below, and the core that runs it | `spawn`, `outbox`, `autopilot`, `watch`, `timeline`, `recovery`, `refresh`, `prwatch`, `route`, `migrate`, `mateassets`, `hook`, `wake`, `recall`, `dashboard`, `usage`, `usage/why`, `core` |
 | 6 UI (giao diện) | What the captain looks at; Office and City are web pages in `internal/dashboard/ui/`, served by `dashboard` (service) | `ui/console` |
 | 7 binary | Wiring and CLI | `cmd/mate` |
@@ -139,6 +139,7 @@ import `usage`.
 | Crew | `mate crew spawn` (`internal/spawn`) | harness TUI in a Herdr pane, in `.worktrees/<project>-<crew>` | Appends status lines to its `.status` file; stops in `wait-mate` to hand back |
 | PR watcher | `mate pr watch` (`cmd/mate/pr.go`); `prwatch.Sweep` from recovery and the auto daemon | `internal/prwatch`, detached by `prwatch.ExecStarter` | One per crew pull request; on merge or close, queues a line in the outbox and delivers it itself |
 | Read-only dashboard | `mate dashboard` | `cmdDashboard`, `cmd/mate/dashboard.go` | Office/City over `db.OpenRead`; the port is busy while a console or a core serves it |
+| Node request | a hub's mate, `ssh <node> mate node serve <op>` (`internal/node`, `cmd/mate/node_serve.go`) | On another machine, in a workspace of its own | One per request, and one long-lived `stream` per node with an open Crew, held by the hub's core. Runs the same `spawn` code as a local command. A node never calls its hub ([plans/cluster-2026-12-28.md](plans/cluster-2026-12-28.md)) |
 | CLI commands | the Mate, a Crew or the captain | `commands()` table, `cmd/mate/dispatch.go` | Short-lived: `mate send`, `mate wake`, `mate news`, `mate merge`... Read and write `.mate/` directly, not through the console |
 
 In `mate core run` (and in a console built before CON-214), `core.Engine`
@@ -170,7 +171,8 @@ budget, context and no-turn checks after it read the same Projects
 with no hint (`internal/timeline/memo.go`, CON-267/268); then the outbox sender (`internal/outbox`, every
 2 s while a line is queued, otherwise on a wake or every minute, CON-270); the auto daemon (`internal/autopilot`, every 90 s); recovery
 (`internal/recovery`); the watch over the headless Mates' hosts
-(`internal/core/hostwatch.go`, every 5 s, CON-226); the Office/City server (`internal/core/dashboard.go`);
+(`internal/core/hostwatch.go`, every 5 s, CON-226); the streams of the
+nodes that run a Crew (`internal/node/loop.go`); the Office/City server (`internal/core/dashboard.go`);
 the notification loop (`internal/core/notify.go`, on a change, the report's
 deadline or every minute, CON-270). The observer, the outbox loop and the
 auto daemon share the engine's own `*store.Workspace` (`engineOptions`)
@@ -458,6 +460,8 @@ interfaces on the side of each reader, is planned in
 | `projects/<p>/sent.log` | `store` | outbox, `mate send`, hook, refresh, autopilot, the console | box, timeline |
 | `projects/<p>/incidents.log` | `store` | watch, outbox, timeline, `mate crew budget` | box |
 | `projects/<p>/crews/<c>.meta` | `store` | spawn, `mate crew …`, prwatch, autopilot | query, watch, timeline, recovery |
+| `projects/<p>/crews/<c>.node.json`, `.node.json.lock` | `store` | `internal/node` (`Apply`): how far this machine's copy of a Crew on a node has come | the same, in the core's stream and in a command's own pull |
+| `nodes/<n>.json` | `store` | the core's stream and every pull: when a node was last heard, or why it cannot be | `mate node list`, `mate crew dispatch`, query |
 | `projects/<p>/crews/<c>.status` | `store` | the Crew (`echo >> $MATE_STATUS`), prwatch, merge | box, watch, timeline, `mate wake` |
 | `projects/<p>/crews/<c>/brief.md`, `report.md`, `handback.md` | `store` | spawn (brief); the Crew | the Mate, spawn, the console stage, dashboard |
 | `projects/<p>/crews/<c>.prwatch` | `prwatch` | `prwatch.Ensure` (the watcher's pid, in whoever starts it); the watcher removes it | `prwatch.Ensure` and `prwatch.Sweep` |
@@ -474,6 +478,22 @@ interfaces on the side of each reader, is planned in
 | `projects/<p>/mate/host.sock`, `host.jsonl`, `host.launch.json`, `topics/` | `matehost` | the headless host; spawn (`host.launch.json`); `mate mate-agent tui` (`host.launch.json`, when the TUI left another session) | outbox, spawn, `mate mate-agent …`, Office chat, City, notifications, the snapshot's liveness |
 | `projects/<p>/mate/host.log`, `host.log.1` | `matehost` (path), `spawn` (rotation) | the headless host's stdout and stderr (CON-225); a start moves a log of `spawn.HostLogMax` (1 MiB) or more to `host.log.1` | the captain; a failed start quotes its last lines |
 | `projects/<p>/mate/learnings/<c>.md` | `learnings` | the Mate; the app (`## Usage (app)` through `usage/why`, predictions) | `mate wake`, `mate learnings` |
+
+A Crew with `node=` in its `.meta` runs on another machine. Its `.meta`,
+`.status`, brief, report, hand-back, incidents and branch here are a copy
+that `internal/node` keeps, so readers need no case for it; its meta names no
+`agent=`, `pane=` or `worktree=`, which every reader takes for this
+machine's. Whatever reaches a Crew's pane or worktree must go to the node
+instead: `spawn`'s `crewPlace` (`internal/spawn/crew_place.go`, one
+implementation for this machine and one for a node) does for spawn, stop,
+merge and relaunch, `spawn.TellNode` for what is said to the Crew,
+`spawn.NodeCLI` for the rest. `internal/archtest/node_sites_test.go` lists
+every file that may ask which machine a Crew runs on. Its budget and
+transcript are watched by the node's core, and its tokens are in the node's
+`mate.db` only: every count here shows them as unknown, never as zero, and
+leaves the Crew out of tokens per task. A Crew whose copy cannot be written
+keeps the reason in its `.node.json` and is retried on its own, without
+holding up the node's other Crews.
 
 Crews work in `.worktrees/<project>-<crew>`, git worktrees that `spawn`
 creates and removes; `teardown` first stops what the worktree started.

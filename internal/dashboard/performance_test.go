@@ -18,7 +18,7 @@ func TestCrewPerformanceTotalsRepeatLedgerAndPreserveEvidence(t *testing.T) {
 	var got TaskResponse
 	f.get(t, "/api/projects/"+fixtureProject+"/tasks/"+fixtureCrew, http.StatusOK, &got)
 	p := got.Performance
-	if p.Version == "" || p.ModelCalls != int(got.Ledger.Turns) || p.Tokens != performanceTokens(got.Ledger.Tokens) {
+	if p.Version == "" || p.ModelCalls != int(got.Ledger.Turns) || p.Tokens != performanceTokens(*got.Ledger.Tokens) {
 		t.Fatalf("performance %+v differs from ledger %+v", p, got.Ledger)
 	}
 	var segments, prompts diagnostics.Tokens
@@ -113,7 +113,7 @@ func TestCrewPerformanceShowsNativeFailureDespiteSuccessfulWrapper(t *testing.T)
 	if !found {
 		t.Fatal("successful wrapper hid child command failure")
 	}
-	if got.Performance.Tokens != performanceTokens(got.Ledger.Tokens) {
+	if got.Performance.Tokens != performanceTokens(*got.Ledger.Tokens) {
 		t.Fatal("native facts changed ledger total")
 	}
 }

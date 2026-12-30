@@ -281,7 +281,8 @@ function drawBoard(ctx, { name, floor, stats }, w, h) {
   ctx.textAlign = 'right';
   ctx.fillText(stats ? `last ${stats.days} days` : 'no board', w - 40, 70);
   const s = stats ?? { tokens: 0, finished: 0, passed: 0 };
-  const rows = [['Tokens', formatTokens(s.tokens)], ['Tasks done', String(s.finished)], ['Reviews passed', String(s.passed)], ['Tokens / task', s.finished ? formatTokens(s.tokens / s.finished) : '—']];
+  const measured = s.finished - (s.unmeasured ?? 0);
+  const rows = [['Tokens', formatTokens(s.tokens)], ['Tasks done', String(s.finished)], ['Reviews passed', String(s.passed)], ['Tokens / task', measured > 0 ? formatTokens(s.tokens / measured) : '—']];
   rows.forEach(([k, v], i) => {
     const y = 172 + i * 84;
     ctx.textAlign = 'left';

@@ -50,6 +50,9 @@ func RecordAtClose(ctx context.Context, w Workspace, project, crew, event string
 // CrewPerformance reads only Deps.Now of the dashboard's dependencies, so
 // the zero Deps (the wall clock) is all it needs.
 func usageBlock(ctx context.Context, w Workspace, project, crew, event string) (string, error) {
+	if err := elsewhere(w, project, crew); err != nil {
+		return "", err
+	}
 	handle, err := db.OpenRead(w)
 	if err != nil {
 		return "", err

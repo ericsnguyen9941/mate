@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
+	"github.com/nguyenngocanh94/mate/internal/node"
 	"github.com/nguyenngocanh94/mate/internal/observability"
 	"github.com/nguyenngocanh94/mate/internal/outbox"
 	"github.com/nguyenngocanh94/mate/internal/send"
@@ -135,6 +137,14 @@ func (e *Engine) reply(ctx context.Context, req coreapi.ActionRequest) (string, 
 	if req.Crew == "" {
 		return "", observability.NewError(observability.CodeUsage, "no crew was named for the reply")
 	}
+	if on, _, err := spawn.TellNode(ctx, ws, deps, req.Target, req.Crew, store.SourceUser, text, node.CLIRequest{
+		Args: []string{"send", "--from", store.SourceUser, "--same-session", "--", req.Target, req.Crew, text},
+	}); on != "" || err != nil {
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("replied to %s on node %s", req.Crew, on), nil
+	}
 	handle, kind, err := spawn.CrewHandle(ctx, ws, deps, req.Target, req.Crew)
 	if err != nil {
 		return "", err
@@ -161,6 +171,11 @@ func (e *Engine) peek(ctx context.Context, req coreapi.ActionRequest) (string, e
 	ws, deps := e.o.Workspace, e.o.Spawn
 	if req.Crew == "" {
 		return "", observability.NewError(observability.CodeUsage, "no crew was named for the peek")
+	}
+	if on, reply, err := spawn.NodeCLI(ctx, ws, deps, req.Target, req.Crew, node.CLIRequest{
+		Args: []string{"peek", "--lines", strconv.Itoa(peekLines), "--", req.Target, req.Crew},
+	}); on != "" || err != nil {
+		return reply.Stdout, err
 	}
 	handle, kind, err := spawn.CrewHandle(ctx, ws, deps, req.Target, req.Crew)
 	if err != nil {

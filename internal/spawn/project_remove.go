@@ -114,11 +114,12 @@ func RemoveProject(ctx context.Context, w *store.Workspace, deps Deps, project s
 			fail("crew "+id, err)
 			continue
 		}
-		if crewstate.State(meta[MetaState]).Closed() || meta[MetaPane] == "" {
+		if crewstate.State(meta[MetaState]).Closed() || meta[MetaPane] == "" && meta[store.MetaNode] == "" {
 			continue
 		}
 		progress("stopping crew " + id)
-		if gone(meta[MetaAgent]) {
+		// Herdr here knows nothing of a crew on a node: its stop asks there.
+		if meta[store.MetaNode] == "" && gone(meta[MetaAgent]) {
 			if err := w.WriteCrewMeta(project, id, clearCrewRunMeta(meta)); err != nil {
 				fail("crew "+id, err)
 				continue

@@ -11,6 +11,7 @@ import (
 	"strconv"
 
 	"github.com/nguyenngocanh94/mate/internal/harness"
+	"github.com/nguyenngocanh94/mate/internal/node"
 	"github.com/nguyenngocanh94/mate/internal/observability"
 	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/send"
@@ -50,6 +51,11 @@ func cmdSend(args []string, stdout, stderr io.Writer) error {
 	opts := send.Options{Marker: *markerFlag, QueueWhileBusy: *queueFlag}
 	deps := liveDeps(w, stderr)
 	project, crew := fs.Arg(0), fs.Arg(1)
+	nodeArgs := []string{"send", nodeSourceArg(source), fmt.Sprintf("--marker=%t", *markerFlag),
+		fmt.Sprintf("--queue=%t", *queueFlag), fmt.Sprintf("--same-session=%t", *sameSession), "--", project, crew, fs.Arg(2)}
+	if ran, err := tellOnNode(w, project, crew, source, fs.Arg(2), node.CLIRequest{Args: nodeArgs}, stdout, stderr); ran || err != nil {
+		return err
+	}
 	if !*sameSession {
 		meta, err := w.ReadCrewMeta(project, crew)
 		if err != nil {

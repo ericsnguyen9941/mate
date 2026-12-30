@@ -252,7 +252,7 @@ func (c cli) cmdCrewDispatch(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	writeLanes(stdout, rows)
-	return nil
+	return writeNodes(stdout, w)
 }
 
 // writeQuota prints the quota evidence for choosing between a rule's

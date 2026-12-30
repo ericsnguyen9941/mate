@@ -105,7 +105,7 @@ func TestTableKeepsEveryCommandAndItsHandler(t *testing.T) {
 	want := map[string]any{
 		"--version": cmdVersion, "-V": cmdVersion,
 		"init": cmdInit, "project": cl.cmdProject, "mate-agent": cl.cmdMate,
-		"crew": nil, "brief": nil, "hook": nil,
+		"crew": nil, "node": nil, "brief": nil, "hook": nil,
 		"remember": cmdRemember, "memory": cmdMemory, "checkpoint": cmdCheckpoint,
 		"recall": cmdRecall, "learnings": cmdLearnings, "wake": cmdWake,
 		"send": cmdSend, "notifications": cmdNotifications, "news": cmdNews,

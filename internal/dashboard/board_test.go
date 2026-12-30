@@ -162,7 +162,7 @@ func TestBoardCountsWhatFinishedWorkCost(t *testing.T) {
 	var cost int64
 	for _, task := range project.Tasks {
 		if task.Crew == fixtureCrew {
-			cost = task.TokensWithReviews
+			cost = *task.TokensWithReviews
 		}
 	}
 	if cost == 0 {

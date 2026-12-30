@@ -12,6 +12,7 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/autopilot"
 	"github.com/nguyenngocanh94/mate/internal/box"
 	"github.com/nguyenngocanh94/mate/internal/crewstate"
+	"github.com/nguyenngocanh94/mate/internal/node"
 	"github.com/nguyenngocanh94/mate/internal/observability"
 	"github.com/nguyenngocanh94/mate/internal/query"
 	"github.com/nguyenngocanh94/mate/internal/send"
@@ -52,6 +53,15 @@ func cmdCrewBudget(args []string, stdout, stderr io.Writer) error {
 	}
 	w, err := resolveWorkspace(*workspaceFlag)
 	if err != nil {
+		return err
+	}
+	nodeArgs := []string{"crew", "budget", "--extend", strconv.FormatInt(*extendFlag, 10), "--reason", reason}
+	if *captainFlag {
+		nodeArgs = append(nodeArgs, "--captain")
+	}
+	if ran, err := onNode(w, fs.Arg(0), fs.Arg(1), node.CLIRequest{
+		Args: append(nodeArgs, "--", fs.Arg(0), fs.Arg(1)),
+	}, stdout, stderr); ran || err != nil {
 		return err
 	}
 	res, err := extendCrewBudget(w, fs.Arg(0), fs.Arg(1), *extendFlag, reason, *captainFlag)

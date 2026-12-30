@@ -340,6 +340,9 @@ func stageRef(ws *store.Workspace, target console.StageTarget) (runtime.AgentSes
 		}
 		meta, err = ws.ReadCrewMeta(target.ProjectID, target.ID)
 		stopped = errCrewStopped(target.ProjectID, target.ID)
+		if on := meta[store.MetaNode]; on != "" && err == nil {
+			stopped = errCrewOnNode(ws, target.ProjectID, target.ID, on)
+		}
 	default:
 		return runtime.AgentSessionRef{}, nil, observability.NewError(observability.CodeUsage,
 			fmt.Sprintf("there is no stage target of kind %q", target.Kind))

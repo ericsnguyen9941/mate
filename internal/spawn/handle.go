@@ -50,8 +50,7 @@ func CrewHandle(ctx context.Context, w *store.Workspace, deps Deps, project, cre
 	if err != nil {
 		return runtime.AgentHandle{}, "", err
 	}
-	return agentHandle(ctx, w, deps, meta, crew, CrewTabLabelPrefix+crew,
-		fmt.Sprintf("crew %s of %s is not running; %s names no agent", crew, project, w.CrewMeta(project, crew)))
+	return placeOf(w, deps, meta[store.MetaNode]).handle(ctx, project, crew, meta)
 }
 
 func agentHandle(ctx context.Context, w *store.Workspace, deps Deps, meta map[string]string, rawID, tabLabel, stopped string) (runtime.AgentHandle, harness.Kind, error) {

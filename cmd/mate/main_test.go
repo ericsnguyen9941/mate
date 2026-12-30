@@ -4,16 +4,22 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/nguyenngocanh94/mate/internal/quota"
 )
 
 // TestMain: started with fakeCoreEnv set, the test binary is not a test run
-// but the fake core `mate core start` runs in core_control_test.go.
+// but the fake core `mate core start` runs in core_control_test.go; with
+// fakeNodeEnv set and a mate command as its arguments, it is the mate of the
+// node in node_test.go.
 func TestMain(m *testing.M) {
 	if os.Getenv(fakeCoreEnv) != "" {
 		os.Exit(fakeCoreMain())
+	}
+	if os.Getenv(fakeNodeEnv) != "" && len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-test.") {
+		os.Exit(fakeNodeMain(os.Args[1:]))
 	}
 	os.Exit(m.Run())
 }

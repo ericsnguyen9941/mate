@@ -88,6 +88,11 @@ func mergeReviewed(ctx context.Context, w *store.Workspace, project, crew, calle
 	}
 	var reviewed []spawn.ReviewedCommit
 	if review != "" {
+		// The review is checked against the crew as it is now, wherever it
+		// runs.
+		if _, err := freshenCrew(ctx, w, project, crew); err != nil {
+			return spawn.MergeResult{}, "", err
+		}
 		fp, _, err := checkReview(ctx, w, gitx.New(), project, crew, review)
 		if err != nil {
 			return spawn.MergeResult{}, "", err

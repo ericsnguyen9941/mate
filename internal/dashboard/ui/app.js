@@ -775,7 +775,7 @@
       ]));
       tr.appendChild(el("td", { "data-label": "started", class: "n", title: day(t.spawned_at), text: shortDay(t.spawned_at) || "?" }));
       tr.appendChild(tookCell(t));
-      tr.appendChild(el("td", { "data-label": "tokens", class: "n", text: fmtTokens(t.tokens && t.tokens.total) }));
+      tr.appendChild(el("td", { "data-label": "tokens", class: "n", text: t.tokens ? fmtTokens(t.tokens.total) : "?" }));
       tr.appendChild(el("td", { "data-label": "cost", class: "n", text: fmtCost(t.cost) }));
       tr.appendChild(el("td", { "data-label": "asked", class: "n", text: String(t.question_count || 0) }));
       tr.appendChild(el("td", { "data-label": "waited", class: "n", text: t.waited_ms ? fmtMs(t.waited_ms) : "–" }));
@@ -1198,7 +1198,7 @@
     var spawnToClose = spawnSpanMs(t);
     return el("div", { class: "card" }, [
       el("div", { class: "facts" }, [
-        el("span", { text: t.turns + " model calls" }),
+        el("span", { text: t.node ? "ran on node " + t.node + ", which counts its calls" : t.turns + " model calls" }),
         el("span", { class: "sep", "aria-hidden": "true", text: "·" }),
         el("span", { text: (t.tool_count || 0) + " tool calls" }),
         el("span", { class: "sep", "aria-hidden": "true", text: "·" }),
@@ -1210,7 +1210,7 @@
         t.last_model ? el("span", { class: "muted", text: t.last_model }) : null
       ]),
       el("div", { class: "split", style: "margin-top:12px" }, [
-        tokenMeter(t.tokens, { label: "tokens", cost: t.cost }),
+        t.tokens ? tokenMeter(t.tokens, { label: "tokens", cost: t.cost }) : el("div", { class: "muted", text: "tokens ? (counted on node " + t.node + ")" }),
         contextMeter(t.context_pct, t.context_tokens_last)
       ]),
       el("div", { class: "facts", style: "margin-top:12px" }, [

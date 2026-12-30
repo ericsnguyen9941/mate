@@ -132,3 +132,9 @@ func (p Paths) migrateLockFile() string {
 func (p Paths) MigrateLog() string {
 	return filepath.Join(p.StateDir(), migrateLogName)
 }
+
+// NodeStateFile is `.mate/nodes/<node>.json`: what the hub last heard of a
+// node (NodeState).
+func (p Paths) NodeStateFile(node string) string {
+	return filepath.Join(p.StateDir(), "nodes", node+".json")
+}

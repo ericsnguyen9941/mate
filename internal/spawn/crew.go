@@ -1,6 +1,7 @@
 package spawn
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/gitx"
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/mateassets"
+	"github.com/nguyenngocanh94/mate/internal/node"
 	"github.com/nguyenngocanh94/mate/internal/observability"
 	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/store"
@@ -157,7 +159,23 @@ type SpawnCrewRequest struct {
 	// the lane. The Mate passes `none` for a task that will never use the
 	// lane's resource.
 	Lane string
+	// Node is the machine the crew runs on (`--node`), one of
+	// workspace.yaml's nodes; empty is this one (crew_node.go).
+	Node string
+	// Base is the commit the branch starts from; empty is the repo's
+	// default branch. A hub pins the crew it spawns on a node to its own.
+	Base string
+	// HubSpawn is, on a node, the hub's id for this spawn
+	// (store.MetaHubSpawn).
+	HubSpawn string
+	// Rules replace this workspace's CREW.md files: a node's crew works
+	// under its hub's.
+	Rules *CrewRules
 }
+
+// CrewRules are the captain's standing rules a brief ends with
+// (store.Workspace.CrewRules).
+type CrewRules struct{ Workspace, Project string }
 
 // CrewResult is what a successful spawn established. Every field except the
 // three delivery ones is also a line of `crews/<id>.meta`.
@@ -195,6 +213,11 @@ type CrewResult struct {
 	// StaleMeta is true when a crew record existed for this id but Herdr no
 	// longer had its agent, so this spawn replaced it.
 	StaleMeta bool
+	// Node is the machine the crew runs on, empty for this one. Worktree
+	// is then the node's path, and Agent, Session, Tab and Pane are empty.
+	Node string
+	// Note is a problem on the node that did not stop the spawn.
+	Note string
 	// TrustDialog is true when the startup settle answered a directory-trust
 	// dialog. v1 expected this to stay false for a crew, because it measured
 	// a linked worktree inheriting the primary repo's trust decision - but a
@@ -313,6 +336,9 @@ func SpawnCrew(ctx context.Context, w *store.Workspace, deps Deps, req SpawnCrew
 	if err != nil {
 		return CrewResult{}, err
 	}
+	if req.Rules != nil {
+		crewRulesWS, crewRulesProject = req.Rules.Workspace, req.Rules.Project
+	}
 	task := oneLineTask(req.Task, briefText)
 
 	repo := w.RepoDir(repoCfg.Path)
@@ -325,18 +351,7 @@ func SpawnCrew(ctx context.Context, w *store.Workspace, deps Deps, req SpawnCrew
 		}
 	}
 	branch := CrewBranchPrefix + crew
-	worktree := w.WorktreeDir(project, crew)
-	lease := WorktreeLease{Repo: repo, Path: worktree, Branch: branch, Base: repoCfg.DefaultBranch}
-
-	// 2. The worktree. Acquire refuses before creating anything when its
-	// preconditions fail, and undoes itself when its isolation guard does;
-	// from here on every failure is compensated.
-	worktrees := deps.worktrees()
-	if err := worktrees.Acquire(ctx, lease); err != nil {
-		return CrewResult{}, err
-	}
-	saga := &crewSaga{deps: deps, git: deps.git(), worktrees: worktrees, lease: lease}
-	result, err := spawnInWorktree(ctx, w, deps, saga, crewPlan{
+	result, err := placeOf(w, deps, req.Node).spawn(ctx, crewPlan{
 		project:          project,
 		crew:             crew,
 		kind:             harnessKind,
@@ -351,20 +366,42 @@ func SpawnCrew(ctx context.Context, w *store.Workspace, deps Deps, req SpawnCrew
 		crewRulesProject: crewRulesProject,
 		repo:             repo,
 		branch:           branch,
-		worktree:         worktree,
+		base:             cmp.Or(req.Base, repoCfg.DefaultBranch),
 		repoCfg:          repoCfg,
 		lane:             lane,
 		delivery:         delivery,
 		autocompact:      w.CrewAutocompact(),
 		budget:           spawnBudget(req, cfg),
 		rotationSlot:     req.RotationSlot,
+		hubSpawn:         req.HubSpawn,
 	})
 	if err != nil {
-		saga.compensate(ctx)
-		recordFailedSpawn(w, project, crew, harnessKind, task, repoCfg.Name, branch, err)
 		return CrewResult{}, err
 	}
 	result.StaleMeta = staleMeta
+	return result, nil
+}
+
+// spawn is SpawnCrew's second half for a crew of this machine.
+func (h thisMachine) spawn(ctx context.Context, plan crewPlan) (CrewResult, error) {
+	w, deps := h.w, h.deps
+	plan.worktree = w.WorktreeDir(plan.project, plan.crew)
+	lease := WorktreeLease{Repo: plan.repo, Path: plan.worktree, Branch: plan.branch, Base: plan.base}
+
+	// 2. The worktree. Acquire refuses before creating anything when its
+	// preconditions fail, and undoes itself when its isolation guard does;
+	// from here on every failure is compensated.
+	worktrees := deps.worktrees()
+	if err := worktrees.Acquire(ctx, lease); err != nil {
+		return CrewResult{}, err
+	}
+	saga := &crewSaga{deps: deps, git: deps.git(), worktrees: worktrees, lease: lease}
+	result, err := spawnInWorktree(ctx, w, deps, saga, plan)
+	if err != nil {
+		saga.compensate(ctx)
+		recordFailedSpawn(w, plan.project, plan.crew, plan.kind, plan.task, plan.repoCfg.Name, plan.branch, err)
+		return CrewResult{}, err
+	}
 	return result, nil
 }
 
@@ -467,6 +504,11 @@ type crewPlan struct {
 	// rotationSlot is the rotation turn recorded as `rotation_slot=`; 0 is
 	// none.
 	rotationSlot int
+	// base is the commit or branch the crew's branch starts from. A node
+	// is pinned to the hub's default branch as pushed, not to this.
+	base string
+	// hubSpawn is SpawnCrewRequest.HubSpawn, empty off a node.
+	hubSpawn string
 }
 
 // spawnBudget is the budget a crew is recorded with: the one the request
@@ -622,6 +664,9 @@ func spawnInWorktree(ctx context.Context, w *store.Workspace, deps Deps, saga *c
 	if plan.rotationSlot > 0 {
 		meta[MetaRotationSlot] = strconv.Itoa(plan.rotationSlot)
 	}
+	if plan.hubSpawn != "" {
+		meta[store.MetaHubSpawn] = plan.hubSpawn
+	}
 	if err := w.WriteCrewMeta(plan.project, plan.crew, meta); err != nil {
 		return CrewResult{}, err
 	}
@@ -709,6 +754,10 @@ func refuseIfCrewLive(ctx context.Context, w *store.Workspace, deps Deps, projec
 	meta, err := w.ReadCrewMeta(project, crew)
 	if err != nil {
 		return false, err
+	}
+	if on, open := node.OpenOn(meta); on != "" && open {
+		return false, observability.NewError(observability.CodeAlreadyExists,
+			fmt.Sprintf("%v: crew %s of project %s runs on node %s; stop it first", ErrCrewRunning, crew, project, on))
 	}
 	name := meta[MetaAgent]
 	if name == "" {

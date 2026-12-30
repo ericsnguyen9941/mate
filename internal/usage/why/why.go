@@ -46,6 +46,9 @@ func Write(ctx context.Context, out io.Writer, w Workspace, handle *db.DB, deps 
 	if err := store.ValidateCrewID(crew); err != nil {
 		return err
 	}
+	if err := elsewhere(w, project, crew); err != nil {
+		return err
+	}
 	server, err := dashboard.New(dashboard.Options{Workspace: w, DB: handle, Deps: deps})
 	if err != nil {
 		return err
@@ -75,6 +78,17 @@ func Write(ctx context.Context, out io.Writer, w Workspace, handle *db.DB, deps 
 		}
 	}
 	return nil
+}
+
+// elsewhere refuses a crew that ran on a node: its model calls were never
+// recorded here, and a page of zeroes would say it made none.
+func elsewhere(w Workspace, project, crew string) error {
+	meta, err := w.ReadCrewMeta(project, crew)
+	if err != nil || meta[store.MetaNode] == "" {
+		return err
+	}
+	return fmt.Errorf("%s ran on node %s, whose own mate.db has its usage: run `mate usage %s %s --why` in the node's workspace",
+		crew, meta[store.MetaNode], project, crew)
 }
 
 // writeWhyHead is the `--why` page's head - the task, its run, the token

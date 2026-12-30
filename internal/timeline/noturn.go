@@ -78,6 +78,10 @@ func (i *Ingester) checkProjectNoTurn(ctx context.Context, project string, after
 		if view.Closed[crew.ID] || crew.state().Closed() {
 			continue
 		}
+		if crew.Meta[store.MetaNode] != "" {
+			// Its transcript is on its node, whose own ledger is asked.
+			continue
+		}
 		open := false
 		for _, inc := range box.OpenIncidents(view, crew.ID) {
 			if inc.Kind == box.IncidentNoTurn {

@@ -83,7 +83,11 @@ func (s *Server) handleBoard(ctx context.Context, r *http.Request, env envelope)
 			word := closedWord(t)
 			p.Days[i].Closed[word]++
 			if word == "finished" {
-				p.Days[i].DoneTokens += t.TokensWithReviews
+				if t.TokensWithReviews == nil {
+					p.Days[i].DoneUnmeasured++
+				} else {
+					p.Days[i].DoneTokens += *t.TokensWithReviews
+				}
 			}
 		}
 		out.Projects = append(out.Projects, p)
@@ -134,6 +138,7 @@ func (s *Server) handleBoard(ctx context.Context, r *http.Request, env envelope)
 			t.MateTokens += d.MateTokens
 			t.CrewTokens += d.CrewTokens
 			t.DoneTokens += d.DoneTokens
+			t.DoneUnmeasured += d.DoneUnmeasured
 			addCounts(t.Spawned, d.Spawned)
 			addCounts(t.Closed, d.Closed)
 			addCounts(t.Reviews, d.Reviews)

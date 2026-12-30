@@ -431,6 +431,7 @@ func TestStoreConfigSharesNothingWithTheWorkspace(t *testing.T) {
 	cfg := w.Config()
 	cfg.Lanes = map[string]int{"xcode": 1}
 	cfg.Projects = []store.ProjectRef{{Name: "a1"}}
+	cfg.Nodes = []store.NodeConfig{{Name: "mini", SSH: "mini", Root: "/n"}}
 	if err := saveAsAnotherProcess(w, cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -441,6 +442,10 @@ func TestStoreConfigSharesNothingWithTheWorkspace(t *testing.T) {
 	got := w.Config()
 	got.Projects[0].Name = "changed"
 	got.Lanes["xcode"] = 9
+	got.Nodes[0].Name = "changed"
+	if _, err := w.Node("mini"); err != nil {
+		t.Errorf("node after writing into Config's copy: %v", err)
+	}
 	if p := w.Projects(); len(p) != 1 || p[0].Name != "a1" {
 		t.Errorf("projects after writing into Config's copy = %+v, want [{Name:a1}]", p)
 	}
@@ -450,8 +455,8 @@ func TestStoreConfigSharesNothingWithTheWorkspace(t *testing.T) {
 
 	// Config copies exactly these; a field that holds a reference, added to
 	// WorkspaceConfig later, has to be copied too (clone, workspace.go).
-	if refs := referenceFields(reflect.TypeOf(store.WorkspaceConfig{}), ""); !reflect.DeepEqual(refs, []string{"Lanes", "Projects"}) {
-		t.Errorf("WorkspaceConfig holds references in %v, but Config copies only [Lanes Projects]", refs)
+	if refs := referenceFields(reflect.TypeOf(store.WorkspaceConfig{}), ""); !reflect.DeepEqual(refs, []string{"Lanes", "Projects", "Nodes"}) {
+		t.Errorf("WorkspaceConfig holds references in %v, but Config copies only [Lanes Projects Nodes]", refs)
 	}
 }
 

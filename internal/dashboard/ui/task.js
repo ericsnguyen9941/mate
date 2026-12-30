@@ -81,10 +81,11 @@ function mateTaskView(h) {
     var machineSub = time && time.tool_elapsed_ms != null && time.prompt_elapsed_ms
       ? h.fmtPct(100 * time.tool_elapsed_ms / time.prompt_elapsed_ms) + " of the crew's time" : "not measured";
     return h.el("div", { class: "task-kpis", role: "list" }, [
-      kpi("tokens", "crew tokens", ledger.turns === 0 ? "–" : h.fmtTokens(tokens.total),
-        "thinking " + h.fmtTokens(tokens.thinking) + " inside output"),
+      ledger.node ? kpi("tokens", "crew tokens", "?", "counted on node " + ledger.node)
+        : kpi("tokens", "crew tokens", ledger.turns === 0 ? "–" : h.fmtTokens(tokens.total),
+          "thinking " + h.fmtTokens(tokens.thinking) + " inside output"),
       mateKpi(body),
-      kpi("calls", "model calls", dashed(ledger.turns), h.count(ledger.tool_count || 0, "tool call")),
+      kpi("calls", "model calls", ledger.node ? "?" : dashed(ledger.turns), ledger.node ? "counted on node " + ledger.node : h.count(ledger.tool_count || 0, "tool call")),
       kpi("time", ledger.closed ? "spawn → close" : "open for", span == null ? "?" : h.fmtMs(span), when),
       kpi("machine", "waiting on the machine", machine, machineSub),
       kpi("context", "context peak", peak == null ? "?" : h.fmtTokens(peak),
@@ -666,8 +667,8 @@ function mateTaskView(h) {
       ]),
       h.el("section", { class: "card glance", "data-glance": "tokens", "aria-label": "Tokens" }, [
         h.el("h3", { text: "Who paid" }),
-        h.el("div", { class: "big num", text: ledger.turns === 0 ? "–" : h.fmtTokens((ledger.tokens || {}).total) }),
-        h.el("p", { class: "answer-sub", text: "the crew, over " + h.count(ledger.turns || 0, "model call") }),
+        h.el("div", { class: "big num", text: ledger.node ? "?" : ledger.turns === 0 ? "–" : h.fmtTokens((ledger.tokens || {}).total) }),
+        h.el("p", { class: "answer-sub", text: ledger.node ? "the crew, counted on node " + ledger.node : "the crew, over " + h.count(ledger.turns || 0, "model call") }),
         mateGlance(jj.mate_turns)
       ]),
       h.el("section", { class: "card glance", "data-glance": "machine", "aria-label": "Waiting on the machine" }, [

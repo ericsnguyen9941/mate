@@ -56,6 +56,9 @@ func cmdWake(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	for _, note := range freshenProject(w, fs.Arg(0)) {
+		fmt.Fprintln(stdout, note)
+	}
 	deps := wake.Deps{Git: gitx.New(), Friction: frictionCheck}
 	text, err := wake.Render(context.Background(), w, deps, fs.Arg(0), time.Now(), !*peek)
 	if err != nil {

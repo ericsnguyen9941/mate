@@ -68,6 +68,12 @@ func (c cli) cmdPRWatch(args []string, stdout, stderr io.Writer) error {
 	if _, ok := w.Project(project); !ok {
 		return fmt.Errorf("%w: %s", store.ErrNoProject, project)
 	}
+	if w.NodeOf() != "" {
+		// The hub sees the `pr-open` line and watches: what a merge sets
+		// off is a Mate's, and there is none here.
+		fmt.Fprintf(stdout, "this machine is a node: the hub watches %s once your status line names it\n", url)
+		return nil
+	}
 	meta, err := w.ReadCrewMeta(project, crew)
 	if err != nil {
 		return err
