@@ -247,7 +247,7 @@ func (h thisMachine) stop(ctx context.Context, project, crew string, meta map[st
 		out.AlreadyGone, out.Forced, out.Confirmed = !stopped.live, stopped.forced, stopped.confirmed
 		out.TabClosed = true
 		if store.CrewDirect(meta) {
-			out.Untaken = untakenLines(w, project, crew)
+			out.Direct, out.Untaken = true, untakenLines(w, project, crew)
 			// Should the teardown fail, the crew is one that was halted: with
 			// an agent on record it would be one whose host died, and the
 			// core would start it again.

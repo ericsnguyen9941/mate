@@ -90,6 +90,8 @@ type StopResult struct {
 	// state: the stop changed nothing, and Teardown and State are the ones
 	// recorded by the stop (or merge) that closed it.
 	AlreadyClosed bool
+	// Direct is true for a crew that ran without a terminal: it had no tab.
+	Direct bool
 	// Untaken are the lines a direct crew's agent never took. Whoever sent
 	// one was told that the crew's host keeps it.
 	Untaken []string
@@ -123,9 +125,11 @@ func (res StopResult) CrewLine(project, crew string) string {
 	if res.AlreadyGone {
 		stopped = "already gone"
 	}
-	tab := "closed"
-	if !res.TabClosed {
-		tab = "not confirmed closed"
+	tab := ", tab closed"
+	if res.Direct {
+		tab = ""
+	} else if !res.TabClosed {
+		tab = ", tab not confirmed closed"
 	}
 	orphan := ""
 	if res.OrphanedWorktree && res.WorktreeRemoved {
@@ -133,13 +137,13 @@ func (res StopResult) CrewLine(project, crew string) string {
 	}
 	switch res.Teardown {
 	case TeardownClean:
-		return fmt.Sprintf("%s/%s: agent %s (%s), tab %s; worktree%s and branch removed (%s was already landed in default); state %s%s",
+		return fmt.Sprintf("%s/%s: agent %s (%s)%s; worktree%s and branch removed (%s was already landed in default); state %s%s",
 			project, crew, agent, stopped, tab, orphan, res.Branch, res.State, res.Cleanup.Note()+res.UntakenNote())
 	case TeardownDiscarded:
-		return fmt.Sprintf("%s/%s: agent %s (%s), tab %s; worktree%s and branch removed with --discard (%d commit(s) ahead, %d dirty file(s) discarded); state %s%s",
+		return fmt.Sprintf("%s/%s: agent %s (%s)%s; worktree%s and branch removed with --discard (%d commit(s) ahead, %d dirty file(s) discarded); state %s%s",
 			project, crew, agent, stopped, tab, orphan, res.Ahead, res.DirtyFiles, res.State, res.Cleanup.Note()+res.UntakenNote())
 	default:
-		return fmt.Sprintf("%s/%s: agent %s (%s), tab %s; worktree and branch kept; state %s",
+		return fmt.Sprintf("%s/%s: agent %s (%s)%s; worktree and branch kept; state %s",
 			project, crew, agent, stopped, tab, res.State)
 	}
 }

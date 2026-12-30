@@ -892,7 +892,7 @@ func TestStopDirectCrewEndsItsHostAndDropsItsMessages(t *testing.T) {
 	if res.AlreadyGone || !res.Confirmed || res.State != spawn.CrewStateFinished || !res.WorktreeRemoved || res.SessionID != session(1) {
 		t.Errorf("result = %+v", res)
 	}
-	if !slices.Equal(res.Untaken, []string{"too late"}) || !strings.Contains(res.CrewLine("shop", "k3"), `1 line(s) its agent never took: "too late"`) {
+	if !slices.Equal(res.Untaken, []string{"too late"}) || !strings.HasPrefix(res.CrewLine("shop", "k3"), "shop/k3: agent crew-k3 (stopped); worktree") || !strings.Contains(res.CrewLine("shop", "k3"), `1 line(s) its agent never took: "too late"`) {
 		t.Errorf("untaken = %q: %s", res.Untaken, res.CrewLine("shop", "k3"))
 	}
 	meta := d.meta(t)

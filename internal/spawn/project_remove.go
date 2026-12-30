@@ -43,12 +43,10 @@ type StoppedAgent struct {
 	Crew string
 	// Stop is what the stop established. For an agent Herdr did not list,
 	// or whose host was gone, which needed no stop beyond clearing its run
-	// meta, it is zero but for Untaken.
+	// meta, it is zero but for Direct and Untaken.
 	Stop StopResult
 	// Cleared is true for such an agent: only its run meta was cleared.
 	Cleared bool
-	// Direct is true for a crew that ran without a terminal.
-	Direct bool
 }
 
 // RemoveProjectResult is what RemoveProject did.
@@ -137,7 +135,7 @@ func RemoveProject(ctx context.Context, w *store.Workspace, deps Deps, project s
 			}
 			if !running {
 				if recorded || len(untaken) > 0 {
-					out.Stopped = append(out.Stopped, StoppedAgent{Crew: id, Stop: StopResult{Untaken: untaken}, Cleared: true, Direct: true})
+					out.Stopped = append(out.Stopped, StoppedAgent{Crew: id, Stop: StopResult{Direct: true, Untaken: untaken}, Cleared: true})
 				}
 				continue
 			}
@@ -155,7 +153,7 @@ func RemoveProject(ctx context.Context, w *store.Workspace, deps Deps, project s
 			fail("crew "+id, err)
 			continue
 		}
-		out.Stopped = append(out.Stopped, StoppedAgent{Crew: id, Stop: res, Direct: store.CrewDirect(meta)})
+		out.Stopped = append(out.Stopped, StoppedAgent{Crew: id, Stop: res})
 	}
 
 	mate, err := w.ReadMateMeta(project)
