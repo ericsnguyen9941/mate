@@ -1,13 +1,13 @@
 ---
 name: crew-recovery
-description: The ladder for a Crew that stopped making progress - look once, one line, relaunch a dead pane, replace a confused Crew, report the failure - plus a Crew that never started and each refusal of `mate send`. Load it on a `blocked` item, when a Crew loops, stops responding, asks what its brief already answers, or shows a dialog or sign-in screen, and before you tell the captain a task failed. Covers Codex, Claude Code, pi, Grok and Antigravity.
+description: The ladder for a Crew that stopped making progress - look once, one line, relaunch a dead agent, replace a confused Crew, report the failure - plus a Crew that never started, one that runs without a pane, and each refusal of `mate send`. Load it on a `blocked` item, when a Crew loops, stops responding, asks what its brief already answers, or shows a dialog or sign-in screen, and before you tell the captain a task failed. Covers Codex, Claude Code, pi, Grok and Antigravity.
 ---
 
 # crew-recovery
 
 `blocked` is the app speaking, not the Crew: the Crew can no longer report for itself.
-You can do four things to a Crew: `peek` reads its pane, `send` types one line, `crew relaunch` restarts a dead one, `crew stop` ends it. There is no interrupt, escape, arrow or bare enter, and you never improvise a keystroke.
-A Crew's harness is in `/usr/local/bin/mate crew list shop`; never assume it is yours.
+You can do four things to a Crew: `peek` shows its pane or its log, `send` gives it one line, `crew relaunch` restarts a dead one, `crew stop` ends it. There is no interrupt, escape, arrow or bare enter, and you never improvise a keystroke.
+A Crew's harness is in `/usr/local/bin/mate crew list shop`; never assume it is yours. `direct` in its PANE column is a Crew without a pane: the same ladder, and its own part below.
 
 ## The ladder
 
@@ -15,7 +15,7 @@ Climb one rung at a time, and stop at the first that works.
 
 1. **Look once.** `/usr/local/bin/mate state shop <id>`: `busy` means mid-turn, and a long quiet build is normal; leave it, unless a `stale` item says it reads as working (below). Otherwise `/usr/local/bin/mate peek shop <id>` once. A dialog, sign-in, usage limit or model error is a failed start (below); the same action three times is a loop (rung 4); a question or a plan awaiting approval is rung 2; real progress is left alone.
 2. **One line.** `/usr/local/bin/mate send shop <id> "<one line>"`. When the brief already answers it, point there: "The brief covers this: append the line at the end of the file, not the top." The captain's decisions are escalated as `wake` says, never guessed. A longer answer goes in a file in your directory, named by absolute path. If one specific line did not move it, a second will not.
-3. **Relaunch a dead pane.** The agent is gone but the worktree, branch and status file are intact: `/usr/local/bin/mate crew relaunch shop <id> --note "<progress the dead pane held>"`. It starts the same profile in a fresh session that knows only the brief and status file. If it fails or the worktree is gone, rung 4.
+3. **Relaunch a dead agent.** The agent is gone but the worktree, branch and status file are intact: `/usr/local/bin/mate crew relaunch shop <id> --note "<progress the dead agent held>"`. It starts the same profile in a fresh session that knows only the brief and status file. If it fails or the worktree is gone, rung 4.
 4. **Replace a confused Crew.** `/usr/local/bin/mate diff shop <id> --stat` shows what it committed. Copy the `# Task` of `/ws/.mate/projects/shop/crews/<id>/brief.md` to `/ws/.mate/projects/shop/mate/briefs/<new-id>.md`, add `- Already tried (crew <id>): ...` lines above `Unknown:` (what it attempted, where it stuck, what not to repeat), and `brief check` it.
    `crew stop` the old one; if it refuses because work is unlanded, keep it and never reach for `--discard`.
    Spawn the replacement with the same `--repo` (and `--scout`). Its profile follows why the first failed: misjudged the work, one step heavier; its harness failed it while the work was on track, the same weight on another harness; unclear, the same profile. Move the old id out of the backlog with what happened and add the new one.
@@ -25,7 +25,7 @@ A low context reading is not stuck; harnesses compact. Never leave a task silent
 
 ## A Crew waiting on a hung task
 
-A `stale` item saying the pane reads as busy or waiting on a background task means neither the pane nor its status moved for longer than a build should take.
+A `stale` item saying the Crew reads as busy or waiting on a background task means neither what it shows nor its status moved for longer than a build should take.
 `peek` once: a progress line or log still growing is a slow build; leave it. Otherwise `send` one line: "Your background task has shown no progress for <time>: stop it, append where it stuck to your status, and carry on without waiting on it unbounded." No new turn by your next look is rung 3 or 4.
 
 ## A Crew that did not start
@@ -35,9 +35,25 @@ Stop it (it committed nothing, so the stop is clean), spawn the same brief under
 With no alternative left, try `default` on another harness once, then tell the captain which harness failed and what it showed, and keep the task queued.
 `warning: <harness> quota is used up` from a spawn means the same, unless the captain chose that harness.
 
+## A Crew without a pane
+
+Its agent runs in a background process, its host. It has no composer and no dialog, and `state` (`via host`) is the agent's own word.
+
+- `peek` prints what the agent was told (`>`), said and ran (`$`), then how it is `now:`. When the host is dead it still prints the log.
+- `needs (...)` in `state` is the sign-in or usage limit of rung 1. A line does not help until that is settled; after it, try one.
+- A busy one takes your line as it is; `--queue` changes nothing. `the agent has it` and `its host keeps it` both mean sent: a kept line reaches the agent at its next step, or after a relaunch. Never send it a second time.
+- `refused by the agent: "<line>" (<why>)`, under `state` or in a `stale` item, is a kept line the agent then turned down. Settle the reason and send the same line, word for word: it is offered again.
+- `agent-gone` is a dead host. The app starts it again by itself, on the same session, at most three times in ten minutes. Leave it, unless `/usr/local/bin/mate core status` says `not running` or `host died ... not restarting`: then `peek` for what it did last, rung 3 once, and rung 4 if it dies again.
+
 ## When `mate send` refuses
 
 Check a send's exit status before you record a line as sent.
+
+- `may or may not have the line`: send the exact same line again; the Crew gets it once.
+- `did not take the line`: nothing was kept; settle the reason it gives, then send again.
+- `the host of crew ... is gone`: nothing was sent; go by `agent-gone` above, and send once it runs again.
+
+The rest are a pane's:
 
 - `is mid-turn`: leave it, or resend with `--queue` to wait behind the current turn.
 - `has unsubmitted text in its composer`: the captain is probably typing there; leave it and say so.
@@ -45,7 +61,7 @@ Check a send's exit status before you record a line as sent.
 - `pane changed while it was being read`: send the same line again.
 - `typed into ... but N enter(s) did not submit it`: retry the exact same command; the app checks its saved attempt against the draft and presses Enter without retyping. If it cannot verify the draft, peek and report; never clear or blindly resend it.
 
-What follows is one part per harness, for telling what a pane shows; read only the Crew's.
+What follows is one part per harness, for telling what a pane shows; read only the Crew's, and none for a Crew without a pane.
 
 ## codex
 
