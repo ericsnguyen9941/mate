@@ -1,7 +1,7 @@
 // Package query is the read boundary between mate's state and its UI: a
 // set of DTOs plus the pure functions that derive capability and attention
-// from them. It opens nothing. There is no database connection, no Herdr
-// session and no file handle in here - load.go is the one file that reads
+// from them. It opens nothing. There is no database connection, no socket
+// and no file handle in here - load.go is the one file that reads
 // `.mate/` through internal/store, and everything else in the package is
 // types and derivation.
 //
@@ -14,9 +14,8 @@
 //
 // Nothing is live. Every status is what a backend recorded, and
 // Snapshot.AsOf is the moment the read finished, so a UI can say how stale
-// the picture is instead of implying it is current. Herdr's screen-scraped
-// agent state is a secondary signal and never a conclusion (mvp.md section
-// 2, decision 8); nothing here approximates it.
+// the picture is instead of implying it is current. The one exception is
+// whether an agent runs, which its host answered (Liveness).
 //
 // Nothing is guessed. Any value whose read can fail is a Field[T] carrying
 // Known/Absent/Unknown plus the reason - authored here, not in the UI, so

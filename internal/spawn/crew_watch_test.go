@@ -29,6 +29,7 @@ func (d *directCrews) watched(t *testing.T) watch.DirectState {
 }
 
 func TestCrewHostWatchSaysWhatTheAgentDoes(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	if s := d.watched(t); s.Alive {
 		t.Errorf("a crew that never ran = %+v", s)
@@ -55,10 +56,10 @@ func TestCrewHostWatchSaysWhatTheAgentDoes(t *testing.T) {
 	if s := d.watched(t); s.Alive || s.Health != (crewstate.Health{}) {
 		t.Errorf("a killed host = %+v", s)
 	}
-	noHerdr(t, d.rt, 0)
 }
 
 func TestCrewHostWatchNamesTheMessagesTheAgentRefused(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	at := time.Date(2026, 12, 30, 10, 0, 1, 0, time.Local)
 	serveRefusingHost(t, d.dir, crewhost.RefusedMessage{ID: "m1", Text: "use blue", Why: "not signed\nin", At: at})
@@ -74,6 +75,7 @@ func TestCrewHostWatchNamesTheMessagesTheAgentRefused(t *testing.T) {
 // A host that takes the question and says nothing is not dead: it runs and
 // gives no answer. It holds nobody for longer than the caller has.
 func TestCrewHostWatchGivesUpOnAHostThatHangs(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	if err := os.MkdirAll(d.dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -111,6 +113,7 @@ func TestCrewHostWatchGivesUpOnAHostThatHangs(t *testing.T) {
 // The observer over a real host's life: nothing is lost while a relaunch
 // has no host running, a host that was killed is, and it is found again.
 func TestTheObserverFollowsADirectCrewThroughARelaunch(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	d.spawn(t)
 	crewtest.AwaitStatus(t, d.dir, crewhost.StatusIdle)
@@ -171,5 +174,4 @@ func TestTheObserverFollowsADirectCrewThroughARelaunch(t *testing.T) {
 	}
 	poll()
 	incidents("runtime_lost open", "runtime_lost resolved")
-	noHerdr(t, d.rt, 0)
 }

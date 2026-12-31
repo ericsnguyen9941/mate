@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"context"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -11,6 +12,8 @@ import (
 	"time"
 
 	"github.com/nguyenngocanh94/mate/internal/crewhost"
+	"github.com/nguyenngocanh94/mate/internal/matehost/matehosttest"
+	"github.com/nguyenngocanh94/mate/internal/process"
 	"github.com/nguyenngocanh94/mate/internal/query"
 	"github.com/nguyenngocanh94/mate/internal/recovery"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
@@ -30,14 +33,13 @@ func recordCrewHost(t *testing.T, w *store.Workspace, crew string, pid int, more
 }
 
 // A direct crew's host that goes on dying is started again three times, then
-// the captain is told once. A crew that is over, stopped, or in a pane has no
-// host to look at.
+// the captain is told once. A crew that is over or stopped has no host to look
+// at.
 func TestCrewHostWatchGivesUpAfterTheLimit(t *testing.T) {
 	w := shopWorkspace(t)
 	recordCrewHost(t, w, "k3", 100, nil)
 	recordCrewHost(t, w, "over", 1, map[string]string{spawn.MetaState: spawn.CrewStateFinished})
 	recordCrewHost(t, w, "stopped", 1, map[string]string{spawn.MetaAgent: ""})
-	recordCrewHost(t, w, "pane", 1, map[string]string{"runner": "", spawn.MetaPane: "p1"})
 	f, h := newFakeHosts(t, w)
 	h.of = crewHosts{w}
 	h.restart = func(_ context.Context, owner, pid string) (recovery.Item, bool) {
@@ -105,6 +107,7 @@ func TestCrewHostWatchGivesUpOnASlowLoop(t *testing.T) {
 // it finds alive.
 func TestTheCoreRestartsAKilledCrewHostAndLeavesALiveOne(t *testing.T) {
 	w, deps, hosts, _ := directCrew(t)
+	deps.Runtime, deps.Names = nil, nil // nothing here needs one
 	dir := w.CrewDir("shop", "k3")
 	crewtest.AwaitStatus(t, dir, crewhost.StatusIdle)
 	var asked atomic.Int64
@@ -238,5 +241,89 @@ func TestCrewHostWatchLeavesACrewThatIsBeingStopped(t *testing.T) {
 	e.crewHosts.check(context.Background())
 	if len(hosts.Starts()) != 2 {
 		t.Fatalf("%d hosts were started, want the dead one started again", len(hosts.Starts()))
+	}
+}
+
+// leaveInPane makes crew k3, whose host died, one that an older mate ran in a
+// Herdr pane, and returns its worktree as the process list names it.
+func leaveInPane(t *testing.T, w *store.Workspace, hosts *crewtest.Hosts) string {
+	t.Helper()
+	hosts.Kill(w.CrewDir("shop", "k3"))
+	meta, err := w.ReadCrewMeta("shop", "k3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{store.MetaCrewRunner, store.MetaCrewPID, store.MetaCrewSocket} {
+		delete(meta, key)
+	}
+	meta[spawn.MetaPane] = "w1:p1"
+	if err := w.WriteCrewMeta("shop", "k3", meta); err != nil {
+		t.Fatal(err)
+	}
+	tree, err := filepath.EvalSymlinks(w.WorktreeDir("shop", "k3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tree
+}
+
+// A crew left in a pane is started in a host once the core found, at two
+// looks, that nothing works in its worktree; never beside its agent, and never
+// after ending one. The watch reads the process list once a minute at most, and
+// snapshots do not read it each time.
+func TestTheCoreStartsAPaneCrewOnceItsAgentEnded(t *testing.T) {
+	w, deps, hosts, _ := directCrew(t)
+	tree := leaveInPane(t, w, hosts)
+	run := matehosttest.Machine(process.InDir{PID: 501, Name: "claude", Dir: tree})
+	deps.Runtime, deps.Names, deps.Processes = nil, nil, run
+	e := New(Options{Workspace: w, Spawn: deps, Harnesses: testHarnesses, Stderr: &bytes.Buffer{}})
+	defer e.Stop()
+	clock := time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC)
+	e.crewHosts.now = func() time.Time { return clock }
+	ctx := context.Background()
+	check := func(step time.Duration, times int) {
+		t.Helper()
+		for range times {
+			e.crewHosts.check(ctx)
+			clock = clock.Add(step)
+		}
+	}
+	check(5*time.Second, 24) // two minutes of looks
+	if len(run.Calls) != 2 || len(hosts.Starts()) != 1 {
+		t.Fatalf("%d readings of the process list, %d hosts; want one a minute and none started", len(run.Calls), len(hosts.Starts()))
+	}
+	for range 5 {
+		if snap, err := e.FreshSnapshot(ctx); err != nil || len(snap.Projects) != 1 {
+			t.Fatalf("snapshot = %+v, %v", snap, err)
+		}
+	}
+	// One is what the Crew's row may take for its own words.
+	if len(run.Calls) > 3 {
+		t.Fatalf("five snapshots read the process list %d times", len(run.Calls)-2)
+	}
+
+	nobody := &process.FakeRunner{}
+	run.Handler = nobody.Run // which says nothing of anybody
+	run.Default = process.Result{}
+	check(time.Minute, 3)
+	if len(hosts.Starts()) != 1 {
+		t.Fatal("a host was started though nobody could tell")
+	}
+
+	run.Handler, run.Default = nil, matehosttest.Machine().Default
+	check(time.Minute, 1)
+	if len(hosts.Starts()) != 1 {
+		t.Fatal("a host was started after one look")
+	}
+	check(time.Minute, 1)
+	meta, err := w.ReadCrewMeta("shop", "k3")
+	if err != nil || !store.CrewDirect(meta) || len(hosts.Starts()) != 2 {
+		t.Fatalf("meta = %v, %v; %d hosts", meta, err, len(hosts.Starts()))
+	}
+	if ran := hosts.Ran(); len(ran) != 2 || ran[1] != ran[0]+" resumed" {
+		t.Errorf("agents = %q, want the second on the first's session", ran)
+	}
+	if notices := e.crewHosts.read(); len(notices) != 0 {
+		t.Errorf("notices = %v", notices)
 	}
 }

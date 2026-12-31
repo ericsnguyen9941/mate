@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/nguyenngocanh94/mate/internal/brief/brieftest"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 )
 
@@ -19,9 +18,9 @@ import (
 // crews/<id>/session-<n>.md and points the new agent at that file, with
 // the note where a relaunch note goes.
 func TestRelaunchCrewFreshComposesTheFourPartsInOrder(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	deps, hosts := crewDeps(t)
 	res, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", BriefText: brieftest.Ship("add the healthcheck"),
 	})
@@ -42,8 +41,6 @@ func TestRelaunchCrewFreshComposesTheFourPartsInOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rec := &promptRecorder{Fake: rt}
-	deps.Runtime = rec
 	message := "Review F1: /healthz returns 200 on a closed database; check the pool first. Already tried: nothing yet."
 	again, err := spawn.RelaunchCrew(context.Background(), w, deps, "shop", "k3", "Already tried: nothing yet",
 		spawn.RelaunchOptions{Fresh: &spawn.FreshSession{Message: message}})
@@ -56,8 +53,8 @@ func TestRelaunchCrewFreshComposesTheFourPartsInOrder(t *testing.T) {
 	if again.InputPath != w.CrewSessionInput("shop", "k3", 2) {
 		t.Fatalf("InputPath = %q, want %q", again.InputPath, w.CrewSessionInput("shop", "k3", 2))
 	}
-	if again.Pane == res.Pane || !again.Stopped {
-		t.Fatalf("the resting pane was not replaced: pane %q (was %q), stopped %v", again.Pane, res.Pane, again.Stopped)
+	if !again.Stopped || len(hosts.Starts()) != 2 {
+		t.Fatalf("the resting agent was not replaced: stopped %v, %d hosts", again.Stopped, len(hosts.Starts()))
 	}
 
 	data, err := os.ReadFile(again.InputPath)
@@ -91,10 +88,11 @@ func TestRelaunchCrewFreshComposesTheFourPartsInOrder(t *testing.T) {
 		t.Fatalf("session input has %d parts, want exactly 4:\n%s", strings.Count(text, "# Part "), text)
 	}
 
-	if len(rec.prompts) != 1 {
-		t.Fatalf("prompts = %q, want exactly one", rec.prompts)
+	told := hosts.Told()
+	if len(told) != 2 {
+		t.Fatalf("told = %q, want the brief and one more", told)
 	}
-	prompt := rec.prompts[0]
+	prompt := told[1]
 	if !strings.Contains(prompt, again.InputPath) || !strings.Contains(prompt, "session 2") {
 		t.Fatalf("prompt %q does not point at the session input", prompt)
 	}
@@ -123,9 +121,9 @@ func TestRelaunchCrewFreshComposesTheFourPartsInOrder(t *testing.T) {
 // The fourth part is the diff from the commit the latest review saw when
 // the caller names one, and says so in its heading.
 func TestRelaunchCrewFreshDiffsFromTheReviewedCommit(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	deps, _ := crewDeps(t)
 	res, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", BriefText: brieftest.Ship("work"),
 	})
@@ -162,9 +160,9 @@ func TestRelaunchCrewFreshDiffsFromTheReviewedCommit(t *testing.T) {
 // Every relaunch that opens a new conversation counts a session; the plain
 // relaunch (brief pointer alone) counts too and writes no session input.
 func TestRelaunchCrewCountsSessions(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	deps, _ := crewDeps(t)
 	if _, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", BriefText: brieftest.Ship("work"),
 	}); err != nil {

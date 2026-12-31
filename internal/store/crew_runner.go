@@ -1,38 +1,39 @@
 package store
 
-import "strings"
-
-// The values of CrewLaunch.Runner and ProjectConfig.CrewRunner: where the
-// agent of a Crew runs.
-const (
-	// CrewRunnerHerdr is a pane of the Herdr session, the default.
-	CrewRunnerHerdr = "herdr"
-	// CrewRunnerDirect is the pipes of a host of the Crew's own, `mate crew
-	// host`, with no terminal (internal/crewhost).
-	CrewRunnerDirect = "direct"
+import (
+	"fmt"
+	"strings"
 )
 
-// ValidCrewRunner reports whether s is a value either setting may hold.
-func ValidCrewRunner(s string) bool { return s == CrewRunnerHerdr || s == CrewRunnerDirect }
+// CrewRunnerDirect says that the agent of a Crew runs on the pipes of a host of
+// the Crew's own, `mate crew host`, with no terminal (internal/crewhost), as
+// every Crew's does. An older mate had another way too, "herdr", a pane of the
+// Herdr session, and the settings chose between them.
+const CrewRunnerDirect = "direct"
 
-// CrewRunnerMode is value with the default filled in: anything but direct is
-// a Herdr pane. A caller that acts on it says so when value is one nobody
-// knows (ValidCrewRunner).
-func CrewRunnerMode(value string) string {
-	if value == CrewRunnerDirect {
-		return CrewRunnerDirect
+// crewRunnerNote is what a reader is told of a value left in a setting that
+// chooses nothing any more, "" for none and for the one that says what happens
+// anyway. key is where it is, and end the command that puts it right.
+func crewRunnerNote(key, value, end string) string {
+	if value == "" || value == CrewRunnerDirect {
+		return ""
 	}
-	return CrewRunnerHerdr
+	return fmt.Sprintf("%s is %q, which chooses nothing any more: every Crew runs without a terminal (`%s` ends this note)", key, value, end)
 }
 
-// MetaCrewRunner is the crew `.meta` key recording where the Crew's agent
-// runs. Only CrewRunnerDirect is ever written: absent is a Herdr pane, so
-// the meta of a Herdr Crew is what it always was. A stop keeps it, and a
-// relaunch follows it whatever the settings say by then.
+// ProjectCrewRunnerNote is Workspace.CrewRunnerNote for a Project's own
+// `crew_runner`.
+func ProjectCrewRunnerNote(project string, cfg ProjectConfig) string {
+	return crewRunnerNote("project.yaml's crew_runner", cfg.CrewRunner, "mate project crew-runner "+project+" workspace")
+}
+
+// MetaCrewRunner is the crew `.meta` key that says where the Crew's agent
+// runs. CrewRunnerDirect is written for every Crew: a meta without the key is
+// of one an older mate started in a Herdr pane, and an older mate that reads a
+// meta takes one without it for that.
 //
 // MetaCrewPID and MetaCrewSocket are the host's pid and the socket it
-// answers on while the Crew runs. Such a meta records no pane, tab, Herdr
-// workspace or session.
+// answers on while the Crew runs.
 const (
 	MetaCrewRunner = "runner"
 	MetaCrewPID    = "pid"
@@ -40,7 +41,8 @@ const (
 )
 
 // CrewDirect reports whether a crew meta is of a Crew whose agent runs in a
-// host of its own and not in Herdr, running or stopped.
+// host of its own, running or stopped. It is not of one that an older mate
+// started in a Herdr pane, and not the hub's record of one on a node.
 func CrewDirect(meta map[string]string) bool {
 	return meta[MetaCrewRunner] == CrewRunnerDirect
 }
@@ -54,9 +56,9 @@ func CrewInPane(meta map[string]string) bool {
 }
 
 // CrewRecorded reports whether a crew meta records an agent that was started
-// on this machine and not stopped: a pane, or a host of its own. A stop
-// drops both. Whether the agent is alive is Herdr's to say of the one and
-// the host's socket's of the other.
+// on this machine and not stopped: a host of its own, or the pane an older
+// mate gave it. A stop drops both. Whether the agent is alive is the host's
+// socket's to say of the one and the process list's of the other.
 func CrewRecorded(meta map[string]string) bool {
 	if CrewDirect(meta) {
 		return strings.TrimSpace(meta["agent"]) != ""

@@ -28,21 +28,12 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/query"
 	"github.com/nguyenngocanh94/mate/internal/recovery"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
 // Deps is what a migrate needs from outside the workspace.
 type Deps struct {
-	// Runtime is asked which Crews in a pane still run
-	// (query.ReadLiveness). Nil, or a Herdr that cannot be asked, leaves
-	// the question open.
-	Runtime runtime.ReadAdapter
-	// Session is the workspace's Herdr session (spawn.SessionSpec). Its
-	// ConfigHome holds the session owner marker the link repair of a moved
-	// workspace settles.
-	Session runtime.SessionSpec
 	// Harnesses and Binary are what the link repair of a moved workspace
 	// repoints the Mates' hooks with (recovery.Env). An empty Binary
 	// leaves the hooks alone.
@@ -179,9 +170,8 @@ func movedFrom(ws *store.Workspace) (string, bool) {
 
 // repairLinks makes the link repair the console makes on layout 2
 // (recovery.RepairLinks), under `.mate/recover.lock`, and says what it did.
-// The session may be renamed by it, so deps follows. A root or owner
-// repair that failed is a refusal: nothing is moved over a workspace.yaml,
-// a brief or a session that still names the old root. Any other failed
+// A root repair that failed is a refusal: nothing is moved over a
+// workspace.yaml or a brief that still names the old root. Any other failed
 // repair (a worktree re-attach, a Mate's hooks) is a warning, printed at
 // once and returned: the root is recorded by then, so a rerun would not
 // try it again, and a refusal that vanishes on rerun says nothing useful.
@@ -191,15 +181,14 @@ func repairLinks(ctx context.Context, ws *store.Workspace, deps *Deps, out io.Wr
 		return nil, nil, fmt.Errorf("recovery lock: %w", err)
 	}
 	defer unlock()
-	fixes := recovery.RepairLinks(ctx, recovery.Env{WS: ws, Git: deps.Git, Harnesses: deps.Harnesses, Binary: deps.Binary, ConfigHome: deps.Session.ConfigHome})
-	deps.Session.Name = ws.Session()
+	fixes := recovery.RepairLinks(ctx, recovery.Env{WS: ws, Git: deps.Git, Harnesses: deps.Harnesses, Binary: deps.Binary})
 	var failed []Refusal
 	var warnings []string
 	for _, f := range fixes {
 		switch {
 		case f.Err == nil:
 			fmt.Fprintf(out, "repaired %s: %s\n", f.Step, f.What)
-		case f.Step == "root" || f.Step == "owner":
+		case f.Step == "root":
 			failed = append(failed, Refusal{Reason: fmt.Sprintf("link repair: %s: %v", f.What, f.Err)})
 		default:
 			w := fmt.Sprintf("link repair: %s: %v", f.What, oneLine(f.Err))
@@ -215,8 +204,8 @@ func repairLinks(ctx context.Context, ws *store.Workspace, deps *Deps, out io.Wr
 
 const (
 	lockHeld = "another mate migrate is running on this workspace"
-	// livenessBound caps the question to Herdr, so a wedged server makes
-	// a migrate refuse rather than hang.
+	// livenessBound caps the question to the hosts, so a wedged one makes a
+	// migrate refuse rather than hang.
 	livenessBound = 5 * time.Second
 	// stagingInfix is in the name a repo named like its project is moved
 	// aside to: `<root>/<p>.migrating-<nonce>`.
@@ -234,12 +223,7 @@ func Plan(ctx context.Context, ws *store.Workspace, deps Deps) ([]Move, []Refusa
 		return nil, nil, fmt.Errorf("read %s: %w", ws.MigrateLog(), err)
 	}
 	lctx, cancel := context.WithTimeout(ctx, livenessBound)
-	live := query.ReadLiveness(lctx, deps.Runtime, deps.Session)
-	cancel()
-	// A host is asked within a bound of its own: a slow Herdr must not
-	// make a live Mate read as stopped.
-	hctx, cancel := context.WithTimeout(ctx, livenessBound)
-	live.Hosts, live.CrewHosts = spawn.HostLiveness(hctx, ws), spawn.CrewHostLiveness(hctx, ws)
+	live := query.Liveness{Hosts: spawn.HostLiveness(lctx, ws), CrewHosts: spawn.CrewHostLiveness(lctx, ws)}
 	cancel()
 	snap, err := query.LoadLive(ctx, ws, query.Harnesses{}, nil, live)
 	if err != nil {

@@ -211,7 +211,7 @@ func runCore(ctx context.Context, ws *store.Workspace, deps spawn.Deps, notifier
 		tcpErr = serving.Err.Error()
 	}
 	fmt.Fprint(stdout, officeCityLines(serving.URL, serving.LANURL, tcpErr))
-	fmt.Fprint(stdout, herdrLogLines(ws))
+	fmt.Fprint(stdout, coreLogLine(ws))
 	if line, err := engine.Notifications(); err != nil {
 		fmt.Fprintf(stderr, "mate core: notifications: %v\n", err)
 	} else if line != "" {

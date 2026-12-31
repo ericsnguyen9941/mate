@@ -138,8 +138,8 @@ func TestLiveAcceptanceMateRunsATask(t *testing.T) {
 		t.Logf("sent.log %s → %s: %s", e.Source, e.Target, e.Text)
 	}
 
-	if stopped, err := spawn.StopCrew(ctx, w, deps, "shop", crew, true); err != nil || !stopped.Confirmed {
-		t.Fatalf("StopCrew = %+v, %v; want the agent gone", stopped, err)
+	if _, err := spawn.StopCrew(ctx, w, deps, "shop", crew, true); err != nil {
+		t.Fatalf("StopCrew: %v", err)
 	}
 	if _, err := spawn.StopMate(ctx, w, deps, "shop"); err != nil {
 		t.Fatalf("StopMate: %v", err)

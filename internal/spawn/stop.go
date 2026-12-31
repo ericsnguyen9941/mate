@@ -9,9 +9,7 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/observability"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/store"
-
 	"github.com/nguyenngocanh94/mate/internal/teardown"
 )
 
@@ -28,21 +26,15 @@ type StopResult struct {
 	// AlreadyGone is true when the agent was gone before the stop: the meta
 	// was stale and nothing had to be killed.
 	AlreadyGone bool
-	// Confirmed is true when the stop proved the agent gone: a Mate's host
-	// let its lock go, or, for a Crew in a pane, confirmGone found the agent
-	// neither by name nor in the session inventory. It is false when the
-	// absence was only inferred - Herdr's session list did not report the
-	// session running, so no agent could be asked about - and false on a
-	// stop that changed nothing because the record was already closed. Only a
-	// confirmed stop may be taken to mean the harness has stopped writing its
-	// transcript.
+	// Confirmed is true when the stop proved the agent gone: its host let its
+	// lock go, or nothing works any more where an older mate had left it in a
+	// Herdr pane. It is false on a stop that changed nothing because the
+	// record was already closed, and of a crew with no agent on record. Only
+	// a confirmed stop may be taken to mean the harness has stopped writing
+	// its transcript.
 	Confirmed bool
-	// TabClosed is true when the tab was removed, or there was none.
-	TabClosed bool
-	// Forced says why the stop closed the agent's pane instead of letting
-	// the harness exit on its own: no verified graceful stop, or one that
-	// did not end the agent (plan section 3.7). Empty when the harness
-	// exited, or when there was no live agent to stop.
+	// Forced says why the agent's end was not its own clean exit. Empty when
+	// the harness exited, or when there was no live agent to stop.
 	Forced string
 
 	// The fields below are set only by StopCrew; a Mate has no worktree or
@@ -91,10 +83,11 @@ type StopResult struct {
 	// state: the stop changed nothing, and Teardown and State are the ones
 	// recorded by the stop (or merge) that closed it.
 	AlreadyClosed bool
-	// Direct is true for a crew that ran without a terminal: it had no tab.
-	Direct bool
-	// Untaken are the lines a direct crew's agent never took. Whoever sent
-	// one was told that the crew's host keeps it.
+	// FromPane is true for a crew an older mate had left in a Herdr pane
+	// (PaneTabNote).
+	FromPane bool
+	// Untaken are the lines the crew's agent never took. Whoever sent one was
+	// told that the crew's host keeps it.
 	Untaken []string
 }
 
@@ -126,11 +119,9 @@ func (res StopResult) CrewLine(project, crew string) string {
 	if res.AlreadyGone {
 		stopped = "already gone"
 	}
-	tab := ", tab closed"
-	if res.Direct {
-		tab = ""
-	} else if !res.TabClosed {
-		tab = ", tab not confirmed closed"
+	tab := ""
+	if res.FromPane {
+		tab = "; " + PaneTabNote
 	}
 	orphan := ""
 	if res.OrphanedWorktree && res.WorktreeRemoved {
@@ -138,13 +129,13 @@ func (res StopResult) CrewLine(project, crew string) string {
 	}
 	switch res.Teardown {
 	case TeardownClean:
-		return fmt.Sprintf("%s/%s: agent %s (%s)%s; worktree%s and branch removed (%s was already landed in default); state %s%s",
+		return fmt.Sprintf("%s/%s: agent %s (%s%s); worktree%s and branch removed (%s was already landed in default); state %s%s",
 			project, crew, agent, stopped, tab, orphan, res.Branch, res.State, res.Cleanup.Note()+res.UntakenNote())
 	case TeardownDiscarded:
-		return fmt.Sprintf("%s/%s: agent %s (%s)%s; worktree%s and branch removed with --discard (%d commit(s) ahead, %d dirty file(s) discarded); state %s%s",
+		return fmt.Sprintf("%s/%s: agent %s (%s%s); worktree%s and branch removed with --discard (%d commit(s) ahead, %d dirty file(s) discarded); state %s%s",
 			project, crew, agent, stopped, tab, orphan, res.Ahead, res.DirtyFiles, res.State, res.Cleanup.Note()+res.UntakenNote())
 	default:
-		return fmt.Sprintf("%s/%s: agent %s (%s)%s; worktree and branch kept; state %s%s",
+		return fmt.Sprintf("%s/%s: agent %s (%s%s); worktree and branch kept; state %s%s",
 			project, crew, agent, stopped, tab, res.State, res.UntakenNote())
 	}
 }
@@ -199,51 +190,12 @@ func StopMate(ctx context.Context, w *store.Workspace, deps Deps, project string
 // restart needs, with the session its harness names from disk when it can.
 func closeMateRecord(w *store.Workspace, deps Deps, project string, meta map[string]string, out StopResult) (StopResult, error) {
 	kind, _ := deps.Harnesses.Parse(meta[MetaHarness])
-	if id := sessionAtStop(deps, kind, w.MateDir(project), meta, ""); id != "" {
+	if id := sessionAtStop(deps, kind, w.MateDir(project), meta); id != "" {
 		meta[MetaSessionID] = id
 		out.SessionID = id
 	}
-	out.Confirmed, out.TabClosed = true, true
+	out.Confirmed = true
 	return out, clearRunMeta(w, project, meta, deps.now())
-}
-
-// stopLiveAgent asks for a graceful stop where the harness has one, then
-// forces. A name Herdr already does not know is success, not a failure.
-// forced says why the pane was closed instead, empty when the harness
-// exited on its own.
-func stopLiveAgent(ctx context.Context, deps Deps, handle runtime.AgentHandle) (string, error) {
-	exit, forced := gracefulStop(deps, handle.Kind)
-	if exit != nil {
-		failed := deps.Runtime.StopAgent(ctx, handle, runtime.StopGraceful(exit))
-		if failed == nil || runtime.IsAgentNotFound(failed) {
-			if failed = confirmGone(ctx, deps, handle); failed == nil {
-				return "", nil
-			}
-		}
-		forced = fmt.Sprintf("the %s exit prompt %q did not end the agent (%s)", handle.Kind, exit.ExitPrompt(), oneLineErr(failed))
-	}
-	if err := deps.Runtime.StopAgent(ctx, handle, runtime.StopForce); err != nil && !runtime.IsAgentNotFound(err) {
-		if confirmGone(ctx, deps, handle) == nil {
-			return forced, nil
-		}
-		return forced, err
-	}
-	return forced, confirmGone(ctx, deps, handle)
-}
-
-// gracefulStop is the harness's verified graceful stop, or nil and why
-// there is none: unsupported, unknown, or a kind no profile is registered
-// for all go straight to the force stop (plan section 3.7).
-func gracefulStop(deps Deps, kind harness.Kind) (harness.GracefulStopper, string) {
-	profile, err := deps.Harnesses.Lookup(kind)
-	if err != nil {
-		return nil, oneLineErr(err)
-	}
-	c := profile.Capabilities().GracefulStop
-	if !c.Verified() {
-		return nil, fmt.Sprintf("the %s harness declares no verified graceful stop (%s)", kind, capReason(c.Status, c.Reason))
-	}
-	return c.Impl, ""
 }
 
 // capReason is why a capability is not verified, for a note: its declared
@@ -258,51 +210,12 @@ func capReason(status harness.CapStatus, reason string) string {
 	return string(status)
 }
 
-// confirmGone is the only way a stop is confirmed: `agent get` must not find
-// the name and the session inventory must not list it. Either one alone has
-// been observed lagging the other.
-func confirmGone(ctx context.Context, deps Deps, handle runtime.AgentHandle) error {
-	if _, err := deps.Runtime.InspectAgent(ctx, handle); err == nil {
-		return observability.NewError(observability.CodeUnknown,
-			fmt.Sprintf("agent %q is still live; stop is not confirmed", handle.Name)).
-			WithDetails(map[string]any{"agent_name": handle.Name})
-	} else if !runtime.IsAgentNotFound(err) {
-		return observability.WrapError(observability.CodeUnknown,
-			"stop could not be confirmed; the agent was not inspectable", err)
-	}
-	listed, err := deps.Runtime.ListAgents(ctx, handle.Session)
-	if err != nil {
-		return observability.WrapError(observability.CodeUnknown,
-			"stop could not be confirmed; the live inventory was not readable", err)
-	}
-	for _, obs := range listed {
-		if obs.Handle.Name == handle.Name {
-			return observability.NewError(observability.CodeUnknown,
-				fmt.Sprintf("agent %q is gone from `agent get` but still in the session inventory; stop is not confirmed", handle.Name)).
-				WithDetails(map[string]any{"agent_name": handle.Name})
-		}
-	}
-	return nil
-}
-
-// agentLive reports whether Herdr still knows the recorded name.
-func agentLive(ctx context.Context, deps Deps, handle runtime.AgentHandle) (bool, error) {
-	if _, err := deps.Runtime.InspectAgent(ctx, handle); err != nil {
-		if runtime.IsAgentNotFound(err) {
-			return false, nil
-		}
-		return false, err
-	}
-	return true, nil
-}
-
-// sessionAtStop is the session a stopping Mate was in, for the next start to
-// resume (task 35, B11), as its harness names it
-// (harness.SessionIdentity.AtStop) from Herdr's agent_session.value
-// (herdrRef) or from disk. Empty means the harness could not say - or has
+// sessionAtStop is the session a stopping agent was in, for the next start to
+// resume (task 35, B11), as its harness names it from what is on disk about
+// cwd (harness.SessionIdentity.AtStop). Empty means the harness could not say - or has
 // no verified session identity, so there is nothing to resume anyway - and
 // the caller keeps whatever session_id the meta already had.
-func sessionAtStop(deps Deps, kind harness.Kind, mateDir string, meta map[string]string, herdrRef string) string {
+func sessionAtStop(deps Deps, kind harness.Kind, cwd string, meta map[string]string) string {
 	profile, err := deps.Harnesses.Lookup(kind)
 	if err != nil {
 		return ""
@@ -311,10 +224,9 @@ func sessionAtStop(deps Deps, kind harness.Kind, mateDir string, meta map[string
 	if !session.Verified() {
 		return ""
 	}
-	// An unreadable launched_at is the zero time: the harness then has only
-	// herdrRef to go on.
+	// An unreadable launched_at is the zero time, which no harness goes by.
 	launched, _ := time.Parse(time.RFC3339, strings.TrimSpace(meta[MetaLaunchedAt]))
-	return session.Impl.AtStop(mateDir, launched, herdrRef)
+	return session.Impl.AtStop(cwd, launched, "")
 }
 
 // clearRunMeta drops everything that named a live agent and keeps what a

@@ -10,7 +10,6 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/brief/brieftest"
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
@@ -33,9 +32,9 @@ func wantRetired(t *testing.T, what string, err error, more ...string) {
 // Nothing starts on a harness mate has retired, whether a caller names it or
 // workspace.yaml does, and a refusal leaves nothing behind.
 func TestARetiredHarnessStartsNothing(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	deps, hosts := crewDeps(t)
 	ctx := context.Background()
 	spawnCrew := func(kind harness.Kind) error {
 		_, err := spawn.SpawnCrew(ctx, w, deps, spawn.SpawnCrewRequest{Project: "shop", Crew: "k3", Harness: kind, BriefText: brieftest.Ship("work")})
@@ -64,8 +63,8 @@ func TestARetiredHarnessStartsNothing(t *testing.T) {
 	}
 	wantRetired(t, "spawn on the default", spawnCrew(""), "workspace.yaml's default crew harness")
 	wantRetired(t, "start on the default", startMate(""), "workspace.yaml's default mate harness")
-	if rt.LiveAgentCount() != 0 {
-		t.Errorf("%d agent(s) run", rt.LiveAgentCount())
+	if n := len(hosts.Starts()); n != 0 {
+		t.Errorf("%d host(s) were started", n)
 	}
 	if _, err := os.Stat(w.WorktreeDir("shop", "k3")); !os.IsNotExist(err) {
 		t.Errorf("a refused spawn left a worktree: %v", err)
@@ -79,9 +78,9 @@ func TestARetiredHarnessStartsNothing(t *testing.T) {
 // A crew whose meta names a retired harness is still a crew: it is listed,
 // a relaunch is refused before its agent is touched, and it can be closed.
 func TestACrewOfARetiredHarnessCanBeReadAndClosed(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	deps, _ := crewDeps(t)
 	ctx := context.Background()
 	if _, err := spawn.SpawnCrew(ctx, w, deps, spawn.SpawnCrewRequest{Project: "shop", Crew: "k3", BriefText: brieftest.Ship("work")}); err != nil {
 		t.Fatal(err)
@@ -93,14 +92,14 @@ func TestACrewOfARetiredHarnessCanBeReadAndClosed(t *testing.T) {
 		_, err := spawn.RelaunchCrew(ctx, w, deps, "shop", "k3", "", opt)
 		wantRetired(t, "relaunch", err)
 	}
-	if rt.LiveAgentCount() != 1 {
-		t.Fatalf("live agents = %d after a refused relaunch, want the crew's own", rt.LiveAgentCount())
+	if !crewAlive(t, w, "shop", "k3") {
+		t.Fatal("a refused relaunch ended the crew's agent")
 	}
 	if _, err := spawn.StopCrew(ctx, w, deps, "shop", "k3", false); err != nil {
 		t.Fatalf("StopCrew: %v", err)
 	}
-	if rt.LiveAgentCount() != 0 {
-		t.Errorf("live agents = %d after the stop", rt.LiveAgentCount())
+	if crewAlive(t, w, "shop", "k3") {
+		t.Error("the crew's agent runs after the stop")
 	}
 	crews, err := spawn.ListCrews(w, "shop")
 	if err != nil || len(crews) != 1 {

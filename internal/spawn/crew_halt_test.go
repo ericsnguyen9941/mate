@@ -8,19 +8,18 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/brief/brieftest"
 	"github.com/nguyenngocanh94/mate/internal/crewstate"
 	"github.com/nguyenngocanh94/mate/internal/gitx"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
 // HaltCrew is the hard budget ceiling's stop for unlanded work (CON-94):
-// the agent and its tab go, the worktree, the branch and the task stay
+// the agent goes, the worktree, the branch and the task stay
 // open, and the meta names no agent - a crew `crew relaunch` can start
 // again and `crew stop` can still close.
 func TestHaltCrewStopsTheAgentAndKeepsTheWork(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	deps, _ := crewDeps(t)
 	res, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", BriefText: brieftest.Ship("work"), Budget: 2_000_000,
 	})
@@ -36,8 +35,8 @@ func TestHaltCrewStopsTheAgentAndKeepsTheWork(t *testing.T) {
 	if !stopped {
 		t.Fatal("HaltCrew reported no live agent stopped")
 	}
-	if _, ok := rt.Tabs[res.Pane]; ok {
-		t.Fatal("the crew's tab is still open")
+	if crewAlive(t, w, "shop", "k3") {
+		t.Fatal("the crew's host still runs")
 	}
 	if _, statErr := os.Stat(res.Worktree); statErr != nil {
 		t.Fatalf("the worktree is gone: %v", statErr)
@@ -50,7 +49,7 @@ func TestHaltCrewStopsTheAgentAndKeepsTheWork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if meta[spawn.MetaAgent] != "" || meta[spawn.MetaPane] != "" {
+	if store.CrewRecorded(meta) || meta[store.MetaCrewPID] != "" {
 		t.Fatalf("meta still names an agent: %v", meta)
 	}
 	if meta[store.MetaBudget] != "2000000" || meta[spawn.MetaBranch] == "" {

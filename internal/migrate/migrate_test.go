@@ -18,7 +18,6 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/gitx"
 	"github.com/nguyenngocanh94/mate/internal/matehost/matehosttest"
 	"github.com/nguyenngocanh94/mate/internal/migrate"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
@@ -132,16 +131,6 @@ func closedCrew(t *testing.T, w *store.Workspace, proj, crew, repo, repoRel, bri
 	return wt
 }
 
-func liveDeps(t *testing.T) migrate.Deps {
-	t.Helper()
-	rt := runtime.NewFake()
-	spec := runtime.SessionSpec{WorkspaceID: "ws-migrate", Name: "fm-migrate", ConfigHome: t.TempDir(), Names: rt.Names}
-	if _, err := rt.EnsureSession(context.Background(), spec); err != nil {
-		t.Fatal(err)
-	}
-	return migrate.Deps{Runtime: rt, Session: spec}
-}
-
 // tree is every path under root with a digest of its content, so a test can
 // prove that nothing changed.
 func tree(t *testing.T, root string) map[string]string {
@@ -228,7 +217,7 @@ func refused(t *testing.T, err error) []string {
 func TestMigrateMovesTwoReposOfAProject(t *testing.T) {
 	w := oldWorkspace(t, project{"shop", []string{"web", "api"}})
 	root := w.Root()
-	deps := liveDeps(t)
+	deps := migrate.Deps{}
 
 	// Uncommitted work in web: a changed tracked file and an untracked one.
 	writeFile(t, filepath.Join(root, "web", "README.md"), "web, edited\n")
@@ -348,7 +337,7 @@ func TestMigrateMovesTwoReposOfAProject(t *testing.T) {
 func TestMigrateMovesARepoNamedLikeItsProject(t *testing.T) {
 	w := oldWorkspace(t, project{"shop", []string{"web", "shop"}})
 	root := w.Root()
-	deps := liveDeps(t)
+	deps := migrate.Deps{}
 	writeFile(t, filepath.Join(root, "shop", "notes.txt"), "uncommitted\n")
 	// A directory inside the shop repo named like the other repo: its path
 	// today is <root>/shop/web, the web repo's path tomorrow.
@@ -425,7 +414,7 @@ func TestMigrateRefusesBeforeMovingAnything(t *testing.T) {
 		project{"blog", []string{"site"}},
 	)
 	root := w.Root()
-	deps := liveDeps(t)
+	deps := migrate.Deps{}
 
 	// shop: crew k2 is open on web.
 	if err := w.WriteCrewMeta("shop", "k2", map[string]string{"task": "fix", "state": "spawned", "repo": "web"}); err != nil {
@@ -510,7 +499,7 @@ func TestMigrateRefusesBeforeMovingAnything(t *testing.T) {
 // and a closed one is no reason.
 func TestMigrateRefusesAnOpenDirectCrew(t *testing.T) {
 	w := oldWorkspace(t, project{"shop", []string{"web"}})
-	deps := liveDeps(t)
+	deps := migrate.Deps{}
 	meta := map[string]string{"task": "fix", "state": "spawned", "repo": "web", "runner": "direct", "agent": "crew-k2", "pid": "1"}
 	if err := w.WriteCrewMeta("shop", "k2", meta); err != nil {
 		t.Fatal(err)
@@ -530,12 +519,29 @@ func TestMigrateRefusesAnOpenDirectCrew(t *testing.T) {
 	}
 }
 
+// A crew that an older mate left in a pane is refused by its record too, with
+// what to do, and nothing of it changes.
+func TestMigrateRefusesOverACrewLeftInAPane(t *testing.T) {
+	w := oldWorkspace(t, project{"shop", []string{"web"}})
+	meta := map[string]string{"task": "fix", "state": "spawned", "repo": "web", "agent": "crew-k2", "pane": "w1:p1", "tab": "w1:t1", "session": "fm-x"}
+	if err := w.WriteCrewMeta("shop", "k2", meta); err != nil {
+		t.Fatal(err)
+	}
+	_, err := migrate.Run(context.Background(), w, migrate.Deps{}, io.Discard)
+	if got := refused(t, err); len(got) != 1 || !strings.Contains(got[0], "crew shop/k2 is spawned in repo web") || !strings.Contains(got[0], "mate crew stop") {
+		t.Fatalf("refused with %q", got)
+	}
+	if after, err := w.ReadCrewMeta("shop", "k2"); err != nil || after[store.MetaCrewRunner] != "" || after["pane"] != "w1:p1" {
+		t.Errorf("meta = %v, %v", after, err)
+	}
+}
+
 // TestMigrateRefusesOverAMateOfAPane: the agent of a Mate that an older mate
-// ran in a pane may still work in the project, whatever Herdr says, so its
+// ran in a pane may still work in the project, and nothing can ask it, so its
 // record alone is a reason; once a stop cleared it, it is none.
 func TestMigrateRefusesOverAMateOfAPane(t *testing.T) {
 	w := oldWorkspace(t, project{"shop", []string{"web"}})
-	deps := liveDeps(t)
+	deps := migrate.Deps{}
 	if err := w.WriteMateMeta("shop", map[string]string{"harness": "claude", "pane": "w1:p1", "agent": "mate-shop"}); err != nil {
 		t.Fatal(err)
 	}
@@ -559,7 +565,7 @@ func TestMigrateRefusesOverAMateOfAPane(t *testing.T) {
 func TestMigrateFinishesAfterACrashBetweenRenameAndYAML(t *testing.T) {
 	w := oldWorkspace(t, project{"shop", []string{"web"}})
 	root := w.Root()
-	deps := liveDeps(t)
+	deps := migrate.Deps{}
 	wt := closedCrew(t, w, "shop", "k1", "web", "web", "In "+root+"/web.\n")
 	if err := os.MkdirAll(filepath.Join(root, "shop"), 0o755); err != nil {
 		t.Fatal(err)
@@ -605,7 +611,7 @@ func TestMigrateFinishesAfterACrashBetweenRenameAndYAML(t *testing.T) {
 func TestMigrateFinishesAfterACrashAfterTheYAML(t *testing.T) {
 	w := oldWorkspace(t, project{"shop", []string{"web"}})
 	root := w.Root()
-	deps := liveDeps(t)
+	deps := migrate.Deps{}
 	closedCrew(t, w, "shop", "k1", "web", "web", "In "+root+"/web.\n")
 	if err := os.MkdirAll(filepath.Join(root, "shop"), 0o755); err != nil {
 		t.Fatal(err)
@@ -640,7 +646,7 @@ func TestMigrateFinishesAfterACrashAfterTheYAML(t *testing.T) {
 func TestMigrateSameNameFinishesAfterAFailedSecondRename(t *testing.T) {
 	w := oldWorkspace(t, project{"shop", []string{"shop"}})
 	root := w.Root()
-	deps := liveDeps(t)
+	deps := migrate.Deps{}
 	wt := closedCrew(t, w, "shop", "k1", "shop", "shop", "In "+root+"/shop.\n")
 
 	renames := 0
@@ -684,7 +690,7 @@ func TestMigrateSameNameFinishesAfterAFailedSecondRename(t *testing.T) {
 // TestMigrateLockRefusesASecondMigrate: one migrate at a time.
 func TestMigrateLockRefusesASecondMigrate(t *testing.T) {
 	w := oldWorkspace(t, project{"shop", []string{"web"}})
-	deps := liveDeps(t)
+	deps := migrate.Deps{}
 	unlock, ok, err := w.Migration().LockMigrate()
 	if err != nil || !ok {
 		t.Fatalf("LockMigrate: %v %v", ok, err)
@@ -727,7 +733,7 @@ func assertRefusedUntouched(t *testing.T, w *store.Workspace, deps migrate.Deps,
 func TestMigrateRefusesARepoNestedInTheSameNameRepo(t *testing.T) {
 	w := oldWorkspace(t, project{"shop", []string{"shop", "shop/api"}})
 	root := w.Root()
-	deps := liveDeps(t)
+	deps := migrate.Deps{}
 	assertRefusedUntouched(t, w, deps,
 		"repo api of project shop at "+root+"/shop/api is inside repo shop of project shop at "+root+"/shop, which would move")
 }
@@ -741,7 +747,7 @@ func TestMigrateRefusesARepoNestedInAnotherProjectsRepo(t *testing.T) {
 		project{"plug", []string{"web/plugin"}},
 	)
 	root := w.Root()
-	deps := liveDeps(t)
+	deps := migrate.Deps{}
 	assertRefusedUntouched(t, w, deps,
 		"repo plugin of project plug at "+root+"/web/plugin is inside repo web of project site at "+root+"/web, which would move")
 }
@@ -751,7 +757,7 @@ func TestMigrateRefusesARepoNestedInAnotherProjectsRepo(t *testing.T) {
 func TestMigrateWarnsWhenTheDirtyCheckFails(t *testing.T) {
 	w := oldWorkspace(t, project{"shop", []string{"web"}})
 	root := w.Root()
-	deps := liveDeps(t)
+	deps := migrate.Deps{}
 	writeFile(t, filepath.Join(root, "docs", "notes.md"), "not a repo\n")
 	writeFile(t, w.ProjectFile("shop"), "repos:\n    - name: web\n      path: web\n      default_branch: main\n    - name: docs\n      path: docs\n      default_branch: main\n")
 	want := "warning: could not tell whether " + root + "/docs has uncommitted changes ("
@@ -778,7 +784,7 @@ func TestMigrateWarnsWhenTheDirtyCheckFails(t *testing.T) {
 func TestMigrateRepairsTheCaptainsLinkedWorktrees(t *testing.T) {
 	w := oldWorkspace(t, project{"shop", []string{"web"}})
 	root := w.Root()
-	deps := liveDeps(t)
+	deps := migrate.Deps{}
 	beside, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -818,7 +824,7 @@ func (f failRepair) Run(ctx context.Context, cmd gitx.Command) (gitx.Result, err
 func TestMigrateWarnsForALinkedWorktreeItCannotRepair(t *testing.T) {
 	w := oldWorkspace(t, project{"shop", []string{"web"}})
 	root := w.Root()
-	deps := liveDeps(t)
+	deps := migrate.Deps{}
 	deps.Git = gitx.Git{Runner: failRepair{}}
 	beside, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -852,7 +858,7 @@ func TestMigrateWarnsForALinkRepairOtherThanRootOrOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deps := liveDeps(t)
+	deps := migrate.Deps{}
 	deps.Git = gitx.Git{Runner: failRepair{}}
 
 	var out bytes.Buffer
@@ -877,7 +883,7 @@ func TestMigrateWarnsForALinkRepairOtherThanRootOrOwner(t *testing.T) {
 func TestMigrateMakesTheDirectoryOfARepolessProject(t *testing.T) {
 	w := oldWorkspace(t, project{"shop", []string{"web"}}, project{"notes", nil})
 	root := w.Root()
-	deps := liveDeps(t)
+	deps := migrate.Deps{}
 	writeFile(t, filepath.Join(root, "notes"), "a file\n")
 	var out bytes.Buffer
 	_, err := migrate.Run(context.Background(), w, deps, &out)

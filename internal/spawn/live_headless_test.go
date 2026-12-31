@@ -18,7 +18,7 @@ import (
 )
 
 // liveMate is one lab workspace with project shop registered, and the deps a
-// live StartMate needs: no Herdr, and the binary built from this tree.
+// live start of its Mate or a Crew needs: the binary built from this tree.
 type liveMate struct {
 	w    *store.Workspace
 	deps spawn.Deps
@@ -58,7 +58,6 @@ func newLiveMate(t *testing.T) liveMate {
 	}
 	lab := liveMate{w: w, repo: repo, deps: spawn.Deps{
 		Harnesses:        catalog.Default(),
-		ConfigHome:       t.TempDir(),
 		Binary:           binaryPath(t),
 		ReadinessTimeout: 90 * time.Second,
 	}}

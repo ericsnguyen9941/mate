@@ -6,182 +6,203 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/nguyenngocanh94/mate/internal/brief/brieftest"
+	"github.com/nguyenngocanh94/mate/internal/crewhost"
 	"github.com/nguyenngocanh94/mate/internal/harness"
-	"github.com/nguyenngocanh94/mate/internal/harness/catalog"
+	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 	"github.com/nguyenngocanh94/mate/internal/harness/codex"
-	"github.com/nguyenngocanh94/mate/internal/process"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/runtime/herdr"
+	"github.com/nguyenngocanh94/mate/internal/platform"
+	"github.com/nguyenngocanh94/mate/internal/recovery"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
-// TestLiveSpawnCrewCodex is the task 11 proof: a real Codex crew in a real
-// Herdr pane, in its own git worktree, that reads the brief mate pointed it
-// at, commits in its branch, and reports `wait-mate:` through $MATE_STATUS.
-//
-// It asserts the work, not the screen: a new commit on the crew branch that
-// touches README.md, and a status file the crew itself appended to.
-func TestLiveSpawnCrewCodex(t *testing.T) {
-	requireLive(t)
-	session, configHome := liveLabSession(t)
-
-	// TMPDIR must not go through a symlink: Herdr reports a pane cwd with
-	// symlinks resolved and the launch guard compares the two.
-	root := t.TempDir()
-	w, err := store.Init(root, store.Defaults{})
-	if err != nil {
-		t.Fatalf("store.Init: %v", err)
-	}
-	useLabSession(t, w, session)
-	if w, err = store.Open(root); err != nil {
-		t.Fatalf("store.Open: %v", err)
-	}
-
-	repo := filepath.Join(w.ProjectHome("shop"), "shop")
-	if err := os.MkdirAll(repo, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	liveGit(t, repo, "init", "-b", "main")
-	liveGit(t, repo, "config", "user.email", "mate-test@example.com")
-	liveGit(t, repo, "config", "user.name", "mate test")
-	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("# shop\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	liveGit(t, repo, "add", "README.md")
-	liveGit(t, repo, "commit", "-m", "init")
-	if err := w.AddProject("shop", store.ProjectConfig{Repos: []store.RepoConfig{{Path: repo, DefaultBranch: "main"}}}); err != nil {
-		t.Fatalf("AddProject: %v", err)
-	}
-	base := liveGitOut(t, repo, "rev-parse", "main")
-
-	names := runtime.NewMemoryNameRegistry()
-	rt := herdr.NewHerdr(process.ExecRunner{})
-	rt.Names = names
-	rt.StartServer = func(context.Context, string) error {
-		t.Fatal("the lab session is provisioned by the runner; this test must not start a Herdr server")
-		return nil
-	}
-	deps := spawn.Deps{
-		Harnesses:            catalog.Default(),
-		Runtime:              rt,
-		Names:                names,
-		ConfigHome:           configHome,
-		Binary:               binaryPath(t),
-		ReadinessTimeout:     90 * time.Second,
-		StartupPromptTimeout: 60 * time.Second,
-		StartTimeout:         60 * time.Second,
-	}
-	marker := filepath.Join(configHome, "mate", "session-owners", session)
-	_ = os.Remove(marker)
-	t.Cleanup(func() { _ = os.Remove(marker) })
-
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
-	defer cancel()
-
-	res, err := spawn.SpawnCrew(ctx, w, deps, spawn.SpawnCrewRequest{
-		Project: "shop",
-		Crew:    "k3",
-		Harness: codex.KindCodex,
-		BriefText: brieftest.Ship(`Append the line "hello from crew" to README.md, commit it, ` +
-			`then append wait-mate: ready in branch to the status file`),
+// spawnLiveCrew starts Crew k9 of lab's project with a real agent. Whatever a
+// test asserts, the lab is not left with it, its worktree or its branch.
+func spawnLiveCrew(t *testing.T, ctx context.Context, lab liveMate, kind harness.Kind, words string) spawn.CrewResult {
+	t.Helper()
+	res, err := spawn.SpawnCrew(ctx, lab.w, lab.deps, spawn.SpawnCrewRequest{
+		Project: "shop", Crew: "k9", Harness: kind, BriefText: brieftest.Ship(words),
 	})
 	if err != nil {
 		t.Fatalf("SpawnCrew: %v", err)
 	}
 	t.Cleanup(func() {
-		// Whatever this test asserts, the lab must not be left with a crew,
-		// nor with its worktree or branch: this is task 11's live test, not
-		// task 16's, so any unlanded work here is discarded on purpose.
 		stopCtx, stopCancel := context.WithTimeout(context.Background(), time.Minute)
 		defer stopCancel()
-		_, _ = spawn.StopCrew(stopCtx, w, deps, "shop", "k3", true)
+		_, _ = spawn.StopCrew(stopCtx, lab.w, lab.deps, "shop", "k9", true)
 	})
-	t.Logf("spawned crew %s in pane %s (session %s, branch %s)", res.Agent, res.Pane, res.Session, res.Branch)
-	t.Logf("worktree %s\nbrief %s\nstatus %s", res.Worktree, res.BriefPath, res.StatusPath)
-	if res.TrustDialog {
-		// ADR 0028: a linked worktree inherits the primary repo's trust
-		// decision, so seeing one here is news worth recording.
-		t.Logf("note: the startup settle answered a directory-trust dialog for the worktree")
-	}
+	t.Logf("spawned crew %s in host %s (branch %s)\nworktree %s\nbrief %s", res.Agent, res.PID, res.Branch, res.Worktree, res.BriefPath)
 	if res.DeliveryWarning != "" {
 		t.Logf("delivery warning: %s\n%s", res.DeliveryWarning, res.PaneTail)
 	}
+	return res
+}
 
-	handle := runtime.AgentHandle{
-		Session: runtime.SessionHandle{Name: session, ConfigHome: configHome},
-		Name:    res.Agent,
-		RawID:   "k3",
-		Kind:    codex.KindCodex,
-	}
-	status := waitForStatus(t, ctx, w, "k3", "wait-mate:", 120*time.Second, func() string {
-		screen, readErr := rt.ReadAgent(ctx, handle, harness.ReadRecentUnwrapped, 40)
-		if readErr != nil {
-			return "(pane not readable: " + readErr.Error() + ")"
-		}
-		return harness.StartupScreenTail(screen, 20)
-	})
-	t.Logf("status file:\n%s", status)
+// TestLiveSpawnCrewCodex: a real Codex crew in its host and its own git
+// worktree reads the brief mate pointed it at, commits in its branch, and
+// reports `wait-mate:` through $MATE_STATUS. Its branch is ahead of main, so a
+// stop without --discard refuses and changes nothing, and one with it removes
+// the worktree and the branch, while the brief survives every step.
+//
+// It asserts the work, not the log: a new commit on the crew branch that
+// touches README.md, and a status file the crew itself appended to.
+func TestLiveSpawnCrewCodex(t *testing.T) {
+	lab := newLiveMate(t)
+	w := lab.w
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
+	defer cancel()
+	base := liveGitOut(t, lab.repo, "rev-parse", "main")
+	res := spawnLiveCrew(t, ctx, lab, codex.KindCodex, `Append the line "hello from crew" to README.md, commit it, `+
+		`then append wait-mate: ready in branch to the status file`)
+	t.Logf("status file:\n%s", waitForStatus(t, ctx, w, "k9", "wait-mate:", 120*time.Second))
 
-	head := liveGitOut(t, repo, "rev-parse", res.Branch)
-	if head == base {
+	if head := liveGitOut(t, lab.repo, "rev-parse", res.Branch); head == base {
 		t.Fatalf("branch %s is still at the base commit %s; the crew committed nothing", res.Branch, base)
 	}
-	touched := liveGitOut(t, repo, "diff", "--name-only", base, res.Branch)
-	if !strings.Contains(touched, "README.md") {
+	if touched := liveGitOut(t, lab.repo, "diff", "--name-only", base, res.Branch); !strings.Contains(touched, "README.md") {
 		t.Fatalf("the crew's commit does not touch README.md; changed files:\n%s", touched)
 	}
-	readme, err := os.ReadFile(filepath.Join(res.Worktree, "README.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("README.md in the worktree:\n%s", readme)
 
-	// The crew committed, so its branch is ahead of main: a stop without
-	// --discard checks the branch first and refuses before killing anything
-	// (docs/mvp.md section 4b, task 18b), so the agent is still listed.
-	stopped, err := spawn.StopCrew(ctx, w, deps, "shop", "k3", false)
-	if !errors.Is(err, spawn.ErrUnlandedWork) {
-		t.Fatalf("StopCrew: err = %v, want ErrUnlandedWork", err)
+	refused, err := spawn.StopCrew(ctx, w, lab.deps, "shop", "k9", false)
+	if !errors.Is(err, spawn.ErrUnlandedWork) || refused.Ahead < 1 {
+		t.Fatalf("StopCrew = %+v, %v; want ErrUnlandedWork", refused, err)
 	}
-	if stopped.TabClosed {
-		t.Fatal("a refused StopCrew closed the crew tab")
+	if !crewAlive(t, w, "shop", "k9") || !liveBranchExists(t, lab.repo, res.Branch) {
+		t.Fatal("a refused stop must leave the crew running, and its branch")
 	}
-	if stopped.Ahead < 1 {
-		t.Fatalf("stopped.Ahead = %d, want at least 1 commit", stopped.Ahead)
-	}
-	listed, err := rt.ListAgents(ctx, runtime.SessionHandle{Name: session, ConfigHome: configHome})
-	if err != nil {
-		t.Fatalf("ListAgents: %v", err)
-	}
-	stillLive := false
-	for _, obs := range listed {
-		if obs.Handle.Name == res.Agent {
-			stillLive = true
-		}
-	}
-	if !stillLive {
-		t.Fatalf("agent %s is gone after a refused StopCrew; the refusal must change nothing", res.Agent)
-	}
-	// The unlanded work survives the refusal; the deferred cleanup discards
-	// it once this test is done looking at it.
 	if _, err := os.Stat(res.Worktree); err != nil {
-		t.Fatalf("a refused StopCrew removed the worktree: %v", err)
+		t.Fatalf("a refused stop must keep the worktree: %v", err)
+	}
+
+	discarded, err := spawn.StopCrew(ctx, w, lab.deps, "shop", "k9", true)
+	if err != nil || discarded.Teardown != spawn.TeardownDiscarded {
+		t.Fatalf("StopCrew --discard = %+v, %v", discarded, err)
+	}
+	if _, err := os.Stat(res.Worktree); !os.IsNotExist(err) || liveBranchExists(t, lab.repo, res.Branch) || crewAlive(t, w, "shop", "k9") {
+		t.Fatalf("--discard must end the crew and remove its worktree (%v) and branch", err)
+	}
+	if _, err := os.Stat(w.CrewBrief("shop", "k9")); err != nil {
+		t.Fatalf("brief.md must survive a discarded teardown: %v", err)
 	}
 }
 
-// waitForStatus polls crew's status file until it contains want. The
-// failure carries both the status file and the pane, because a crew that
-// never reported is a question about what its screen is showing.
-func waitForStatus(t *testing.T, ctx context.Context, w *store.Workspace, crew, want string, budget time.Duration, pane func() string) string {
+// TestLiveCrewFreshSessionAfterFindings is CON-73's live proof: a real
+// Codex crew is spawned, hands back (`pr-open`), and the Mate's findings
+// open a fresh session for it - a new agent in the same worktree on the
+// same branch, whose opening input on disk is exactly the four parts in
+// order and whose first prompt points at that file.
+func TestLiveCrewFreshSessionAfterFindings(t *testing.T) {
+	lab := newLiveMate(t)
+	w := lab.w
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
+	defer cancel()
+	res := spawnLiveCrew(t, ctx, lab, codex.KindCodex, "Reply with the single word ok and do nothing else.")
+	// The first session's work: a commit, a hand-back, a PR line.
+	if err := os.WriteFile(filepath.Join(res.Worktree, "round1.txt"), []byte("first round\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	liveGit(t, res.Worktree, "add", "round1.txt")
+	liveGit(t, res.Worktree, "-c", "user.email=k9@example.com", "-c", "user.name=k9", "commit", "-q", "-m", "round one")
+	if err := os.WriteFile(w.CrewHandback("shop", "k9"), []byte("## For the next crew\n- round1.txt is the deliverable\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.AppendStatus("shop", "k9", "pr-open: https://github.com/example/shop/pull/1"); err != nil {
+		t.Fatal(err)
+	}
+
+	findings := "Review: F1 round1.txt should end with a newline twice. Already tried: nothing, first round."
+	again, err := spawn.RelaunchCrew(ctx, w, lab.deps, "shop", "k9", "Already tried: nothing, first round",
+		spawn.RelaunchOptions{Fresh: &spawn.FreshSession{Message: findings}})
+	if err != nil {
+		t.Fatalf("RelaunchCrew (fresh): %v", err)
+	}
+	if !again.Stopped || again.PID == res.PID || again.SessionID == res.SessionID || again.Ordinal != 2 || !crewAlive(t, w, "shop", "k9") {
+		t.Fatalf("fresh relaunch = %+v, want the resting agent stopped and a second session in a new host", again)
+	}
+	if got := liveGitOut(t, again.Worktree, "rev-parse", "--abbrev-ref", "HEAD"); got != "mate/k9" {
+		t.Fatalf("the fresh session moved the worktree off its branch: HEAD = %q", got)
+	}
+
+	data, err := os.ReadFile(again.InputPath)
+	if err != nil {
+		t.Fatalf("session input: %v", err)
+	}
+	text := string(data)
+	briefText, _ := os.ReadFile(res.BriefPath)
+	at := -1
+	for _, part := range []string{
+		"# Part 1: your brief", strings.TrimSpace(string(briefText)),
+		"# Part 2: your last hand-back", "round1.txt is the deliverable",
+		"# Part 3: the Mate's message", findings,
+		"# Part 4: change since the last review (git diff --stat main...HEAD)", "round1.txt",
+	} {
+		i := strings.Index(text, part)
+		if i < 0 || i < at {
+			t.Fatalf("session input lacks %q or has it out of order:\n%s", part, text)
+		}
+		at = i
+	}
+	if meta := readCrewMeta(t, w, "k9"); meta[spawn.MetaAgent] != again.Agent || meta[spawn.MetaSessions] != "2" {
+		t.Fatalf("meta agent %q sessions %q, want %q and 2", meta[spawn.MetaAgent], meta[spawn.MetaSessions], again.Agent)
+	}
+}
+
+// TestLiveRecoverAfterTheHostDies: a real Claude crew has had a conversation,
+// its host is killed, and recovery.Run - what the console runs when it opens -
+// brings it back with resumed=true and the recorded session id.
+func TestLiveRecoverAfterTheHostDies(t *testing.T) {
+	lab := newLiveMate(t)
+	w := lab.w
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	res := spawnLiveCrew(t, ctx, lab, claude.KindClaude, "Reply with the single word ok and do nothing else.")
+	// Claude writes a session to disk with its first turn: the crew must have
+	// answered once before there is a conversation to resume.
+	host := crewhost.Dial(w.CrewDir("shop", "k9"))
+	for {
+		if st, err := host.State(ctx); err != nil {
+			t.Fatal(err)
+		} else if st.Status == crewhost.StatusIdle {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	pid, err := strconv.Atoi(res.PID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := platform.Signal(pid, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	for crewAlive(t, w, "shop", "k9") {
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	run := recovery.Run(ctx, w, lab.deps, nil)
+	if run.Err != nil || len(run.Items) != 1 {
+		t.Fatalf("recovery.Run = %+v, %v; want the crew", run.Items, run.Err)
+	}
+	if it := run.Items[0]; it.Err != nil || !it.Resumed {
+		t.Fatalf("%s: err %v resumed %v note %q, want it back with its conversation", it.Name(), it.Err, it.Resumed, it.Note)
+	}
+	if meta := readCrewMeta(t, w, "k9"); meta[spawn.MetaSessionID] != res.SessionID || meta[spawn.MetaResumed] != "true" {
+		t.Fatalf("crew meta = %v, want session %s resumed", meta, res.SessionID)
+	}
+}
+
+// waitForStatus polls crew's status file until it contains want. The failure
+// carries both the status file and the end of the agent's log, because a crew
+// that never reported is a question about what its agent does.
+func waitForStatus(t *testing.T, ctx context.Context, w *store.Workspace, crew, want string, budget time.Duration) string {
 	t.Helper()
 	deadline := time.Now().Add(budget)
-	var text string
 	for {
 		entries, _, err := w.ReadStatus("shop", crew, 0)
 		if err != nil {
@@ -191,12 +212,13 @@ func waitForStatus(t *testing.T, ctx context.Context, w *store.Workspace, crew, 
 		for _, e := range entries {
 			lines = append(lines, e.Line)
 		}
-		text = strings.Join(lines, "\n")
+		text := strings.Join(lines, "\n")
 		if strings.Contains(text, want) {
 			return text
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("crew %s did not report %q within %s\nstatus file:\n%s\npane:\n%s", crew, want, budget, text, pane())
+			log, _ := os.ReadFile(filepath.Join(w.CrewDir("shop", crew), crewhost.LogName))
+			t.Fatalf("crew %s did not report %q within %s\nstatus file:\n%s\nlog:\n%s", crew, want, budget, text, log[max(0, len(log)-4000):])
 		}
 		select {
 		case <-ctx.Done():
@@ -204,6 +226,13 @@ func waitForStatus(t *testing.T, ctx context.Context, w *store.Workspace, crew, 
 		case <-time.After(2 * time.Second):
 		}
 	}
+}
+
+func liveBranchExists(t *testing.T, repo, branch string) bool {
+	t.Helper()
+	cmd := exec.Command("git", "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
+	cmd.Dir = repo
+	return cmd.Run() == nil
 }
 
 func liveGitOut(t *testing.T, dir string, args ...string) string {

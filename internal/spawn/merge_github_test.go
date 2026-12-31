@@ -89,6 +89,7 @@ func githubMergeFixture(t *testing.T, gh *ghScript) (*store.Workspace, spawn.Dep
 }
 
 func TestGitHubMergeRefusesAnUnreviewedMate(t *testing.T) {
+	t.Parallel()
 	gh := &ghScript{views: []github.Result{prView("OPEN", "aaa", "")}}
 	w, deps, res := githubMergeFixture(t, gh)
 	before := headOf(t, w, "main")
@@ -109,6 +110,7 @@ func TestGitHubMergeRefusesAnUnreviewedMate(t *testing.T) {
 }
 
 func TestGitHubMergeMergesThePullRequestAndFinishesTheCrew(t *testing.T) {
+	t.Parallel()
 	for name, caller := range map[string]struct {
 		who      string
 		reviewed []spawn.ReviewedCommit
@@ -154,6 +156,7 @@ func TestGitHubMergeMergesThePullRequestAndFinishesTheCrew(t *testing.T) {
 }
 
 func TestGitHubMergeRefusalsChangeNothing(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		gh       *ghScript
 		noPR     bool
@@ -187,6 +190,7 @@ func TestGitHubMergeRefusalsChangeNothing(t *testing.T) {
 }
 
 func TestGitHubMergePinsTheReviewedHead(t *testing.T) {
+	t.Parallel()
 	gh := &ghScript{views: []github.Result{prView("OPEN", "aaa", ""), prView("MERGED", "aaa", "feedbeef1234")}}
 	w, deps, _ := githubMergeFixture(t, gh)
 	if _, err := spawn.MergeCrew(context.Background(), w, deps, "shop", "k3", spawn.CallerUser, spawn.ReviewedCommit{Head: "aaa"}); err != nil {

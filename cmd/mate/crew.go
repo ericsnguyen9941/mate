@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -157,21 +158,14 @@ func (c cli) cmdCrewSpawn(args []string, stdin io.Reader, stdout, stderr io.Writ
 // a result from a fake-runtime spawn.
 func writeCrewSpawnReport(stdout, stderr io.Writer, w *store.Workspace, res spawn.CrewResult) {
 	if res.StaleMeta {
-		who := "Herdr no longer knew"
-		if res.Pane == "" {
-			who = "that no longer runs"
-		}
-		fmt.Fprintf(stderr, "note: crew %s had a recorded agent %s; the stale record was replaced\n", res.Crew, who)
+		fmt.Fprintf(stderr, "note: crew %s had a recorded agent that no longer runs; the stale record was replaced\n", res.Crew)
 	}
-	writeRunnerNotes(stderr, res.RunnerNote, res.Omitted)
-	if res.UpdateDialog {
-		fmt.Fprintf(stderr, "note: skipped the %s release-update prompt; it returns at the next release\n", res.Harness)
+	if res.SettingNote != "" {
+		fmt.Fprintf(stderr, "note: %s\n", res.SettingNote)
 	}
-	if res.TrustDialog {
-		fmt.Fprintf(stderr, "note: answered the %s directory-trust dialog for %s\n", res.Harness, res.Worktree)
-	}
+	writeOmitted(stderr, res.Omitted)
 	if res.DeliveryWarning != "" {
-		writeDeliveryWarning(stderr, res.DeliveryWarning, res.PaneTail, res.Pane)
+		writeDeliveryWarning(stderr, res.DeliveryWarning, res.PaneTail)
 	}
 	if res.EffortOmitted {
 		fmt.Fprintf(stderr, "note: %s does not take effort %s; it was recorded and left out of the launch\n", res.Harness, res.Effort)
@@ -189,25 +183,17 @@ func writeCrewSpawnReport(stdout, stderr io.Writer, w *store.Workspace, res spaw
 	printTurnEnd(stdout, turnSpawnLine(res.Crew))
 }
 
-// writeRunnerNotes says why a crew runs in a pane though its project asks
-// for a direct one, and what of its launch a direct one runs without.
-func writeRunnerNotes(w io.Writer, note string, omitted []string) {
-	if note != "" {
-		fmt.Fprintf(w, "note: the crew %s\n", note)
-	}
+// writeOmitted says what of its launch a crew runs without.
+func writeOmitted(w io.Writer, omitted []string) {
 	if len(omitted) > 0 {
 		fmt.Fprintf(w, "note: with no terminal the crew runs without %s\n", strings.Join(omitted, "; "))
 	}
 }
 
-// writeDeliveryWarning prints a brief nobody saw the agent take, with the
-// end of its pane, or for a crew without one, of what its host left.
-func writeDeliveryWarning(w io.Writer, warning, tail, pane string) {
-	from := "last lines"
-	if pane != "" {
-		from = "last pane lines"
-	}
-	fmt.Fprintf(w, "warning: %s\n%s:\n%s\n", warning, from, tail)
+// writeDeliveryWarning prints a brief nobody saw the agent take, with the end
+// of what it and its host left.
+func writeDeliveryWarning(w io.Writer, warning, tail string) {
+	fmt.Fprintf(w, "warning: %s\nlast lines:\n%s\n", warning, tail)
 }
 
 // cmdCrewList implements `mate crew list <project>`.
@@ -280,6 +266,14 @@ func cmdCrewList(args []string, stdout, stderr io.Writer) error {
 	if err := tw.Flush(); err != nil {
 		return err
 	}
+	if slices.ContainsFunc(crews, func(c spawn.CrewSummary) bool { return c.Pane != "" }) {
+		looks := spawn.PaneCrews(context.Background(), w, spawn.Deps{})
+		for _, c := range crews {
+			if look, ok := looks[query.CrewKey{Project: fs.Arg(0), Crew: c.Crew}]; ok {
+				fmt.Fprintf(stdout, "crew %s: %s\n", c.Crew, look.Detail(fs.Arg(0), c.Crew))
+			}
+		}
+	}
 	if closed > 0 {
 		fmt.Fprintf(stdout, "(%d closed crew(s) not shown; --all lists them)\n", closed)
 	}
@@ -289,8 +283,9 @@ func cmdCrewList(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
-// paneCell is the PANE column: the pane, the node the crew runs on, or
-// "direct" for one that runs without a terminal.
+// paneCell is the PANE column: "direct" for a crew of this machine, which runs
+// without a terminal, the node another runs on, or the Herdr pane an older mate
+// left one in.
 func paneCell(c spawn.CrewSummary) string {
 	if c.Node != "" {
 		return "node " + c.Node
@@ -311,9 +306,9 @@ func dashIfEmpty(s string) string {
 
 // cmdCrewStop implements `mate crew stop <project> <id> [--discard]`. It
 // refuses up front when the branch carries unlanded work and --discard was
-// not given, and otherwise stops the agent, closes the tab, tears down the
-// worktree and branch, and records the crew as finished or failed
-// (task 16, mvp.md section 4b).
+// not given, and otherwise stops the agent, tears down the worktree and
+// branch, and records the crew as finished or failed (task 16, mvp.md section
+// 4b).
 func (c cli) cmdCrewStop(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("crew stop", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -348,10 +343,11 @@ func (c cli) cmdCrewStop(args []string, stdout, stderr io.Writer) error {
 }
 
 // cmdCrewRelaunch implements `mate crew relaunch <project> <id> [--note <text>]`.
-// `restart` is accepted as the same verb. It is the recovery path for a
-// crew whose Herdr pane or agent is gone: the branch and worktree are kept,
-// the recorded harness is started again in a fresh session, and the brief is
-// pointed at once more (mvp.md M13, "Herdr chết").
+// `restart` is accepted as the same verb. It is the recovery path for a crew
+// whose host or agent is gone, and the way out of a Herdr pane an older mate
+// left one in: the branch and worktree are kept, the recorded harness is
+// started again in a fresh session, and the brief is pointed at once more
+// (mvp.md M13).
 func cmdCrewRelaunch(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("crew relaunch", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -381,8 +377,8 @@ func cmdCrewRelaunch(args []string, stdout, stderr io.Writer) error {
 }
 
 // writeCrewRelaunchReport prints what a relaunch established: the facts a
-// reader needs to attach to the new pane, and the turn-end reminder a Mate
-// in auto mode needs (auto_turn.go). A delivery that could not be confirmed
+// reader needs to find the new agent, and the turn-end reminder a Mate in
+// auto mode needs (auto_turn.go). A delivery that could not be confirmed
 // is a warning, never a failure - the agent is real and the line can be
 // re-sent.
 func writeCrewRelaunchReport(stdout io.Writer, res spawn.RelaunchResult) {
@@ -390,15 +386,18 @@ func writeCrewRelaunchReport(stdout io.Writer, res spawn.RelaunchResult) {
 	if res.Stopped {
 		old = "the previous agent was stopped"
 	}
+	if res.FromPane {
+		old += " in the Herdr pane an older mate gave it; " + spawn.PaneTabNote
+	}
 	fmt.Fprintf(stdout, "relaunched %s/%s: agent %s %s (harness %s%s, repo %s, branch %s, worktree %s; %s)\n",
 		res.Project, res.Crew, res.Agent, res.Place(), res.Harness, relaunchProfileNote(res), res.Repo, res.Branch, res.Worktree, old)
 	if res.DeliveryWarning != "" {
-		writeDeliveryWarning(stdout, res.DeliveryWarning, res.PaneTail, res.Pane)
+		writeDeliveryWarning(stdout, res.DeliveryWarning, res.PaneTail)
 	}
 	if res.Note != "" {
 		fmt.Fprintf(stdout, "warning: %s\n", res.Note)
 	}
-	writeRunnerNotes(stdout, res.RunnerNote, res.Omitted)
+	writeOmitted(stdout, res.Omitted)
 	fmt.Fprintf(stdout, "brief %s\n", res.BriefPath)
 	if res.InputPath != "" {
 		fmt.Fprintf(stdout, "input %s\n", res.InputPath)

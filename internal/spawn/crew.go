@@ -22,25 +22,21 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/mateassets"
 	"github.com/nguyenngocanh94/mate/internal/node"
 	"github.com/nguyenngocanh94/mate/internal/observability"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
-// Crew naming. A crew's branch, worktree, Herdr tab and live agent name are
-// all derived from the crew id, so nothing has to be looked up to find them
-// again after a crash.
+// Crew naming. A crew's branch, worktree and agent name are all derived from
+// the crew id, so nothing has to be looked up to find them again after a
+// crash.
 const (
 	// CrewBranchPrefix + id is the branch a crew works on.
 	CrewBranchPrefix = "mate/"
-	// CrewTabLabelPrefix + id is the Herdr tab label of a crew pane.
-	CrewTabLabelPrefix = "crew-"
 	// CrewAgentNamePrefix is the first half of a crew's live agent name.
 	CrewAgentNamePrefix = "crew"
 )
 
 // Meta keys written to `crews/<id>.meta` on top of the ones a Mate shares
-// (harness, agent, pane, tab, workspace, session, session_id, transcript,
-// started_at, stopped_at).
+// (harness, agent, session_id, transcript, started_at, stopped_at).
 const (
 	// MetaTask is the one-line description of what this crew was spawned for.
 	MetaTask = "task"
@@ -91,15 +87,8 @@ const (
 	CrewStateReviewed = string(crewstate.StateReviewed)
 )
 
-// ErrCrewRunning is returned by SpawnCrew when the recorded crew is still
-// live in Herdr.
+// ErrCrewRunning is returned by SpawnCrew when the recorded crew still runs.
 var ErrCrewRunning = errors.New("crew is already running")
-
-// DefaultBriefDeliveryTimeout bounds the wait for the pane to leave idle
-// after the brief prompt is sent. It is short on purpose: the answer is
-// "did the harness accept the line", not "is the task done", and a crew that
-// is still idle after this long is reported as a warning, never as a failure.
-const DefaultBriefDeliveryTimeout = 30 * time.Second
 
 // SpawnCrewRequest is one `mate crew spawn`.
 type SpawnCrewRequest struct {
@@ -190,20 +179,17 @@ type CrewResult struct {
 	// launch because the harness does not take it.
 	EffortOmitted bool
 	// Budget is the token budget recorded as `budget=`, 0 when none.
-	Budget    int64
-	Task      string
-	Agent     string
-	Session   string
-	Workspace string
-	Tab       string
-	Pane      string
-	// PID is the host of a direct crew, as its meta records it. Such a crew
-	// has no session, workspace, tab or pane.
+	Budget int64
+	Task   string
+	Agent  string
+	paneFields
+	// PID is the crew's host, as its meta records it.
 	PID string
-	// RunnerNote says why the crew runs in a Herdr pane though the project
-	// asks for a direct one.
-	RunnerNote string
-	// Omitted names what of the launch a direct crew runs without.
+	// SettingNote says that a setting still names where the crew is to run,
+	// which nothing chooses any more. Empty when none does.
+	SettingNote string
+	// Omitted names what of the launch the crew runs without for want of a
+	// terminal.
 	Omitted   []string
 	SessionID string
 	// Repo is the name of the project repo the crew works in.
@@ -219,50 +205,35 @@ type CrewResult struct {
 	BriefPath  string
 	StatusPath string
 	StartedAt  time.Time
-	// StaleMeta is true when a crew record existed for this id but Herdr no
-	// longer had its agent, so this spawn replaced it.
+	// StaleMeta is true when a crew record existed for this id but its
+	// agent ran no more, so this spawn replaced it.
 	StaleMeta bool
 	// Node is the machine the crew runs on, empty for this one. Worktree
-	// is then the node's path, and Agent, Session, Tab, Pane and PID are
-	// empty.
+	// is then the node's path, and Agent and PID are empty.
 	Node string
 	// Note is a problem on the node that did not stop the start.
 	Note string
-	// TrustDialog is true when the startup settle answered a directory-trust
-	// dialog. v1 expected this to stay false for a crew, because it measured
-	// a linked worktree inheriting the primary repo's trust decision - but a
-	// live Codex 0.154 crew was measured showing the dialog on 2026-09-17
-	// (TestLiveSpawnCrewCodex): Codex confirms trust per absolute path, and a
-	// crew worktree is always a path it has never seen. The settle step is
-	// therefore load-bearing for crews, not a formality.
-	TrustDialog bool
-	// UpdateDialog is true when the startup settle skipped the harness's
-	// release-update prompt. Codex draws it before the trust dialog on every
-	// launch after a new release is published until the operator dismisses
-	// that version (measured 2026-09-18), so a crew spawn that could not
-	// answer it never reached the composer at all.
-	UpdateDialog bool
-	// BriefDelivered is true when the pane was observed to leave idle after
-	// the brief prompt was sent.
+	// BriefDelivered is true when the agent was seen to take its first
+	// message.
 	BriefDelivered bool
 	// DeliveryWarning is the honest report of a delivery that could not be
 	// confirmed. It is never an error: the crew exists, its worktree exists,
 	// and a human or the Mate can re-send the line.
 	DeliveryWarning string
-	// PaneTail is the screen excerpt behind DeliveryWarning. Empty otherwise.
+	// PaneTail is what the agent and its host last said, behind
+	// DeliveryWarning. Empty otherwise.
 	PaneTail string
 }
 
 // SpawnCrew creates one crew: a git worktree on its own branch, the brief
-// the crew is to follow, a Herdr tab in the project's workspace, the harness
-// running in it, and `crews/<id>.meta` written last.
+// the crew is to follow, `crews/<id>.meta`, and the harness on the pipes of a
+// host of the crew's own.
 //
 // A successful spawn records `state=spawned`: the crew exists and has said
 // nothing yet (mvp.md section 4b).
 //
 // Everything created after the worktree exists is compensated on failure:
-// the agent is stopped, the tab closed, the worktree removed and the branch
-// deleted. `crews/<id>/brief.md` is deliberately kept - it is the evidence
+// the agent is stopped, the worktree removed and the branch deleted. `crews/<id>/brief.md` is deliberately kept - it is the evidence
 // of what was asked for - and because that directory survives, the meta is
 // written too, carrying `state=failed` and `failed_reason=`. A spawn that
 // could not come up must not leave a record that reads as a crew about to
@@ -271,12 +242,6 @@ type CrewResult struct {
 func SpawnCrew(ctx context.Context, w *store.Workspace, deps Deps, req SpawnCrewRequest) (CrewResult, error) {
 	if w == nil {
 		return CrewResult{}, errUsage("spawn: a workspace is required")
-	}
-	if deps.Runtime == nil {
-		return CrewResult{}, errUsage("spawn: a runtime adapter is required")
-	}
-	if deps.Names == nil {
-		deps.Names = runtime.NewMemoryNameRegistry()
 	}
 	project, crew := req.Project, req.Crew
 	if err := store.ValidateProjectName(project); err != nil {
@@ -318,13 +283,11 @@ func SpawnCrew(ctx context.Context, w *store.Workspace, deps Deps, req SpawnCrew
 	if err != nil {
 		return CrewResult{}, err
 	}
-	if req.Node != "" || w.NodeOf() != "" {
-		if err := checkNodeHarness(harnessKind, profile); err != nil {
-			return CrewResult{}, observability.WrapError(observability.CodeUsage, "crew spawn refused, nothing was created", err)
-		}
+	if err := checkCrewHarness(harnessKind, profile); err != nil {
+		return CrewResult{}, observability.WrapError(observability.CodeUsage, "crew spawn refused, nothing was created", err)
 	}
 
-	// 1. The recorded crew, re-checked against Herdr, and the brief. Both
+	// 1. The recorded crew, and whether it still runs, and the brief. Both
 	// are refusals: nothing has been created yet.
 	staleMeta, err := refuseIfCrewLive(ctx, w, deps, project, crew)
 	if err != nil {
@@ -335,7 +298,7 @@ func SpawnCrew(ctx context.Context, w *store.Workspace, deps Deps, req SpawnCrew
 		return CrewResult{}, err
 	}
 	// The brief's shape (docs/mvp.md M7), checked before anything exists -
-	// worktree, brief.md, pane or meta - so a refused brief leaves no trace
+	// worktree, brief.md or meta - so a refused brief leaves no trace
 	// at all and the Mate fixes its file and runs the same command again.
 	kind := brief.Ship
 	if req.Scout {
@@ -389,12 +352,14 @@ func SpawnCrew(ctx context.Context, w *store.Workspace, deps Deps, req SpawnCrew
 		budget:           spawnBudget(req, cfg),
 		rotationSlot:     req.RotationSlot,
 		hubSpawn:         req.HubSpawn,
-		runner:           spawnRunner(w, cfg),
 	})
 	if err != nil {
 		return CrewResult{}, err
 	}
 	result.StaleMeta = staleMeta
+	if w.NodeOf() == "" {
+		result.SettingNote = cmp.Or(store.ProjectCrewRunnerNote(project, cfg), w.CrewRunnerNote())
+	}
 	return result, nil
 }
 
@@ -450,10 +415,10 @@ func spawnDelivery(req SpawnCrewRequest) (string, error) {
 // and a record must say why (mvp.md section 4b: no orphan directory left at
 // `spawned`).
 //
-// It keeps only the facts that were settled before the failure. The agent,
-// pane and tab are deliberately absent: compensation removed them, and a
-// meta naming a pane nobody has is what `mate state` would then have to
-// explain away.
+// It keeps only the facts that were settled before the failure. The agent
+// and its host are deliberately absent: compensation ended them, and a meta
+// naming a host nobody has is what `mate state` would then have to explain
+// away.
 //
 // Its own failure is swallowed. The caller must see why the spawn was
 // refused, not why the bookkeeping afterwards was untidy.
@@ -530,10 +495,6 @@ type crewPlan struct {
 	base string
 	// hubSpawn is SpawnCrewRequest.HubSpawn, empty off a node.
 	hubSpawn string
-	// runner is where the agent is to run (store.Workspace.CrewRunnerFor):
-	// the settings' word for a spawn, the crew's own meta for a relaunch, and
-	// always a host on a node.
-	runner string
 }
 
 // spawnBudget is the budget a crew is recorded with: the one the request
@@ -551,17 +512,8 @@ func spawnBudget(req SpawnCrewRequest, cfg store.ProjectConfig) int64 {
 	return 0
 }
 
-// spawnRunner is the runner the project, or else the workspace, asks for a
-// new crew. On a node it is a host, whatever the settings say.
-func spawnRunner(w *store.Workspace, cfg store.ProjectConfig) string {
-	if w.NodeOf() != "" {
-		return store.CrewRunnerDirect
-	}
-	return w.CrewRunnerFor(cfg)
-}
-
 // spawnInWorktree is everything a failure has to compensate for: the brief,
-// the agent and its first prompt (crewRunner), and the meta.
+// the agent and its first prompt (hostRunner), and the meta.
 func spawnInWorktree(ctx context.Context, w *store.Workspace, deps Deps, saga *crewSaga, plan crewPlan) (CrewResult, error) {
 	// 3. The files. brief.md is written before the agent can fail to start
 	// so that the compensated worktree still leaves the evidence behind.
@@ -586,9 +538,8 @@ func spawnInWorktree(ctx context.Context, w *store.Workspace, deps Deps, saga *c
 		return CrewResult{}, err
 	}
 
-	// 4. The agent, wherever this machine runs one, with the brief as its
-	// first line.
-	runner, note, err := thisMachine{w: w, deps: deps}.newRunner(plan, launch)
+	// 4. The agent, with the brief as its first line.
+	runner, err := thisMachine{w: w, deps: deps}.newRunner(plan, launch)
 	if err != nil {
 		return CrewResult{}, err
 	}
@@ -601,44 +552,27 @@ func spawnInWorktree(ctx context.Context, w *store.Workspace, deps Deps, saga *c
 	if err := closeCrewHost(ctx, w, plan.project, plan.crew); err != nil {
 		return CrewResult{}, err
 	}
-	place, err := runner.place(plan)
-	if err != nil {
+	// Recorded before anything runs, for a mate that dies while it waits for
+	// the agent. The stop lock keeps the core and every stop and relaunch away
+	// until the start is over, one way or the other.
+	if saga.unlock, err = w.LockCrewStop(ctx, plan.project, plan.crew); err != nil {
 		return CrewResult{}, err
 	}
-	start := crewStart{plan: plan, prep: prep, launch: launch, prompt: BriefPrompt(briefPath)}
-	var startedAt time.Time
-	if place != nil {
-		// Recorded before anything runs, for a mate that dies while it waits
-		// for the agent. The stop lock keeps the core and every stop and
-		// relaunch away until the start is over, one way or the other.
-		if saga.unlock, err = w.LockCrewStop(ctx, plan.project, plan.crew); err != nil {
-			return CrewResult{}, err
-		}
-		startedAt = deps.now()
-		start.conversation = conversation(startedAt.Format(time.RFC3339), 1)
-		meta := spawnMeta(plan, relWorktree, prep.SessionID, startedAt, startedAt)
-		maps.Copy(meta, place)
-		if err := w.WriteCrewMeta(plan.project, plan.crew, meta); err != nil {
-			return CrewResult{}, err
-		}
+	startedAt := deps.now()
+	meta := spawnMeta(plan, relWorktree, prep.SessionID, startedAt, startedAt)
+	maps.Copy(meta, runner.place(plan))
+	if err := w.WriteCrewMeta(plan.project, plan.crew, meta); err != nil {
+		return CrewResult{}, err
 	}
-	started, err := startCrewAgent(ctx, w, runner, start)
+	started, err := startCrewAgent(ctx, w, runner, crewStart{plan: plan, prep: prep, launch: launch, prompt: BriefPrompt(briefPath),
+		conversation: conversation(startedAt.Format(time.RFC3339), 1)})
 	if err != nil {
 		return CrewResult{}, err
 	}
 	saga.undoAgent = started.undo
-	if place == nil {
-		startedAt = deps.now()
-	}
-	meta := spawnMeta(plan, relWorktree, started.sessionID, startedAt, started.launchedAt)
+	meta = spawnMeta(plan, relWorktree, started.sessionID, startedAt, started.launchedAt)
 	maps.Copy(meta, started.meta)
-	write := w.WriteCrewMeta
-	if place != nil {
-		write = func(project, crew string, meta map[string]string) error {
-			return writeStartMeta(w, project, crew, meta)
-		}
-	}
-	if err := write(plan.project, plan.crew, meta); err != nil {
+	if err := writeStartMeta(w, plan.project, plan.crew, meta); err != nil {
 		return CrewResult{}, err
 	}
 	return CrewResult{
@@ -651,12 +585,7 @@ func spawnInWorktree(ctx context.Context, w *store.Workspace, deps Deps, saga *c
 		EffortOmitted:   launch.EffortOmitted(),
 		Task:            plan.task,
 		Agent:           started.meta[MetaAgent],
-		Session:         started.meta[MetaSession],
-		Workspace:       started.meta[MetaWorkspace],
-		Tab:             started.meta[MetaTab],
-		Pane:            started.meta[MetaPane],
 		PID:             started.meta[store.MetaCrewPID],
-		RunnerNote:      note,
 		Omitted:         started.omitted,
 		SessionID:       started.sessionID,
 		Repo:            plan.repoCfg.Name,
@@ -667,8 +596,6 @@ func spawnInWorktree(ctx context.Context, w *store.Workspace, deps Deps, saga *c
 		BriefPath:       briefPath,
 		StatusPath:      statusPath,
 		StartedAt:       startedAt,
-		TrustDialog:     started.settled.TrustDialogAnswered,
-		UpdateDialog:    started.settled.UpdateDialogAnswered,
 		BriefDelivered:  started.delivered,
 		DeliveryWarning: started.warning,
 		PaneTail:        started.tail,
@@ -727,7 +654,7 @@ type crewSaga struct {
 	// undoAgent ends the started agent (crewStarted.undo), nil before one
 	// is.
 	undoAgent func(ctx context.Context)
-	// unlock releases the crew's stop lock, nil when it was not taken.
+	// unlock releases the crew's stop lock, nil until it is taken.
 	unlock func()
 }
 
@@ -751,9 +678,10 @@ func (s *crewSaga) compensate(ctx context.Context) {
 // refuseIfCrewLive asks again whether the agent in `crews/<id>.meta` runs,
 // exactly as StartMate does for a Mate. It returns true when the meta named
 // an agent that is gone - a stale record this spawn may replace - and
-// an error when the crew really is running. A stale record is not a licence
-// to reuse the id blindly: the branch and worktree checks below still refuse
-// whatever the previous crew left behind.
+// an error when the crew really is running, or, for one an older mate left in
+// a Herdr pane, may be. A stale record is not a licence to reuse the id
+// blindly: the branch and worktree checks below still refuse whatever the
+// previous crew left behind.
 func refuseIfCrewLive(ctx context.Context, w *store.Workspace, deps Deps, project, crew string) (stale bool, err error) {
 	meta, err := w.ReadCrewMeta(project, crew)
 	if err != nil {
@@ -763,25 +691,26 @@ func refuseIfCrewLive(ctx context.Context, w *store.Workspace, deps Deps, projec
 		return false, observability.NewError(observability.CodeAlreadyExists,
 			fmt.Sprintf("%v: crew %s of project %s runs on node %s; stop it first", ErrCrewRunning, crew, project, on))
 	}
-	name := meta[MetaAgent]
-	if name == "" {
+	if store.CrewInPane(meta) && !crewstate.State(meta[MetaState]).Closed() {
+		look := lookAtPaneCrew(ctx, w, deps, meta)
+		if look.Gone() {
+			return true, nil
+		}
+		return false, observability.NewError(observability.CodeAlreadyExists,
+			fmt.Sprintf("%v: crew %s of project %s: %s; stop it first", ErrCrewRunning, crew, project, look.Detail(project, crew)))
+	}
+	if !store.CrewDirect(meta) || !store.CrewRecorded(meta) {
 		return len(meta) > 0, nil
 	}
-	live, err := thisMachine{w: w, deps: deps}.runner(meta).live(ctx, project, crew, meta)
+	live, err := hostRunner{w: w}.live(ctx, project, crew)
 	if err != nil {
 		return false, err
 	}
 	if !live {
 		return true, nil
 	}
-	if store.CrewDirect(meta) {
-		return false, observability.NewError(observability.CodeAlreadyExists,
-			fmt.Sprintf("%v: crew %s of project %s is held by its host, %s; stop it first", ErrCrewRunning, crew, project, crewHostPID(meta)))
-	}
 	return false, observability.NewError(observability.CodeAlreadyExists,
-		fmt.Sprintf("%v: crew %s of project %s is served by agent %q in session %s; stop it first",
-			ErrCrewRunning, crew, project, name, w.Session())).
-		WithDetails(map[string]any{"agent_name": name, "herdr_session": w.Session()})
+		fmt.Sprintf("%v: crew %s of project %s is held by its host, %s; stop it first", ErrCrewRunning, crew, project, crewHostPID(meta)))
 }
 
 // readBriefText loads the Mate's task text, which the template's `# Task`
@@ -1023,9 +952,8 @@ func buildCrewLaunchSpec(ctx context.Context, plan crewPlan, prep harness.Prepar
 		Cwd:         plan.worktree,
 		ContextPath: prep.ContextPath,
 		Launch:      prep.Launch,
-		// No launch env: Herdr 0.8.2 applies `--env` when a pane is created,
-		// so the crew's identity (and MATE_STATUS) is injected by the tab
-		// create above.
+		// No launch env: the crew's identity (and MATE_STATUS) is what its
+		// host gives the agent (hostRunner.launch).
 		Model:           plan.model,
 		Effort:          plan.effort,
 		ResumeSessionID: plan.resumeID,
@@ -1033,16 +961,14 @@ func buildCrewLaunchSpec(ctx context.Context, plan crewPlan, prep harness.Prepar
 	})
 }
 
-// crewPaneEnv is the crew's identity, injected when its pane is created.
-// MATE_STATUS is what the brief's `echo ... >> $MATE_STATUS` resolves to;
+// crewEnv is the crew's identity in its agent's environment. MATE_STATUS is what the brief's `echo ... >> $MATE_STATUS` resolves to;
 // without it every status line a crew reported would go nowhere.
-func crewPaneEnv(plan crewPlan, session runtime.SessionHandle, statusPath string) []runtime.EnvVar {
-	return []runtime.EnvVar{
+func crewEnv(plan crewPlan, statusPath string) []harness.EnvVar {
+	return []harness.EnvVar{
 		{Key: config.EnvProjectID, Value: plan.project},
 		{Key: config.EnvAgentID, Value: CrewAgentNamePrefix + "-" + plan.crew},
 		{Key: config.EnvAgentRole, Value: string(harness.RoleCrew)},
 		{Key: config.EnvCrewID, Value: plan.crew},
-		{Key: config.EnvRuntimeSessionID, Value: session.Name},
 		{Key: config.EnvStatusFile, Value: statusPath},
 		// Who is typing, for the commands that answer differently to the
 		// three of them (docs/mvp.md task 22): a crew may never merge its
@@ -1053,9 +979,9 @@ func crewPaneEnv(plan crewPlan, session runtime.SessionHandle, statusPath string
 }
 
 // BriefPrompt is the single line sent to a freshly started crew. Sending the
-// brief's own text would mean pasting a multi-line document into a TUI
-// composer, where a blank line submits early and a leading `#` or `/` is a
-// command; one line naming the file is delivered whole or not at all.
+// brief's own text would mean a message of many lines, of which a leading `/`
+// is a command to some harnesses; one line naming the file is delivered whole
+// or not at all.
 func BriefPrompt(briefPath string) string {
 	return fmt.Sprintf("Read and follow the brief at %s. Start now.", briefPath)
 }

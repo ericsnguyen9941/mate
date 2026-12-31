@@ -9,7 +9,6 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/brief/brieftest"
 	"github.com/nguyenngocanh94/mate/internal/gitx"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
@@ -21,13 +20,12 @@ import (
 // still there, and the crew is still open. A refusal that quietly did half
 // the work would pass a test that only read the error.
 
-// mergeFixture spawns one crew over the fake runtime and returns the
+// mergeFixture spawns one crew and returns the
 // workspace, the deps and the spawn result.
 func mergeFixture(t *testing.T) (*store.Workspace, spawn.Deps, spawn.CrewResult) {
 	t.Helper()
 	w := crewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	deps, _ := crewDeps(t)
 	res, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", BriefText: brieftest.Ship("work"),
 	})
@@ -84,6 +82,7 @@ func headOf(t *testing.T, w *store.Workspace, rev string) string {
 }
 
 func TestMergeCrewLandsTheBranchAndFinishesTheCrew(t *testing.T) {
+	t.Parallel()
 	w, deps, res := mergeFixture(t)
 	commitInWorktree(t, res.Worktree, "feature.txt", "feature\n")
 	before := headOf(t, w, "main")
@@ -134,6 +133,7 @@ func TestMergeCrewLandsTheBranchAndFinishesTheCrew(t *testing.T) {
 }
 
 func TestMergeCrewRefusesAnUnknownCrew(t *testing.T) {
+	t.Parallel()
 	w, deps, _ := mergeFixture(t)
 	_, err := spawn.MergeCrew(context.Background(), w, deps, "shop", "k9", spawn.CallerUser)
 	if err == nil || !strings.Contains(err.Error(), "no crew k9 is recorded") {
@@ -142,6 +142,7 @@ func TestMergeCrewRefusesAnUnknownCrew(t *testing.T) {
 }
 
 func TestMergeCrewRefusesAClosedCrew(t *testing.T) {
+	t.Parallel()
 	w, deps, res := mergeFixture(t)
 	if _, err := spawn.StopCrew(context.Background(), w, deps, "shop", "k3", false); err != nil {
 		t.Fatalf("StopCrew: %v", err)
@@ -157,6 +158,7 @@ func TestMergeCrewRefusesAClosedCrew(t *testing.T) {
 // A Mate merges only work an independent review passed (docs/mvp.md M19):
 // without a reviewed commit it is refused, and nothing changes.
 func TestMergeCrewRefusesAnUnreviewedMateMerge(t *testing.T) {
+	t.Parallel()
 	w, deps, res := mergeFixture(t)
 	commitInWorktree(t, res.Worktree, "feature.txt", "feature\n")
 	before := headOf(t, w, "main")
@@ -178,6 +180,7 @@ func TestMergeCrewRefusesAnUnreviewedMateMerge(t *testing.T) {
 // unreviewed merge is refused and told to ask the captain; on, it is
 // refused as before; off, it lands.
 func TestMergeCrewFollowsTheProjectsReviewSetting(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ review, refusal string }{
 		{"", "ask the captain whether this project's tasks get an independent review"},
 		{store.ReviewOn, "run `mate review shop k3 <reviewer>`"},
@@ -211,6 +214,7 @@ func TestMergeCrewFollowsTheProjectsReviewSetting(t *testing.T) {
 }
 
 func TestMergeCrewLetsTheMateMergeReviewedWork(t *testing.T) {
+	t.Parallel()
 	w, deps, res := mergeFixture(t)
 	commitInWorktree(t, res.Worktree, "feature.txt", "feature\n")
 	tip := headOf(t, w, res.Branch)
@@ -233,6 +237,7 @@ func TestMergeCrewLetsTheMateMergeReviewedWork(t *testing.T) {
 // the local main when the crew rebased onto an origin/main nobody pulled.
 // Main not having moved past that base is what the merge holds it to.
 func TestMergeCrewAcceptsAReviewedBaseAheadOfTheLocalDefault(t *testing.T) {
+	t.Parallel()
 	w, deps, res := mergeFixture(t)
 	commitInWorktree(t, res.Worktree, "upstream.txt", "already on origin\n")
 	base := headOf(t, w, res.Branch)
@@ -248,6 +253,7 @@ func TestMergeCrewAcceptsAReviewedBaseAheadOfTheLocalDefault(t *testing.T) {
 }
 
 func TestMergeCrewAlwaysRefusesACrew(t *testing.T) {
+	t.Parallel()
 	// A crew may never land its own branch: the merge follows a review of
 	// its work, which is never the crew's own.
 	w, deps, res := mergeFixture(t)
@@ -262,6 +268,7 @@ func TestMergeCrewAlwaysRefusesACrew(t *testing.T) {
 }
 
 func TestMergeCrewRefusesADirtyCrewWorktreeNamingTheCount(t *testing.T) {
+	t.Parallel()
 	w, deps, res := mergeFixture(t)
 	commitInWorktree(t, res.Worktree, "feature.txt", "feature\n")
 	if err := os.WriteFile(filepath.Join(res.Worktree, "scratch.txt"), []byte("wip\n"), 0o644); err != nil {
@@ -277,6 +284,7 @@ func TestMergeCrewRefusesADirtyCrewWorktreeNamingTheCount(t *testing.T) {
 }
 
 func TestMergeCrewRefusesABranchWithNoCommits(t *testing.T) {
+	t.Parallel()
 	w, deps, res := mergeFixture(t)
 	before := headOf(t, w, "main")
 
@@ -288,6 +296,7 @@ func TestMergeCrewRefusesABranchWithNoCommits(t *testing.T) {
 }
 
 func TestMergeCrewRefusesADivergedBranchWithNeedsRebase(t *testing.T) {
+	t.Parallel()
 	w, deps, res := mergeFixture(t)
 	commitInWorktree(t, res.Worktree, "feature.txt", "feature\n")
 	// The default branch moves on: the crew's branch is no longer a
@@ -315,6 +324,7 @@ func TestMergeCrewRefusesADivergedBranchWithNeedsRebase(t *testing.T) {
 }
 
 func TestMergeCrewRefusesWhenThePrimaryRepoIsNotOnTheDefaultBranch(t *testing.T) {
+	t.Parallel()
 	w, deps, res := mergeFixture(t)
 	commitInWorktree(t, res.Worktree, "feature.txt", "feature\n")
 	repo := w.RepoDir("shop/shop")
@@ -329,6 +339,7 @@ func TestMergeCrewRefusesWhenThePrimaryRepoIsNotOnTheDefaultBranch(t *testing.T)
 }
 
 func TestMergeCrewRefusesADirtyPrimaryRepo(t *testing.T) {
+	t.Parallel()
 	w, deps, res := mergeFixture(t)
 	commitInWorktree(t, res.Worktree, "feature.txt", "feature\n")
 	repo := w.RepoDir("shop/shop")
@@ -371,6 +382,7 @@ func TestCallerFromEnvDefaultsToTheCaptain(t *testing.T) {
 }
 
 func TestMergeCrewRejectsAStaleIndependentReview(t *testing.T) {
+	t.Parallel()
 	w, deps, res := mergeFixture(t)
 	commitInWorktree(t, res.Worktree, "feature.txt", "first\n")
 	before, reviewed := headOf(t, w, "main"), headOf(t, w, res.Branch)

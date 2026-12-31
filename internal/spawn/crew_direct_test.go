@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
@@ -20,56 +21,25 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 	"github.com/nguyenngocanh94/mate/internal/harness/codex"
 	"github.com/nguyenngocanh94/mate/internal/query"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/spawn/crewtest"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
-// directCrews is a workspace whose project shop runs its crews direct, a
-// Herdr that answers and must not be asked, and the crews' hosts in this
+// directCrews is a workspace with a project shop, and its crews' hosts in this
 // process.
 type directCrews struct {
 	*crewtest.Hosts
 	w    *store.Workspace
-	rt   *runtime.Fake
 	deps spawn.Deps
 	dir  string // of crew k3
 }
 
 func newDirectCrews(t *testing.T) *directCrews {
 	t.Helper()
-	t.Setenv(claude.ClaudeConfigDirEnv, "")
 	w := crewtest.Workspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
-	var mu sync.Mutex
-	n := 0
-	deps.NewSessionID = func() string {
-		mu.Lock()
-		defer mu.Unlock()
-		n++
-		return "11111111-2222-3333-4444-00000000000" + strconv.Itoa(n)
-	}
-	d := &directCrews{w: w, rt: rt, dir: w.CrewDir("shop", "k3")}
-	d.Hosts = crewtest.Play(t, &deps, claude.KindClaude)
-	d.deps = deps
-	return d
-}
-
-// session is the nth session id the test's crews were given.
-func session(n int) string { return "11111111-2222-3333-4444-00000000000" + strconv.Itoa(n) }
-
-func setCrewRunner(t *testing.T, w *store.Workspace, value string) {
-	t.Helper()
-	cfg, err := w.LoadProject("shop")
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.CrewRunner = value
-	if err := w.SaveProject("shop", cfg); err != nil {
-		t.Fatal(err)
-	}
+	deps, hosts := crewDeps(t)
+	return &directCrews{Hosts: hosts, w: w, deps: deps, dir: w.CrewDir("shop", "k3")}
 }
 
 func (d *directCrews) trySpawn(kind harness.Kind) (spawn.CrewResult, error) {
@@ -128,10 +98,9 @@ func TestSpawnDirectCrewRunsInAHostOfItsOwnAndRecordsIt(t *testing.T) {
 	d := newDirectCrews(t)
 	res := d.spawn(t)
 	if res.Agent != "crew-k3" || res.PID != strconv.Itoa(os.Getpid()) || res.SessionID != session(1) ||
-		res.Pane != "" || res.Session != "" || res.RunnerNote != "" || !res.BriefDelivered || res.DeliveryWarning != "" {
+		res.SettingNote != "" || !res.BriefDelivered || res.DeliveryWarning != "" {
 		t.Errorf("result = %+v", res)
 	}
-	noHerdr(t, d.rt, 0)
 	meta := d.meta(t)
 	for key, want := range map[string]string{
 		"runner": "direct", "agent": "crew-k3", "pid": strconv.Itoa(os.Getpid()), "socket": filepath.Join(d.dir, "host.sock"),
@@ -141,7 +110,7 @@ func TestSpawnDirectCrewRunsInAHostOfItsOwnAndRecordsIt(t *testing.T) {
 			t.Errorf("meta %s = %q, want %q", key, meta[key], want)
 		}
 	}
-	for _, key := range []string{spawn.MetaPane, spawn.MetaTab, spawn.MetaWorkspace, spawn.MetaSession} {
+	for _, key := range paneKeys {
 		if v, ok := meta[key]; ok {
 			t.Errorf("meta has %s=%q", key, v)
 		}
@@ -188,91 +157,107 @@ func TestSpawnDirectCrewRunsInAHostOfItsOwnAndRecordsIt(t *testing.T) {
 	}
 }
 
-// The agent behind a host gets the CODEX_HOME a pane gets.
+// The agent behind a host gets the captain's CODEX_HOME.
 func TestSpawnDirectCodexCrewPinsItsHome(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv(codex.CodexHomeEnv, home)
 	d := newDirectCrews(t)
-	var launch crewhost.Launch
-	d.OnStart(func(crewDir string) { launch, _ = crewhost.ReadLaunch(crewDir) })
-	// There is no codex to run.
-	if _, err := d.trySpawn(codex.KindCodex); err == nil {
-		t.Fatal("it ran without a codex")
+	if _, err := d.trySpawn(codex.KindCodex); err != nil {
+		t.Fatal(err)
 	}
+	launch := lastLaunch(t, d.w, "shop", "k3")
 	if !slices.Contains(launch.Env, "CODEX_HOME="+home) || launch.Program != "codex" {
 		t.Errorf("launch = %+v", launch)
 	}
 }
 
-func TestSpawnDirectFallsBackToHerdrAndSaysWhy(t *testing.T) {
-	d := newDirectCrews(t)
-	d.deps.Harnesses = onlyClaudeWithout(t, "Direct")
-	res, err := d.trySpawn(claude.KindClaude)
+// What an older mate's settings say of where a crew runs loads and chooses
+// nothing: the spawn says so once, of the project's word or the workspace's.
+func TestSpawnRunsInAHostWhateverTheSettingsSay(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ project, workspace, note string }{
+		"nobody chose":          {"", "", ""},
+		"direct":                {"direct", "direct", ""},
+		"the project's herdr":   {"herdr", "herdr", `project.yaml's crew_runner is "herdr", which chooses nothing any more: every Crew runs without a terminal (` + "`mate project crew-runner shop workspace`" + ` ends this note)`},
+		"the workspace's herdr": {"", "herdr", `workspace.yaml's crew.runner is "herdr", which chooses nothing any more: every Crew runs without a terminal (` + "`mate crew runner direct`" + ` ends this note)`},
+		"nobody's word":         {"tmux", "", `project.yaml's crew_runner is "tmux", which chooses nothing any more: every Crew runs without a terminal (` + "`mate project crew-runner shop workspace`" + ` ends this note)`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := newDirectCrews(t)
+			leaveRunnerSettings(t, d.w, tc.project, tc.workspace)
+			if res := d.spawn(t); res.PID == "" || res.SettingNote != tc.note || !store.CrewDirect(d.meta(t)) {
+				t.Errorf("result = %+v, meta = %v; want the note %q", res, d.meta(t), tc.note)
+			}
+		})
+	}
+}
+
+// leaveRunnerSettings writes the settings an older mate may have left.
+func leaveRunnerSettings(t *testing.T, w *store.Workspace, project, workspace string) {
+	t.Helper()
+	cfg, err := w.LoadProject("shop")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Pane == "" || !strings.Contains(res.RunnerNote, "the claude harness cannot run a crew without a terminal ("+claudeUnmeasured+")") {
-		t.Errorf("result = %+v", res)
+	cfg.CrewRunner = project
+	if err := w.SaveProject("shop", cfg); err != nil {
+		t.Fatal(err)
 	}
-	if _, ok := d.meta(t)["runner"]; ok || len(d.Starts()) != 0 {
-		t.Errorf("meta = %v, %d hosts", d.meta(t), len(d.Starts()))
-	}
-}
-
-func TestSpawnWithACrewRunnerNobodyKnowsUsesHerdrAndSaysSo(t *testing.T) {
-	d := newDirectCrews(t)
-	setCrewRunner(t, d.w, "tmux")
-	res := d.spawn(t)
-	if res.Pane == "" || !strings.Contains(res.RunnerNote, `"tmux"`) {
-		t.Errorf("result = %+v", res)
+	if err := w.SetCrewRunner(workspace); err != nil {
+		t.Fatal(err)
 	}
 }
 
-// The workspace's runner is the project's that names none, and only its.
-func TestSpawnFollowsTheWorkspacesCrewRunner(t *testing.T) {
-	for _, tc := range []struct{ project, workspace string }{
-		{"", store.CrewRunnerDirect},
-		{store.CrewRunnerDirect, store.CrewRunnerHerdr},
-		{store.CrewRunnerHerdr, store.CrewRunnerDirect},
-		{"", store.CrewRunnerHerdr},
-	} {
-		direct := tc.project == store.CrewRunnerDirect || tc.project == "" && tc.workspace == store.CrewRunnerDirect
-		d := newDirectCrews(t)
-		setCrewRunner(t, d.w, tc.project)
-		if err := d.w.SetCrewRunner(tc.workspace); err != nil {
-			t.Fatal(err)
-		}
-		if res := d.spawn(t); (res.Pane == "") != direct || res.RunnerNote != "" || store.CrewDirect(d.meta(t)) != direct {
-			t.Errorf("project %q, workspace %q: result = %+v, meta = %v", tc.project, tc.workspace, res, d.meta(t))
-		}
+// A harness that needs a terminal is refused before there is anything to clean
+// up or anybody is stopped. For a crew on a node the hub says it before it
+// looks for the node.
+func TestAHarnessThatNeedsATerminalIsRefused(t *testing.T) {
+	t.Parallel()
+	for name, node := range map[string]string{"here": "", "on a node": "", "from the hub": "mini"} {
+		t.Run("spawn "+name, func(t *testing.T) {
+			t.Parallel()
+			d := newDirectCrews(t)
+			if name == "on a node" {
+				becomeNode(t, d.w)
+			}
+			d.deps.Harnesses = terminalOnlyHarnesses(t, d.deps.Harnesses)
+			_, err := spawn.SpawnCrew(context.Background(), d.w, d.deps, spawn.SpawnCrewRequest{
+				Project: "shop", Crew: "k3", Harness: claude.KindClaude, BriefText: brieftest.Ship("work"), Node: node,
+			})
+			if err == nil || !strings.Contains(err.Error(), "nothing was created") || !strings.Contains(err.Error(), "a crew runs without a terminal, which the claude harness cannot (nobody measured it)") {
+				t.Errorf("err = %v", err)
+			}
+			for _, path := range []string{d.dir, d.w.CrewMeta("shop", "k3"), d.w.WorktreeDir("shop", "k3")} {
+				if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("%s is there: %v", path, err)
+				}
+			}
+		})
 	}
-}
-
-// The settings are for the crews to come: one that is there keeps its runner.
-func TestAnOpenCrewKeepsItsRunner(t *testing.T) {
-	t.Run("direct", func(t *testing.T) {
+	t.Run("relaunch", func(t *testing.T) {
+		t.Parallel()
 		d := newDirectCrews(t)
 		d.spawn(t)
-		setCrewRunner(t, d.w, store.CrewRunnerHerdr)
-		res := d.relaunch(t, spawn.RelaunchOptions{Resume: true})
-		if res.Pane != "" || res.PID == "" || !store.CrewDirect(d.meta(t)) {
-			t.Errorf("result = %+v, meta = %v", res, d.meta(t))
+		before := d.meta(t)
+		d.deps.Harnesses = terminalOnlyHarnesses(t, d.deps.Harnesses)
+		for _, opt := range []spawn.RelaunchOptions{{}, {Resume: true}, {Fresh: &spawn.FreshSession{Message: "fix F1"}}} {
+			_, err := spawn.RelaunchCrew(context.Background(), d.w, d.deps, "shop", "k3", "", opt)
+			if err == nil || !strings.Contains(err.Error(), "nothing was started or stopped") || !strings.Contains(err.Error(), "(nobody measured it)") {
+				t.Errorf("%+v: err = %v", opt, err)
+			}
 		}
-		noHerdr(t, d.rt, 0)
-	})
-	t.Run("herdr", func(t *testing.T) {
-		d := newDirectCrews(t)
-		setCrewRunner(t, d.w, store.CrewRunnerHerdr)
-		d.spawn(t)
-		setCrewRunner(t, d.w, store.CrewRunnerDirect)
-		res := d.relaunch(t, spawn.RelaunchOptions{Resume: true})
-		if res.Pane == "" || res.PID != "" || res.RunnerNote != "" || store.CrewDirect(d.meta(t)) || len(d.Starts()) != 0 {
-			t.Errorf("result = %+v, meta = %v", res, d.meta(t))
+		if _, err := os.Stat(d.w.CrewSessionInput("shop", "k3", 2)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("an input for a session nobody started is there: %v", err)
+		}
+		if !d.alive(t) || !maps.Equal(before, d.meta(t)) {
+			t.Errorf("alive %v, meta = %v, had %v", d.alive(t), d.meta(t), before)
 		}
 	})
 }
 
 func TestRelaunchDirectCrewResumesItsSessionOrStartsAFreshOne(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	d.spawn(t)
 	crewtest.Say(t, d.dir, "work on", crewhost.StatusWorking)
@@ -296,13 +281,13 @@ func TestRelaunchDirectCrewResumesItsSessionOrStartsAFreshOne(t *testing.T) {
 	if meta := d.meta(t); meta[spawn.MetaSessionID] != session(3) || !store.CrewDirect(meta) || !d.alive(t) {
 		t.Errorf("meta = %v", meta)
 	}
-	noHerdr(t, d.rt, 0)
 }
 
 // A start that did not see its agent open a session leaves none in the meta.
 // The next one asks the host, or its log when the host is gone, and goes on
 // with that conversation, not with another one.
 func TestRelaunchDirectCrewFindsASessionTheMetaLacks(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	d.spawn(t)
 	for _, killed := range []bool{false, true} {
@@ -325,6 +310,7 @@ func TestRelaunchDirectCrewFindsASessionTheMetaLacks(t *testing.T) {
 // The log's end no longer says which session opened, once an agent has worked
 // for a while. The id the core kept in the meta does (KeepCrewSession).
 func TestRelaunchDirectCrewGoesOnWithASessionTheLogNoLongerNames(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	d.spawn(t)
 	if err := d.w.UpdateCrewMeta("shop", "k3", map[string]string{spawn.MetaSessionID: ""}); err != nil {
@@ -358,6 +344,7 @@ func TestRelaunchDirectCrewGoesOnWithASessionTheLogNoLongerNames(t *testing.T) {
 // The input of a fresh session that no agent read is named again by each
 // start until one does: the Mate's message is nowhere else.
 func TestRelaunchDirectCrewStillNamesAnInputNoAgentRead(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	d.spawn(t)
 	d.Set(crewtest.Deaf)
@@ -387,6 +374,7 @@ func TestRelaunchDirectCrewStillNamesAnInputNoAgentRead(t *testing.T) {
 // Whoever asked for a fresh session that did not come up asks again: no other
 // start gives the crew that request too.
 func TestAFailedFreshRelaunchTakesItsRequestBack(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	d.spawn(t)
 	input := d.w.CrewSessionInput("shop", "k3", 2)
@@ -415,6 +403,7 @@ func TestAFailedFreshRelaunchTakesItsRequestBack(t *testing.T) {
 // An agent that runs may still take the request, though mate could not write
 // down that it does.
 func TestAFreshRelaunchThatIsNotRecordedLeavesItsRequest(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	d.spawn(t)
 	d.Set(crewtest.Deaf)
@@ -436,6 +425,7 @@ func TestAFreshRelaunchThatIsNotRecordedLeavesItsRequest(t *testing.T) {
 // A conversation that is gone shows as a host that ends. The crew gets one
 // fresh session and is told.
 func TestRelaunchDirectCrewGoesFreshWhenTheSessionIsGone(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	d.spawn(t)
 	d.Set(crewtest.NoResume)
@@ -453,13 +443,14 @@ func TestRelaunchDirectCrewGoesFreshWhenTheSessionIsGone(t *testing.T) {
 
 // What the last host left is no reason to keep a crew down.
 func TestRelaunchDirectCrewOverDamagedMessages(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	d.spawn(t)
 	d.Kill(d.dir)
 	if err := os.WriteFile(filepath.Join(d.dir, crewhost.MessagesName), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if res := d.relaunch(t, spawn.RelaunchOptions{Resume: true}); !res.Resumed || !strings.Contains(res.RunnerNote, "may have missed the first line of its last start") {
+	if res := d.relaunch(t, spawn.RelaunchOptions{Resume: true}); !res.Resumed || !strings.Contains(res.Note, "may have missed the first line of its last start") {
 		t.Errorf("result = %+v", res)
 	}
 }
@@ -467,6 +458,7 @@ func TestRelaunchDirectCrewOverDamagedMessages(t *testing.T) {
 // A failed spawn holds the crew until it has taken everything back: the core
 // would start an agent in the worktree that is being removed.
 func TestAFailedSpawnHoldsTheCrewUntilItIsRecordedAsOne(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	d.Set(crewtest.NoStart)
 	next := make(chan map[string]string, 1)
@@ -492,6 +484,7 @@ func TestAFailedSpawnHoldsTheCrewUntilItIsRecordedAsOne(t *testing.T) {
 }
 
 func TestSpawnDirectCrewWhoseHostEndsSaysWhyAndLeavesNothing(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	d.Set(crewtest.NoStart)
 	_, err := d.trySpawn(claude.KindClaude)
@@ -513,6 +506,7 @@ func TestSpawnDirectCrewWhoseHostEndsSaysWhyAndLeavesNothing(t *testing.T) {
 
 // An agent that is only slow is left alone, as a pane that stays idle is.
 func TestSpawnDirectCrewWarnsWhenTheBriefIsNotTaken(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	d.Set(crewtest.Deaf)
 	d.deps.CrewHostTimeout = 2 * time.Second
@@ -528,12 +522,13 @@ func TestSpawnDirectCrewWarnsWhenTheBriefIsNotTaken(t *testing.T) {
 // A mate that died after it started a host and before it wrote the meta left
 // an agent nobody knows of. The next start ends it.
 func TestAStartEndsTheHostAnInterruptedOneLeft(t *testing.T) {
+	t.Parallel()
 	orphan := func(t *testing.T, d *directCrews, launch crewhost.Launch) {
 		t.Helper()
 		if err := crewhost.WriteLaunch(d.dir, launch); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := d.deps.Hosts.StartHost(spawn.HostSpec{Dir: d.dir, Env: os.Environ(), Log: crewhost.OutputPath(d.dir)}); err != nil {
+		if _, _, err := d.deps.Hosts.StartHost(spawn.HostSpec{Argv: []string{"mate", "crew", "host"}, Dir: d.dir, Env: os.Environ(), Log: crewhost.OutputPath(d.dir)}); err != nil {
 			t.Fatal(err)
 		}
 		crewtest.AwaitStatus(t, d.dir, crewhost.StatusIdle)
@@ -617,6 +612,7 @@ func killedInASpawn(t *testing.T) *directCrews {
 // So does one that is killed in a relaunch: what runs is the session that it
 // opened, not the one before.
 func TestACrewWhoseRelaunchWasKilledIsRecordedInItsNewSession(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	d := newDirectCrews(t)
 	d.spawn(t)
@@ -655,6 +651,7 @@ func TestACrewWhoseRelaunchWasKilledIsRecordedInItsNewSession(t *testing.T) {
 // record with its worktree and branch, so everything that ends a crew or
 // starts it again finds the agent.
 func TestACrewWhoseSpawnWasKilledCanBeDealtWith(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	t.Run("record", func(t *testing.T) {
 		d := killedInASpawn(t)
@@ -711,6 +708,7 @@ func TestACrewWhoseSpawnWasKilledCanBeDealtWith(t *testing.T) {
 // While a spawn waits, whoever stops the crew waits too, and the core reads
 // the crew as somebody's.
 func TestASpawnHoldsTheCrewUntilItsRecordIsWhole(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	var stopping bool
 	var early map[string]string
@@ -731,6 +729,7 @@ func TestASpawnHoldsTheCrewUntilItsRecordIsWhole(t *testing.T) {
 }
 
 func TestTwoRelaunchesAtOnceLeaveOneHost(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	d.spawn(t)
 	var wg sync.WaitGroup
@@ -753,6 +752,7 @@ func TestTwoRelaunchesAtOnceLeaveOneHost(t *testing.T) {
 // Recovery's relaunch finds the crew restarted, or stopped, by somebody
 // faster and leaves it so.
 func TestRelaunchOfALostCrewLeavesOneThatIsNot(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	d.spawn(t)
 	lost := func() error {
@@ -791,6 +791,7 @@ func TestRelaunchOfALostCrewLeavesOneThatIsNot(t *testing.T) {
 // A relaunch that waited while another process removed the project starts
 // nothing.
 func TestRelaunchThatWaitedLooksForItsProjectAgain(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	d.spawn(t)
 	d.Kill(d.dir)
@@ -819,6 +820,7 @@ func TestRelaunchThatWaitedLooksForItsProjectAgain(t *testing.T) {
 
 // What others write to the meta while a start runs stays.
 func TestAStartKeepsWhatOthersWroteToTheMeta(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	note := func(value string) {
 		d.OnStart(func(string) {
@@ -850,6 +852,7 @@ func TestAStartKeepsWhatOthersWroteToTheMeta(t *testing.T) {
 // A crew that asked and has no answer is not told to start when mate brings
 // it back.
 func TestALostCrewThatWaitsGoesOnWaiting(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	d.spawn(t)
 	status := func(lines string) {
@@ -904,6 +907,7 @@ func TestALostCrewThatWaitsGoesOnWaiting(t *testing.T) {
 // Codex took the brief, named as an order in that same conversation, for one
 // that replaces the Mate's message, and reported the work done.
 func TestALostCrewGoesOnWithWhatItWasAskedLast(t *testing.T) {
+	t.Parallel()
 	const same, gone, unseen = "This is the same conversation", "your earlier conversation is not available", "no session of yours has seen it"
 	setup := func(t *testing.T) (d *directCrews, input, brief string, reopened func() string) {
 		d = newDirectCrews(t)
@@ -999,6 +1003,7 @@ func TestALostCrewGoesOnWithWhatItWasAskedLast(t *testing.T) {
 // The agent took the answer, and the mate that gave it died before it wrote
 // that down.
 func TestALostCrewWhoseAnswerWasNotLoggedDoesNotWait(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	d.spawn(t)
 	crewtest.AwaitStatus(t, d.dir, crewhost.StatusIdle)
@@ -1040,6 +1045,7 @@ func TestALostCrewWhoseAnswerWasNotLoggedDoesNotWait(t *testing.T) {
 }
 
 func TestHaltDirectCrewKeepsWhatARelaunchNeeds(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	d.spawn(t)
 	d.Set(crewtest.Hold)
@@ -1074,6 +1080,7 @@ func (d *directCrews) owe(t *testing.T, text string) {
 
 // A stop whose teardown fails has ended the agent and not the crew.
 func TestStopDirectCrewWhoseWorktreeStaysKeepsItsMessages(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	worktree := d.spawn(t).Worktree
 	d.owe(t, "for later")
@@ -1090,6 +1097,7 @@ func TestStopDirectCrewWhoseWorktreeStaysKeepsItsMessages(t *testing.T) {
 }
 
 func TestStopDirectCrewEndsItsHostAndDropsItsMessages(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	d.spawn(t)
 	d.owe(t, "too late")
@@ -1110,7 +1118,6 @@ func TestStopDirectCrewEndsItsHostAndDropsItsMessages(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(d.dir, crewhost.MessagesName)); !os.IsNotExist(err) {
 		t.Errorf("messages.json is left: %v", err)
 	}
-	noHerdr(t, d.rt, 0)
 
 	d.spawn(t)
 	if slices.Contains(d.Told(), "too late") {
@@ -1119,6 +1126,7 @@ func TestStopDirectCrewEndsItsHostAndDropsItsMessages(t *testing.T) {
 }
 
 func TestStopDirectCrewWhoseHostDied(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	d.spawn(t)
 	d.Kill(d.dir)
@@ -1132,6 +1140,7 @@ func TestStopDirectCrewWhoseHostDied(t *testing.T) {
 }
 
 func TestStopDirectCrewRefusesUnlandedWorkAndLeavesItRunning(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	res := d.spawn(t)
 	commitInWorktree(t, res.Worktree, "a.txt", "a")
@@ -1141,6 +1150,7 @@ func TestStopDirectCrewRefusesUnlandedWorkAndLeavesItRunning(t *testing.T) {
 }
 
 func TestRemoveProjectEndsItsDirectCrews(t *testing.T) {
+	t.Parallel()
 	remove := func(t *testing.T, d *directCrews) spawn.RemoveProjectResult {
 		t.Helper()
 		res, err := spawn.RemoveProject(context.Background(), d.w, d.deps, "shop", spawn.RemoveProjectOptions{})
@@ -1279,6 +1289,7 @@ func TestRemoveProjectEndsItsDirectCrews(t *testing.T) {
 }
 
 func TestCrewHostLivenessAsksOpenDirectCrewsOnly(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	d.spawn(t)
 	key := spawn.CrewHostLiveness(context.Background(), d.w)
@@ -1304,26 +1315,11 @@ func TestCrewHostLivenessAsksOpenDirectCrewsOnly(t *testing.T) {
 	}
 }
 
-func TestDirectCrewHasNoPaneAndItsHostSaysItsStatus(t *testing.T) {
+func TestACrewGivesNoPaneAway(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	d.spawn(t)
-	status := func() spawn.Status {
-		t.Helper()
-		s, err := spawn.CrewStatus(context.Background(), d.w, d.deps, "shop", "k3")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return s
-	}
-	if s := status(); s.State != spawn.StateRunning || s.SessionID != session(1) || s.Pane != "" {
-		t.Errorf("status = %+v", s)
-	}
 	if _, _, err := spawn.CrewHandle(context.Background(), d.w, d.deps, "shop", "k3"); err == nil || !strings.Contains(err.Error(), "runs without a terminal") {
 		t.Errorf("CrewHandle: %v", err)
 	}
-	d.Kill(d.dir)
-	if s := status(); s.State != spawn.StateStale {
-		t.Errorf("status after the host died = %+v", s)
-	}
-	noHerdr(t, d.rt, 0)
 }

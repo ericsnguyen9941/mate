@@ -6,14 +6,13 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/crewstate"
 	"github.com/nguyenngocanh94/mate/internal/observability"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
-// HaltCrew stops a crew's agent and closes its tab without closing its
-// task: the worktree, the branch and every other meta key stay, and the
-// meta stops naming an agent, which is the shape every reader already
-// knows as "this crew is not running" (CrewHandle's refusal). It is the
+// HaltCrew stops a crew's agent, as StopCrew does, without closing its task:
+// the worktree, the branch and every other meta key stay, and the meta stops
+// naming an agent, which is the shape every reader already knows as "this
+// crew is not running" (store.CrewRecorded). It is the
 // daemon's answer to a crew at its budget's hard ceiling whose work is not
 // landed (CON-94): StopCrew would refuse, and throwing the work away is
 // the Mate's or the captain's call, not the app's. `mate crew relaunch`
@@ -24,12 +23,6 @@ import (
 func HaltCrew(ctx context.Context, w *store.Workspace, deps Deps, project, crew string) (bool, error) {
 	if w == nil {
 		return false, errUsage("spawn: a workspace is required")
-	}
-	if deps.Runtime == nil {
-		return false, errUsage("spawn: a runtime adapter is required")
-	}
-	if deps.Names == nil {
-		deps.Names = runtime.NewMemoryNameRegistry()
 	}
 	if err := store.ValidateProjectName(project); err != nil {
 		return false, err
@@ -59,7 +52,7 @@ func HaltCrew(ctx context.Context, w *store.Workspace, deps Deps, project, crew 
 	if store.CrewDirect(meta) {
 		meta[MetaSessionID] = CrewHostSession(ctx, w, project, crew, meta)
 	}
-	stopped, err := thisMachine{w: w, deps: deps}.runner(meta).stop(ctx, project, crew, meta)
+	stopped, err := thisMachine{w: w, deps: deps}.endAgent(ctx, project, crew, meta)
 	if err != nil {
 		return false, err
 	}

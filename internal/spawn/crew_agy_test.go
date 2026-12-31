@@ -10,18 +10,16 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/brief/brieftest"
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/harness/agy"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 )
 
 // An agy Crew's brief is an always-on rule nested in the worktree
 // (.agents/rules/mate-brief.md, CON-278): spawn writes it there and keeps it
-// out of git by its path, so the Crew's branch never carries it, and a stop
-// clears the composer with ctrl+u before it exits.
+// out of git by its path, so the Crew's branch never carries it.
 func TestSpawnCrewOnAgy(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	deps, _ := crewDeps(t)
 	res, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", BriefText: brieftest.Ship("work"),
 		Harness: agy.KindAgy, Model: "gemini-4-hydrogen-high", Effort: harness.EffortHigh,
@@ -49,15 +47,8 @@ func TestSpawnCrewOnAgy(t *testing.T) {
 	if ignored := git(t, res.Worktree, "check-ignore", agy.RuleRelPath); strings.TrimSpace(ignored) != agy.RuleRelPath {
 		t.Errorf("check-ignore %s = %q", agy.RuleRelPath, ignored)
 	}
-	args := rt.StartLaunches[0].Args()
+	args := lastLaunch(t, w, "shop", "k3").Args
 	if !slices.Contains(args, "--dangerously-skip-permissions") || !slices.Contains(args, "gemini-4-hydrogen-high") {
 		t.Errorf("args = %q", args)
-	}
-
-	if _, err := spawn.StopCrew(context.Background(), w, deps, "shop", "k3", false); err != nil {
-		t.Fatalf("StopCrew: %v", err)
-	}
-	if len(rt.ExitClearKeys) != 1 || !slices.Equal(rt.ExitClearKeys[0], []string{"ctrl+u"}) || !slices.Equal(rt.ExitPrompts, []string{"/exit"}) {
-		t.Fatalf("stop pressed %q then typed %q, want ctrl+u then /exit", rt.ExitClearKeys, rt.ExitPrompts)
 	}
 }

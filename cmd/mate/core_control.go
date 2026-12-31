@@ -392,7 +392,7 @@ func (c coreControl) printStatus(ws *store.Workspace, h store.CoreHolder, stdout
 	fmt.Fprint(stdout, officeCityLines(h.URL, h.LANURL, h.TCPError))
 	if h.Owner != core.OwnerConsole {
 		// A console's engine writes no core.log.
-		fmt.Fprint(stdout, herdrLogLines(ws))
+		fmt.Fprint(stdout, coreLogLine(ws))
 	}
 	if binaryChanged(h) {
 		fmt.Fprintln(stdout, "stale: the mate binary changed after this core started; run `mate core restart`")
@@ -417,16 +417,8 @@ func officeCityLines(url, lanURL, tcpErr string) string {
 	return s
 }
 
-// herdrLogLines are the block's last two lines (decided 2026-11-06): the
-// workspace's Herdr session, the one `herdr session attach` takes, and the
-// absolute path of core.log.
-func herdrLogLines(ws *store.Workspace) string {
-	s := ""
-	if session := ws.Session(); session != "" {
-		s += "Herdr   " + session + "\n"
-	}
-	return s + "Log     " + ws.CoreLogFile() + "\n"
-}
+// coreLogLine is the block's last line: the absolute path of core.log.
+func coreLogLine(ws *store.Workspace) string { return "Log     " + ws.CoreLogFile() + "\n" }
 
 // coreLogTee is the core's output in the foreground: stdout and stderr,
 // each also appended to core.log, which is opened as `start` opens it

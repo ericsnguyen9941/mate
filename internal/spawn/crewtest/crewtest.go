@@ -1,6 +1,6 @@
-// Package crewtest runs direct Crews in tests: it plays `mate crew host` in
-// the test's own process, over a stand-in for the Claude CLI that speaks its
-// stream-json, so a test needs no Herdr, no login shell and no model.
+// Package crewtest runs Crews in tests: it plays `mate crew host` in the
+// test's own process, over a stand-in for the Claude CLI that speaks its
+// stream-json, so a test needs no login shell and no model.
 package crewtest
 
 import (
@@ -15,6 +15,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/nguyenngocanh94/mate/internal/brief/brieftest"
 	"github.com/nguyenngocanh94/mate/internal/crewhost"
@@ -98,7 +100,7 @@ while IFS= read -r line; do
 done
 `
 
-// Hosts plays the hosts of a test's direct Crews.
+// Hosts plays the hosts of a test's Crews.
 type Hosts struct {
 	t         *testing.T
 	home      string
@@ -116,15 +118,27 @@ type held struct {
 	exited chan struct{}
 }
 
-// Play makes deps start its direct Crews' hosts in this process, with the
+// Play makes deps start its Crews' hosts in this process, with the
 // stand-in as the agent of kind, which must be Claude's: its lines are the
 // ones the stand-in speaks. Pauses are real, since the hosts are. Workspaces
-// need a path short enough for a socket (ShortDir).
+// need a path short enough for a socket (ShortDir). A Mate's host goes on
+// being whatever deps had for it: play that first.
 func Play(t *testing.T, deps *spawn.Deps, kind harness.Kind) *Hosts {
 	t.Helper()
 	h := &Hosts{t: t, home: ShortDir(t), harnesses: deps.Harnesses, held: map[string]held{}}
 	WriteStandIn(t, h.home, kind)
-	deps.Hosts = spawn.HostFuncs{Start: h.start}
+	mates := deps.Hosts
+	if mates == nil {
+		mates = spawn.HostFuncs{Start: func(spec spawn.HostSpec) (int, <-chan struct{}, error) {
+			return 0, nil, fmt.Errorf("nobody plays the host of %q", spec.Argv)
+		}}
+	}
+	deps.Hosts = spawn.HostFuncs{Signal: mates.SignalHost, Start: func(spec spawn.HostSpec) (int, <-chan struct{}, error) {
+		if len(spec.Argv) > 1 && spec.Argv[1] == "crew" {
+			return h.start(spec)
+		}
+		return mates.StartHost(spec)
+	}}
 	deps.Sleep = func(ctx context.Context, d time.Duration) error {
 		select {
 		case <-ctx.Done():
@@ -138,6 +152,82 @@ func Play(t *testing.T, deps *spawn.Deps, kind harness.Kind) *Hosts {
 	}
 	t.Cleanup(h.endAll)
 	return h
+}
+
+// PlayAll is Play for a Crew of any harness that can run one: its launch is
+// made and checked by the harness itself, and its agent is the stand-in, which
+// speaks the lines of kind, as Play's does.
+func PlayAll(t *testing.T, deps *spawn.Deps, kind harness.Kind) *Hosts {
+	t.Helper()
+	spoken, err := deps.Harnesses.Lookup(kind)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stand := spoken.Capabilities().Direct.Impl
+	defaults := map[harness.AgentRole]harness.Kind{}
+	for _, role := range []harness.AgentRole{harness.RoleMate, harness.RoleCrew} {
+		if kind, err := deps.Harnesses.Default(role); err == nil {
+			defaults[role] = kind
+		}
+	}
+	var profiles []harness.Profile
+	for _, other := range deps.Harnesses.Kinds() {
+		profile, err := deps.Harnesses.Lookup(other)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if other != kind {
+			profile = played{profile, stand}
+		}
+		profiles = append(profiles, profile)
+	}
+	if deps.Harnesses, err = harness.NewRegistry(defaults, profiles...); err != nil {
+		t.Fatal(err)
+	}
+	h := Play(t, deps, kind)
+	for _, profile := range profiles {
+		WriteStandIn(t, h.home, profile.Kind())
+	}
+	return h
+}
+
+// played is a harness whose Crews' agent is the stand-in.
+type played struct {
+	harness.Profile
+	stand harness.DirectAgent
+}
+
+func (p played) Capabilities() harness.Capabilities {
+	caps := p.Profile.Capabilities()
+	if caps.Direct.Verified() {
+		caps.Direct.Impl = playedAgent{caps.Direct.Impl, p.stand}
+	}
+	return caps
+}
+
+type playedAgent struct {
+	harness.DirectAgent
+	stand harness.DirectAgent
+}
+
+// Direct is what the harness makes of the launch, with the stand-in's own argv
+// and lines. The session is the one the launch resumes, or a new one: such a
+// harness names it, not mate.
+func (a playedAgent) Direct(spec harness.DirectSpec) (harness.DirectLaunch, error) {
+	launch, err := a.DirectAgent.Direct(spec)
+	if err != nil {
+		return launch, err
+	}
+	session := []string{"--session-id", uuid.NewString()}
+	for _, arg := range spec.Launch {
+		if id := arg[strings.LastIndex(arg, "=")+1:]; uuid.Validate(id) == nil {
+			session = []string{"--resume", id}
+		}
+	}
+	spec.Launch = session
+	stand, err := a.stand.Direct(spec)
+	launch.Args, launch.Conn = stand.Args, stand.Conn
+	return launch, err
 }
 
 // WriteStandIn puts the stand-in in dir as kind's program, with dir as its
@@ -162,7 +252,7 @@ func ShortDir(t *testing.T) string {
 }
 
 // Workspace is a workspace on a path short enough for a socket, with one
-// project whose crews are direct and whose repo has a commit to branch from.
+// project whose repo has a commit to branch from.
 func Workspace(t *testing.T, project string) *store.Workspace {
 	t.Helper()
 	w, err := store.Init(ShortDir(t), store.Defaults{})
@@ -183,14 +273,13 @@ func Workspace(t *testing.T, project string) *store.Workspace {
 			t.Fatalf("git %s: %v\n%s", args[0], err, out)
 		}
 	}
-	if err := w.AddProject(project, store.ProjectConfig{CrewRunner: store.CrewRunnerDirect,
-		Repos: []store.RepoConfig{{Path: repo, DefaultBranch: "main"}}}); err != nil {
+	if err := w.AddProject(project, store.ProjectConfig{Repos: []store.RepoConfig{{Path: repo, DefaultBranch: "main"}}}); err != nil {
 		t.Fatal(err)
 	}
 	return w
 }
 
-// Spawn starts a direct Crew of kind.
+// Spawn starts a Crew of kind.
 func Spawn(t *testing.T, w *store.Workspace, deps spawn.Deps, project, crew string, kind harness.Kind) spawn.CrewResult {
 	t.Helper()
 	res, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
@@ -198,9 +287,6 @@ func Spawn(t *testing.T, w *store.Workspace, deps spawn.Deps, project, crew stri
 	})
 	if err != nil {
 		t.Fatalf("spawn %s/%s: %v", project, crew, err)
-	}
-	if res.PID == "" {
-		t.Fatalf("crew %s/%s is not direct: %s", project, crew, res.RunnerNote)
 	}
 	return res
 }

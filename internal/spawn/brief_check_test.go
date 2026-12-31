@@ -10,23 +10,22 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/brief"
 	"github.com/nguyenngocanh94/mate/internal/brief/brieftest"
 	"github.com/nguyenngocanh94/mate/internal/gitx"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 )
 
 // TestSpawnCrewRefusesAMalformedBriefBeforeCreatingAnything: `crew spawn`
 // runs the same check as `mate brief check` and a refusal leaves no
-// worktree, no branch, no crews/<id>/, no meta and no pane - there is
+// worktree, no branch, no crews/<id>/ and no meta - there is
 // nothing to clean up and nothing reads as a crew that tried to start.
 func TestSpawnCrewRefusesAMalformedBriefBeforeCreatingAnything(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	rt := runtime.NewFake()
 	old, err := os.ReadFile("../brief/testdata/buyesp32-old-task.md")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	_, err = spawn.SpawnCrew(context.Background(), w, fakeDeps(t, rt), spawn.SpawnCrewRequest{
+	_, err = spawn.SpawnCrew(context.Background(), w, fakeDeps(t), spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", BriefText: string(old),
 	})
 	var shape *brief.Error
@@ -44,32 +43,31 @@ func TestSpawnCrewRefusesAMalformedBriefBeforeCreatingAnything(t *testing.T) {
 	if exists, _ := gitx.New().BranchExists(context.Background(), w.RepoDir("shop/shop"), "mate/k3"); exists {
 		t.Error("branch mate/k3 exists after a refused brief")
 	}
-	if len(rt.Tabs) != 0 {
-		t.Errorf("a pane was opened for a refused brief: %v", rt.Tabs)
-	}
 }
 
 // TestSpawnCrewScoutShape: --scout requires ## Deliverable and renders the
 // scout's definition of done with the report path the app knows; without it
 // the same brief is refused, because a ship has no Deliverable.
 func TestSpawnCrewScoutShape(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
+	deps, _ := crewDeps(t)
 	text := brieftest.Scout("Find out why the cart empties.", "What empties it?")
 
-	_, err := spawn.SpawnCrew(context.Background(), w, fakeDeps(t, runtime.NewFake()), spawn.SpawnCrewRequest{
+	_, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", BriefText: text,
 	})
 	if err == nil || !strings.Contains(err.Error(), "## Deliverable: only a scout brief has one") {
 		t.Fatalf("a Deliverable without --scout: err = %v", err)
 	}
-	_, err = spawn.SpawnCrew(context.Background(), w, fakeDeps(t, runtime.NewFake()), spawn.SpawnCrewRequest{
+	_, err = spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", BriefText: brieftest.Ship("Find out."), Scout: true,
 	})
 	if err == nil || !strings.Contains(err.Error(), "## Deliverable: missing") {
 		t.Fatalf("--scout without a Deliverable: err = %v", err)
 	}
 
-	res, err := spawn.SpawnCrew(context.Background(), w, fakeDeps(t, runtime.NewFake()), spawn.SpawnCrewRequest{
+	res, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", BriefText: text, Scout: true,
 	})
 	if err != nil {
@@ -101,6 +99,7 @@ func TestSpawnCrewScoutShape(t *testing.T) {
 // of the brief, workspace first, and a leading `# Task` the Mate wrote is
 // not doubled.
 func TestSpawnCrewAppendsCrewRules(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
 	if err := os.WriteFile(w.WorkspaceCrewDoc(), []byte("<!-- seed -->\n- Reproduce first.\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -108,7 +107,8 @@ func TestSpawnCrewAppendsCrewRules(t *testing.T) {
 	if err := os.WriteFile(w.ProjectCrewDoc("shop"), []byte("- Run make check.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	res, err := spawn.SpawnCrew(context.Background(), w, fakeDeps(t, runtime.NewFake()), spawn.SpawnCrewRequest{
+	deps, _ := crewDeps(t)
+	res, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", BriefText: "# Task\n\n" + brieftest.Ship("work"),
 	})
 	if err != nil {
@@ -136,8 +136,9 @@ func TestSpawnCrewAppendsCrewRules(t *testing.T) {
 // answers from it; a crew spawned before `kind=` existed is read off its
 // brief instead.
 func TestCrewKindIsRecordedAndRead(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	deps := fakeDeps(t, runtime.NewFake())
+	deps, _ := crewDeps(t)
 	if _, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "sc", BriefText: brieftest.Scout("Find out why the cart empties.", "What empties it?"), Scout: true,
 	}); err != nil {

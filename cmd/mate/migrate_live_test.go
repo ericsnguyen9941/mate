@@ -92,14 +92,10 @@ func TestLiveMigrateThenSpawn(t *testing.T) {
 	deps := labDeps(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	spec, err := spawn.SessionSpec(deps, w)
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	start := time.Now()
 	var out bytes.Buffer
-	if _, err := migrate.Run(ctx, w, migrate.Deps{Runtime: deps.Runtime, Session: spec}, &out); err != nil {
+	if _, err := migrate.Run(ctx, w, migrate.Deps{}, &out); err != nil {
 		t.Fatalf("migrate: %v\n%s", err, out.String())
 	}
 	t.Logf("migrate in %s:\n%s", time.Since(start).Round(time.Millisecond), out.String())

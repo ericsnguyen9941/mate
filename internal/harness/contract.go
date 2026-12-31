@@ -214,7 +214,7 @@ type Capabilities struct {
 	// and the Reason is what the dashboard shows as "harness unsupported".
 	MCPConfig Cap[MCPConfigurer]
 	// Direct is running a Crew without a terminal, over the harness's own
-	// data channel (direct.go). Without it a Crew runs in a Herdr pane.
+	// data channel (direct.go). Without it the harness runs no Crew.
 	Direct Cap[DirectAgent]
 }
 

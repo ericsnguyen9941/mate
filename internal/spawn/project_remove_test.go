@@ -10,22 +10,19 @@ import (
 	"testing"
 
 	"github.com/nguyenngocanh94/mate/internal/brief/brieftest"
-	"github.com/nguyenngocanh94/mate/internal/harness/claude"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
+	"github.com/nguyenngocanh94/mate/internal/spawn/crewtest"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
 // runningProject is a project with a live Mate and two live crews.
-func runningProject(t *testing.T) (*store.Workspace, *runtime.Fake, spawn.Deps) {
+func runningProject(t *testing.T) (*store.Workspace, *crewtest.Hosts, spawn.Deps) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
-	t.Setenv(claude.ClaudeConfigDirEnv, "")
-	w := shortWorkspace(t, "shop")
-	commitRepo(t, w.RepoDir("shop/shop"))
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	w := crewWorkspace(t, "shop")
+	deps := fakeDeps(t)
 	playHost(t, w, &deps, "shop")
+	hosts := playCrews(t, &deps)
 	if _, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"}); err != nil {
 		t.Fatalf("StartMate: %v", err)
 	}
@@ -36,15 +33,27 @@ func runningProject(t *testing.T) (*store.Workspace, *runtime.Fake, spawn.Deps) 
 			t.Fatalf("SpawnCrew %s: %v", id, err)
 		}
 	}
-	return w, rt, deps
+	return w, hosts, deps
+}
+
+// liveCrews counts the crews of runningProject whose hosts run.
+func liveCrews(t *testing.T, w *store.Workspace) int {
+	t.Helper()
+	n := 0
+	for _, id := range []string{"k1", "k2"} {
+		if crewAlive(t, w, "shop", id) {
+			n++
+		}
+	}
+	return n
 }
 
 func TestRemoveProjectStopsEveryAgentBeforeUnregistering(t *testing.T) {
-	w, rt, deps := runningProject(t)
+	w, _, deps := runningProject(t)
 	var events []string
 	res, err := spawn.RemoveProject(context.Background(), w, deps, "shop", spawn.RemoveProjectOptions{
 		Stow: func(_ context.Context, project string) error {
-			events = append(events, "stow "+project+" with "+itoa(rt.LiveAgentCount())+" crews up, the Mate answering: "+fmt.Sprint(spawn.HostLiveness(context.Background(), w)[project]))
+			events = append(events, "stow "+project+" with "+fmt.Sprint(liveCrews(t, w))+" crews up, the Mate answering: "+fmt.Sprint(spawn.HostLiveness(context.Background(), w)[project]))
 			return nil
 		},
 	})
@@ -57,7 +66,7 @@ func TestRemoveProjectStopsEveryAgentBeforeUnregistering(t *testing.T) {
 	if res.Stopped[2].Crew != "" {
 		t.Fatalf("stopped = %+v, want the Mate last", res.Stopped)
 	}
-	if n := rt.LiveAgentCount(); n != 0 || spawn.HostLiveness(context.Background(), w)["shop"] || w.MateHeadless("shop") {
+	if n := liveCrews(t, w); n != 0 || spawn.HostLiveness(context.Background(), w)["shop"] || w.MateHeadless("shop") {
 		t.Fatalf("%d crews or the Mate still running after the project was removed", n)
 	}
 	if len(events) != 1 || !strings.Contains(events[0], "with 0 crews up, the Mate answering: true") {
@@ -72,7 +81,7 @@ func TestRemoveProjectStopsEveryAgentBeforeUnregistering(t *testing.T) {
 }
 
 func TestRemoveProjectKeepsTheProjectWhenACrewCannotStop(t *testing.T) {
-	w, rt, deps := runningProject(t)
+	w, _, deps := runningProject(t)
 	// k2 has work no default branch holds, so a plain stop refuses it.
 	wt := filepath.Join(w.Root(), strings.TrimSpace(readCrewMeta(t, w, "k2")[spawn.MetaWorktree]))
 	commitInWorktree(t, wt, "wip.txt", "wip\n")
@@ -87,27 +96,27 @@ func TestRemoveProjectKeepsTheProjectWhenACrewCannotStop(t *testing.T) {
 	if _, ok := w.Project("shop"); !ok {
 		t.Fatal("project was unregistered while crew k2 still runs")
 	}
-	if n := rt.LiveAgentCount(); n != 1 || w.MateHeadless("shop") {
+	if n := liveCrews(t, w); n != 1 || w.MateHeadless("shop") {
 		t.Fatalf("%d crews running, Mate recorded %v; want only the crew that refused", n, w.MateHeadless("shop"))
 	}
 }
 
 func TestRemoveProjectMateStopFailureKeepsTheProject(t *testing.T) {
-	w, rt, deps := runningProject(t)
+	w, _, deps := runningProject(t)
 	_, err := spawn.RemoveProject(context.Background(), w, deps, "shop", spawn.RemoveProjectOptions{
 		Stow: func(context.Context, string) error { return errors.New("stow timed out") },
 	})
 	if err == nil || !strings.Contains(err.Error(), "mate: stow timed out") {
 		t.Fatalf("err = %v, want it to name the Mate", err)
 	}
-	if _, ok := w.Project("shop"); !ok || rt.LiveAgentCount() != 0 || !spawn.HostLiveness(context.Background(), w)["shop"] {
+	if _, ok := w.Project("shop"); !ok || liveCrews(t, w) != 0 || !spawn.HostLiveness(context.Background(), w)["shop"] {
 		t.Fatal("the project must stay registered with its Mate, which still runs")
 	}
 }
 
-func TestRemoveProjectOnlyClearsAnAgentHerdrDoesNotList(t *testing.T) {
-	w, rt, deps := runningProject(t)
-	rt.DropPane(readCrewMeta(t, w, "k1")[spawn.MetaPane])
+func TestRemoveProjectOnlyClearsACrewWhoseHostIsGone(t *testing.T) {
+	w, hosts, deps := runningProject(t)
+	hosts.Kill(w.CrewDir("shop", "k1"))
 	stowed := false
 	res, err := spawn.RemoveProject(context.Background(), w, deps, "shop", spawn.RemoveProjectOptions{
 		Stow: func(context.Context, string) error { stowed = true; return nil },
@@ -121,14 +130,15 @@ func TestRemoveProjectOnlyClearsAnAgentHerdrDoesNotList(t *testing.T) {
 	if !stowed {
 		t.Fatal("the live Mate was not stowed")
 	}
-	if m := readCrewMeta(t, w, "k1"); m[spawn.MetaPane] != "" || m[spawn.MetaState] != "" {
+	if m := readCrewMeta(t, w, "k1"); store.CrewRecorded(m) || m[spawn.MetaState] != spawn.CrewStateSpawned {
 		t.Fatalf("k1 meta = %v, want its run meta cleared and no closing state", m)
 	}
 }
 
-func TestRemoveProjectSkipsClosedCrewsAndAgentsWithNoPane(t *testing.T) {
+func TestRemoveProjectSkipsClosedCrewsAndOnesNeverStarted(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	deps := fakeDeps(t, runtime.NewFake())
+	deps := fakeDeps(t)
 	if err := w.WriteCrewMeta("shop", "old", map[string]string{spawn.MetaState: spawn.CrewStateFinished, spawn.MetaPane: "p9"}); err != nil {
 		t.Fatal(err)
 	}
@@ -162,8 +172,6 @@ func TestRemoveThenAddKeepsMemoryAndCrewRecords(t *testing.T) {
 		t.Fatalf("crews = %+v, %v, want both records back", crews, err)
 	}
 }
-
-func itoa(n int) string { return string(rune('0' + n)) }
 
 func readCrewMeta(t *testing.T, w *store.Workspace, crew string) map[string]string {
 	t.Helper()

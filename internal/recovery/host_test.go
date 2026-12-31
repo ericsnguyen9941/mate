@@ -8,23 +8,18 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 	"github.com/nguyenngocanh94/mate/internal/matehost"
 	"github.com/nguyenngocanh94/mate/internal/matehost/matehosttest"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
 // A headless Mate whose host of its own died with the machine (CON-225) is
-// brought back on its session even when Herdr cannot be asked, and no
-// Herdr server is started for it.
-func TestRunRestartsADeadHostWithoutHerdr(t *testing.T) {
+// brought back on its session.
+func TestRunRestartsADeadHost(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv(claude.ClaudeConfigDirEnv, "")
 	w := crewWorkspace(t, filepath.Join(matehosttest.Dir(t), "ws"))
 	lostMate(t, w)
-	fake := runtime.NewFake()
-	fake.SessionLookupErr = context.DeadlineExceeded
-	rt := &herdrDown{Fake: fake}
-	d := deps(t, rt, fake.Names)
+	d := deps(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	served := make(chan struct{})
@@ -43,14 +38,8 @@ func TestRunRestartsADeadHostWithoutHerdr(t *testing.T) {
 	t.Cleanup(func() { cancel(); <-served })
 
 	res := Run(context.Background(), w, d, nil)
-	if res.Err == nil {
-		t.Fatal("want the Herdr question named as not asked")
-	}
-	if len(res.Items) != 1 || res.Items[0].Crew != "" || res.Items[0].Err != nil || !res.Items[0].Resumed {
-		t.Fatalf("items = %+v, want the Mate back on its session", res.Items)
-	}
-	if len(rt.order) != 0 {
-		t.Fatalf("calls = %v, want no Herdr server started for a host of its own", rt.order)
+	if res.Err != nil || len(res.Items) != 1 || res.Items[0].Crew != "" || res.Items[0].Err != nil || !res.Items[0].Resumed {
+		t.Fatalf("items = %+v, %v; want the Mate back on its session", res.Items, res.Err)
 	}
 	meta, _ := w.ReadMateMeta("shop")
 	if !store.MateHosted(meta) || meta[spawn.MetaPID] != "4343" || meta[spawn.MetaSessionID] != sessionA {
@@ -66,8 +55,7 @@ func TestRestartHostStartsOnlyTheHostFoundDead(t *testing.T) {
 	t.Setenv(claude.ClaudeConfigDirEnv, "")
 	w := crewWorkspace(t, filepath.Join(matehosttest.Dir(t), "ws"))
 	lostMate(t, w)
-	fake := runtime.NewFake()
-	d := deps(t, fake, fake.Names)
+	d := deps(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	served := make(chan struct{})

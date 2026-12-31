@@ -16,34 +16,16 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 	"github.com/nguyenngocanh94/mate/internal/matehost"
 	"github.com/nguyenngocanh94/mate/internal/query"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
+	"github.com/nguyenngocanh94/mate/internal/spawn/crewtest"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
-// shortWorkspace is newWorkspace under /tmp: the host's socket lives in the
-// Mate directory, and a t.TempDir path on macOS is longer than a unix
-// socket path may be.
+// shortWorkspace is newWorkspace on a path short enough for the socket of its
+// Mate's host.
 func shortWorkspace(t *testing.T, project string) *store.Workspace {
 	t.Helper()
-	root, err := os.MkdirTemp("/tmp", "mh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(root) })
-	w, err := store.Init(root, store.Defaults{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	repo := filepath.Join(w.ProjectHome(project), project)
-	if err := os.MkdirAll(repo, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	gitInit(t, repo)
-	if err := w.AddProject(project, store.ProjectConfig{Repos: []store.RepoConfig{{Path: repo, DefaultBranch: "main"}}}); err != nil {
-		t.Fatal(err)
-	}
-	return w
+	return newWorkspaceIn(t, crewtest.ShortDir(t), project)
 }
 
 // hostPlay plays `mate mate-agent host` as deps.Hosts (CON-225): each start runs
@@ -161,14 +143,6 @@ func (p *hostPlay) endAll() {
 	}
 }
 
-// noHerdr fails when rt was asked for anything past its first from calls.
-func noHerdr(t *testing.T, rt *runtime.Fake, from int) {
-	t.Helper()
-	if len(rt.Calls) != from {
-		t.Fatalf("Herdr was asked %q", rt.Calls[from:])
-	}
-}
-
 func TestStartMateRunsItsHostAndRecordsIt(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv(claude.ClaudeConfigDirEnv, "")
@@ -176,8 +150,7 @@ func TestStartMateRunsItsHostAndRecordsIt(t *testing.T) {
 	t.Setenv("HERDR_PANE_ID", "w9:p9")
 	t.Setenv("MATE_CREW_ID", "k1")
 	w := shortWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	deps := fakeDeps(t)
 	play := playHost(t, w, &deps, "shop")
 
 	res, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
@@ -260,7 +233,6 @@ func TestStartMateRunsItsHostAndRecordsIt(t *testing.T) {
 	if !stop.Confirmed || stop.Forced != "" || stop.AlreadyGone {
 		t.Fatalf("stop = %+v, want the host's own clean exit", stop)
 	}
-	noHerdr(t, rt, 0)
 	if len(play.signals) != 0 {
 		t.Fatalf("signals = %q, want none after a clean stop", play.signals)
 	}
@@ -279,7 +251,7 @@ func TestStopMateSignalsAHostThatDoesNotLeave(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv(claude.ClaudeConfigDirEnv, "")
 	w := shortWorkspace(t, "shop")
-	deps := fakeDeps(t, runtime.NewFake())
+	deps := fakeDeps(t)
 	play := playHost(t, w, &deps, "shop")
 	play.stays = true
 	res, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
@@ -304,8 +276,7 @@ func TestAKilledHostReadsAsStoppedAndAStartResumesIt(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv(claude.ClaudeConfigDirEnv, "")
 	w := shortWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	deps := fakeDeps(t)
 	deps.NewSessionID = idSequence(t, "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222")
 	play := playHost(t, w, &deps, "shop")
 	first, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
@@ -315,7 +286,7 @@ func TestAKilledHostReadsAsStoppedAndAStartResumesIt(t *testing.T) {
 
 	snapshot := func() query.MateStatus {
 		t.Helper()
-		live := query.Liveness{Asked: true, Hosts: spawn.HostLiveness(context.Background(), w)}
+		live := query.Liveness{Hosts: spawn.HostLiveness(context.Background(), w)}
 		snap, err := query.LoadLive(context.Background(), w, query.Harnesses{}, nil, live)
 		if err != nil {
 			t.Fatal(err)
@@ -337,7 +308,6 @@ func TestAKilledHostReadsAsStoppedAndAStartResumesIt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartMate again: %v", err)
 	}
-	noHerdr(t, rt, 0)
 	if !again.StaleMeta || !again.Resumed || again.SessionID != first.SessionID || again.PID == first.PID {
 		t.Fatalf("restart = %+v, want the dead host's session %s resumed in a new host", again, first.SessionID)
 	}
@@ -356,7 +326,7 @@ func TestStartMateReportsAHostThatExitedAtOnce(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv(claude.ClaudeConfigDirEnv, "")
 	w := shortWorkspace(t, "shop")
-	deps := fakeDeps(t, runtime.NewFake())
+	deps := fakeDeps(t)
 	deps.Hosts = spawn.HostFuncs{Start: func(spec spawn.HostSpec) (int, <-chan struct{}, error) {
 		if err := os.WriteFile(spec.Log, []byte("mate mate-agent host shop: the launch is missing\n"), 0o644); err != nil {
 			return 0, nil, err
@@ -382,8 +352,7 @@ func TestAHostInAPaneIsStoppedOverItsSocketAndItsSessionKept(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv(claude.ClaudeConfigDirEnv, "")
 	w := shortWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	deps := fakeDeps(t)
 	const old = "99999999-2222-3333-4444-555555555555"
 	ctx := context.Background()
 	if err := w.WriteMateMeta("shop", map[string]string{
@@ -427,7 +396,6 @@ func TestAHostInAPaneIsStoppedOverItsSocketAndItsSessionKept(t *testing.T) {
 	if meta := readMeta(t, w, "shop"); !store.MateHosted(meta) || meta[spawn.MetaPane] != "" || meta[spawn.MetaSessionID] != old {
 		t.Fatalf("meta = %v", meta)
 	}
-	noHerdr(t, rt, 0)
 }
 
 func waitPing(t *testing.T, mateDir string) {
@@ -446,8 +414,7 @@ func TestStartMateResumesTheSessionAStopKept(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv(claude.ClaudeConfigDirEnv, "")
 	w := shortWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	deps := fakeDeps(t)
 	playHost(t, w, &deps, "shop")
 	if err := w.WriteMateMeta("shop", map[string]string{spawn.MetaHarness: "claude", spawn.MetaMode: spawn.ModeHeadless, spawn.MetaSessionID: "99999999-2222-3333-4444-555555555555"}); err != nil {
 		t.Fatal(err)
@@ -482,8 +449,7 @@ func TestReloadMateKeepsTheHostAndStartsAFreshSession(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv(claude.ClaudeConfigDirEnv, "")
 	w := shortWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	deps := fakeDeps(t)
 	deps.NewSessionID = idSequence(t, "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222")
 	notes := make(chan string, 4)
 	play := playHost(t, w, &deps, "shop", func(h *matehost.Host) {
@@ -510,7 +476,6 @@ func TestReloadMateKeepsTheHostAndStartsAFreshSession(t *testing.T) {
 	if len(play.starts) != 1 {
 		t.Fatalf("host starts = %+v, want the host started once", play.starts)
 	}
-	noHerdr(t, rt, 0)
 	meta, _ := w.ReadMateMeta("shop")
 	for _, key := range []string{spawn.MetaAgent, spawn.MetaPID, spawn.MetaSocket, spawn.MetaPane, spawn.MetaSession, spawn.MetaMode} {
 		if meta[key] != before[key] {
@@ -540,7 +505,7 @@ func TestReloadMateKeepsTheHostAndStartsAFreshSession(t *testing.T) {
 func TestReloadMateRefusesWhatItCannotSwitch(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	w := shortWorkspace(t, "shop")
-	deps := fakeDeps(t, runtime.NewFake())
+	deps := fakeDeps(t)
 	for name, meta := range map[string]map[string]string{
 		"pane mode":           {spawn.MetaHarness: "claude", spawn.MetaAgent: "mate-shop", spawn.MetaPane: "w1:p1", spawn.MetaSessionID: "s"},
 		"stopped":             {spawn.MetaHarness: "claude", spawn.MetaMode: spawn.ModeHeadless, spawn.MetaSessionID: "s"},
@@ -562,7 +527,7 @@ func TestAStopCutShortSendsSIGTERMFirst(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv(claude.ClaudeConfigDirEnv, "")
 	w := shortWorkspace(t, "shop")
-	deps := fakeDeps(t, runtime.NewFake())
+	deps := fakeDeps(t)
 	play := playHost(t, w, &deps, "shop")
 	play.stays = true
 	res, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
@@ -586,7 +551,7 @@ func TestStartMateWantsItsOwnHostToAnswer(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv(claude.ClaudeConfigDirEnv, "")
 	w := shortWorkspace(t, "shop")
-	deps := fakeDeps(t, runtime.NewFake())
+	deps := fakeDeps(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	served := make(chan struct{})
 	t.Cleanup(func() { cancel(); <-served })

@@ -1,102 +1,23 @@
 starts: 1
 
-== herdr argv (last start) ==
-"agent"
-"start"
-"crew-k3"
-"--kind"
-"claude"
-"--pane"
-"w1:p2"
-"--session"
-"{{HERDR_SESSION}}"
-"--timeout"
-"10000"
-"--"
-"--dangerously-skip-permissions"
-"--session-id"
-"11111111-2222-3333-4444-555555555555"
-"--settings"
-"{{WORKSPACE}}/.mate/projects/shop/crews/k3/settings.json"
-"--setting-sources"
-"project"
-"--autocompact"
-"200000"
-"--append-system-prompt-file"
-"{{WORKSPACE}}/.mate/projects/shop/crews/k3/brief.md"
+== host ==
+dir: {{WORKSPACE}}/.mate/projects/shop/crews/k3
+log: {{WORKSPACE}}/.mate/projects/shop/crews/k3/host.log
+"{{BIN_DIR}}/mate"
+"crew"
+"host"
+"shop"
+"k3"
+"--workspace"
+"{{WORKSPACE}}"
 
-== launch spec ==
-kind: claude
-cwd: {{WORKSPACE}}/.worktrees/shop-k3
-delivery: append_system_prompt_file
-context_path: {{WORKSPACE}}/.mate/projects/shop/crews/k3/brief.md
-context_required: true
-context_file: {{WORKSPACE}}/.mate/projects/shop/crews/k3/brief.md role=canonical_context
-max_inline_bytes: 100000
-max_file_bytes: 0
-model: 
-effort: 
-effort_omitted: false
-codex_home: 
-claude_config_dir: {{HOME}}/.claude
-task_prompt: ""
-
-== launch args ==
-"--dangerously-skip-permissions"
-"--session-id"
-"11111111-2222-3333-4444-555555555555"
-"--settings"
-"{{WORKSPACE}}/.mate/projects/shop/crews/k3/settings.json"
-"--setting-sources"
-"project"
-"--autocompact"
-"200000"
-"--append-system-prompt-file"
-"{{WORKSPACE}}/.mate/projects/shop/crews/k3/brief.md"
-
-== launch env (set) ==
-
-== launch env (exported into the pane before start) ==
-
-== launch env (unset) ==
-CLAUDE_CONFIG_DIR
-CLAUDECODE
-CLAUDE_CODE_SESSION_ID
-CLAUDE_CODE_CHILD_SESSION
-CLAUDE_CODE_SESSION_ATTENDED
-CLAUDE_CODE_ENTRYPOINT
-CLAUDE_CODE_EXECPATH
-CLAUDE_CODE_MESSAGING_SOCKET
-CLAUDE_CODE_MESSAGING_TOKEN
-CLAUDE_PID
-CLAUDE_EFFORT
-
-== pane env (tab create) ==
-label: crew-k3
-cwd: {{WORKSPACE}}/.worktrees/shop-k3
-MATE_PROJECT_ID=shop
-MATE_AGENT_ID=crew-k3
-MATE_AGENT_ROLE=crew
-MATE_CREW_ID=k3
-MATE_RUNTIME_SESSION_ID={{HERDR_SESSION}}
-MATE_STATUS={{WORKSPACE}}/.mate/projects/shop/crews/k3.status
-MATE_CALLER=crew
-
-== prompts ==
-"Read and follow the brief at {{WORKSPACE}}/.mate/projects/shop/crews/k3/brief.md. Start now."
-
-== notes ==
-- the captain ruled on 2026-09-14 that Mate and Crew launches carry the harness permission bypass; there is no external sandbox of any kind, because a Crew runs on the operator's own machine on real project code
-- --dangerously-skip-permissions suppresses per-tool permission prompts; Claude exposes no sandbox option to remove
-- two separate one-time walls remain, neither cleared by this flag - naming only one, as an earlier version of this note did, is the exact understatement this record exists to correct: (1) Claude's per-absolute-path directory-trust confirmation, measured 2026-09-14; (2) --dangerously-skip-permissions itself raises a second, separate blocking 'Bypass Permissions mode' acceptance screen the first time a given CLAUDE_CONFIG_DIR sees it - measured 2026-09-14 on a linked worktree of an already-trusted primary repo with an isolated config dir, then persisted to that config dir's settings.json so it never reappears there (why a machine that accepted it long ago never surfaces it)
-- whether mate should auto-accept that second screen for the operator is a separate open captain call (gomate-claude-bypass-mode-screen), not implemented here
-- the bypass is unconditional: there is no config key or CLI flag to opt out, a deliberate choice consistent with unattended Crew/Mate operation
-- default Claude delivery is --append-system-prompt-file; Claude exits 1 on a missing file, and mate still fails in BuildLaunchSpec first
-- G5-12 live evidence proves Claude receives the locator flags through Herdr and fires the configured Stop hook
+== host env (mate's and the harness's own) ==
+CODEX_HOME={{CODEX_HOME}}
+CLAUDE_CONFIG_DIR=
 
 == files the launch created or changed ==
 
---- created {{WORKSPACE}}/.mate/projects/shop/crews/k3.meta mode=-rw-r--r-- bytes=368 ---
+--- created {{WORKSPACE}}/.mate/projects/shop/crews/k3.meta mode=-rw-r--r-- bytes=394 ---
 agent=crew-k3
 branch=mate/k3
 delivery=local
@@ -104,24 +25,27 @@ harness=claude
 kind=ship
 lane=
 launched_at=2026-09-17T10:00:00Z
-pane=w1:p2
+pid={{PID}}
 repo=shop
-session={{HERDR_SESSION}}
-session_id=11111111-2222-3333-4444-555555555555
+runner=direct
+session_id=11111111-2222-3333-4444-000000000001
 sessions=1
 size=medium
+socket={{WORKSPACE}}/.mate/projects/shop/crews/k3/host.sock
 started_at=2026-09-17T10:00:00Z
 state=spawned
-tab=w1:t2
 task=Add a healthcheck endpoint.
 transcript=
-workspace=w1
 worktree=.worktrees/shop-k3
 --- end {{WORKSPACE}}/.mate/projects/shop/crews/k3.meta ---
 
 --- created {{WORKSPACE}}/.mate/projects/shop/crews/k3.status mode=-rw-r--r-- bytes=0 ---
 (empty)
 --- end {{WORKSPACE}}/.mate/projects/shop/crews/k3.status ---
+
+--- created {{WORKSPACE}}/.mate/projects/shop/crews/k3.stop.lock mode=-rw-r--r-- bytes=0 ---
+(empty)
+--- end {{WORKSPACE}}/.mate/projects/shop/crews/k3.stop.lock ---
 
 --- created {{WORKSPACE}}/.mate/projects/shop/crews/k3/brief.md mode=-rw-r--r-- bytes=9816 ---
 (rendered asset) sha256=d3d52b43df57cb4807eebf00b3faf98ba9081c4f67dbe7a2272e056f053b028d
@@ -216,6 +140,53 @@ worktree=.worktrees/shop-k3
   "fingerprint": "4d65e21ec09fe40c2b7d0815deed54c2cbe9913711bb50fa8c9f52ec9663786f"
 }
 --- end {{WORKSPACE}}/.mate/projects/shop/crews/k3/harness-profile.json ---
+
+--- created {{WORKSPACE}}/.mate/projects/shop/crews/k3/host.launch.json mode=-rw------- bytes=1229 ---
+{
+  "id": "{{LAUNCH}}",
+  "project": "shop",
+  "crew": "k3",
+  "harness": "claude",
+  "program": "claude",
+  "args": [
+    "--dangerously-skip-permissions",
+    "--session-id",
+    "11111111-2222-3333-4444-000000000001",
+    "--settings",
+    "{{WORKSPACE}}/.mate/projects/shop/crews/k3/settings.json",
+    "--setting-sources",
+    "project",
+    "--autocompact",
+    "200000",
+    "--append-system-prompt-file",
+    "{{WORKSPACE}}/.mate/projects/shop/crews/k3/brief.md"
+  ],
+  "dir": "{{WORKSPACE}}/.worktrees/shop-k3",
+  "env": [
+    "MATE_PROJECT_ID=shop",
+    "MATE_AGENT_ID=crew-k3",
+    "MATE_AGENT_ROLE=crew",
+    "MATE_CREW_ID=k3",
+    "MATE_STATUS={{WORKSPACE}}/.mate/projects/shop/crews/k3.status",
+    "MATE_CALLER=crew"
+  ],
+  "unset_env": [
+    "CLAUDE_CONFIG_DIR",
+    "CLAUDECODE",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_EXECPATH",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_PID",
+    "CLAUDE_EFFORT"
+  ],
+  "prompt": "Read and follow the brief at {{WORKSPACE}}/.mate/projects/shop/crews/k3/brief.md. Start now.",
+  "conversation": "2026-09-17T10:00:00Z session 1"
+}
+--- end {{WORKSPACE}}/.mate/projects/shop/crews/k3/host.launch.json ---
 
 --- created {{WORKSPACE}}/.mate/projects/shop/crews/k3/settings.json mode=-rw-r--r-- bytes=583 ---
 {

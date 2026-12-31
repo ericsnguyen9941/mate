@@ -86,6 +86,7 @@ func serveRefusingHost(t *testing.T, crewDir string, refused crewhost.RefusedMes
 }
 
 func TestALineTheAgentRefusedIsOfferedAgainUnderItsOwnID(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	id := crewhost.NewID()
 	// The state cuts a long message short.
@@ -116,6 +117,7 @@ func TestALineTheAgentRefusedIsOfferedAgainUnderItsOwnID(t *testing.T) {
 }
 
 func TestPeekDirectCrewOutlivesItsHost(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	d.spawn(t)
 	peek := func() (string, bool) {
@@ -133,12 +135,12 @@ func TestPeekDirectCrewOutlivesItsHost(t *testing.T) {
 	if text, running := peek(); running || !strings.Contains(text, "> Read and follow the brief") || strings.Contains(text, "now: ") {
 		t.Errorf("alive = %v:\n%s", running, text)
 	}
-	noHerdr(t, d.rt, 0)
 }
 
 // The log of a crew's directory goes on when its id is used again, and a look
 // shows the crew that has the id now.
 func TestPeekDirectCrewShowsNothingOfAnEarlierCrewOfTheID(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	d.deps.Now = time.Now // as the hosts' logs
 	d.spawn(t)

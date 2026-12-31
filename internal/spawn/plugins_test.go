@@ -18,7 +18,6 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/harness/codex"
 	"github.com/nguyenngocanh94/mate/internal/mateassets"
 	"github.com/nguyenngocanh94/mate/internal/observability"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
@@ -247,7 +246,7 @@ func TestStartMateMaterializesPlugins(t *testing.T) {
 			t.Errorf("the disabled instance got skill %s", e.Name())
 		}
 	}
-	assertNoSecret(t, w.Root(), deps.ConfigHome, filepath.Dir(deps.Binary))
+	assertNoSecret(t, w.Root(), filepath.Dir(deps.Binary))
 }
 
 // The only MCP data a launch carries is a server's name, type, url,
@@ -424,8 +423,7 @@ func TestStartMateRefusesAnInvalidPluginConfig(t *testing.T) {
 func TestSpawnCrewIgnoresPlugins(t *testing.T) {
 	w := crewWorkspace(t, "shop")
 	writePluginsYAML(t, w, "not: [valid")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	deps, _ := crewDeps(t)
 	reg, log := recording(t, deps.Harnesses)
 	deps.Harnesses = reg
 
@@ -463,7 +461,7 @@ func TestStartMateReceivesWorkspacePlugin(t *testing.T) {
 	w := shortWorkspace(t, "future-project")
 	writePluginPackages(t, w.Root())
 	writePluginsYAML(t, w, "apiVersion: mate.plugins/v1\ninstances:\n  tracker-work:\n    path: plugins/tracker\n")
-	deps := fakeDeps(t, nil)
+	deps := fakeDeps(t)
 	playHost(t, w, &deps, "future-project")
 	reg, log := recording(t, deps.Harnesses)
 	deps.Harnesses = reg
@@ -486,12 +484,12 @@ func TestPreflightMatePluginsTouchesNoAgent(t *testing.T) {
 	w := newWorkspace(t, "shop")
 	writePluginPackages(t, w.Root())
 	writePluginsYAML(t, w, pluginsYAML(true))
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	deps := fakeDeps(t)
+	deps.Hosts = spawn.HostFuncs{Start: func(spec spawn.HostSpec) (int, <-chan struct{}, error) {
+		t.Errorf("the preflight started %q", spec.Argv)
+		return 0, nil, errors.New("not here")
+	}}
 	if err := spawn.PreflightMatePlugins(w, deps, "shop", codex.KindCodex); err != nil {
 		t.Fatalf("preflight = %v", err)
-	}
-	if len(rt.StartLaunches) != 0 || len(rt.ExitPrompts) != 0 {
-		t.Fatal("preflight mutated running agent")
 	}
 }

@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/nguyenngocanh94/mate/internal/brief/brieftest"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/teardown"
@@ -48,11 +47,11 @@ func (c *recordingCleaner) Clean(_ context.Context, tg teardown.Target) teardown
 // named in its environment, before the worktree is removed: `make down` and
 // plantrip's `make worktree-destroy` need the checkout's files (CON-111).
 func TestStopCrewRunsTheRepoTeardownInTheWorktreeBeforeRemovingIt(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
 	marker := filepath.Join(t.TempDir(), "torn-down")
 	setTeardown(t, w, "shop", `test -f README.md && echo "$MATE_PROJECT/$MATE_CREW $MATE_WORKTREE_NAME" > `+marker)
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	deps, _ := crewDeps(t)
 	res, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", BriefText: brieftest.Ship("work"),
 	})
@@ -93,9 +92,9 @@ func TestStopCrewRunsTheRepoTeardownInTheWorktreeBeforeRemovingIt(t *testing.T) 
 // task still closes: a stopped docker daemon must not keep a merged task
 // open.
 func TestStopCrewClosesTheTaskWhenTheCleanupLeavesSomethingBehind(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	deps, _ := crewDeps(t)
 	cleaner := &recordingCleaner{report: teardown.Report{
 		Removed: []string{"simulator Shop-shop-k3"},
 		Pending: []string{"docker: docker ps exited 1: Cannot connect to the Docker daemon"},
@@ -130,9 +129,9 @@ func TestStopCrewClosesTheTaskWhenTheCleanupLeavesSomethingBehind(t *testing.T) 
 // A refused stop changes nothing, so nothing is torn down: the crew is
 // still working in that stack.
 func TestStopCrewRefusalTearsNothingDown(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	deps, _ := crewDeps(t)
 	cleaner := &recordingCleaner{}
 	deps.Cleaner = cleaner
 	res, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{

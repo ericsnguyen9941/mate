@@ -65,8 +65,7 @@ type Result struct {
 	Items []Item
 	// Watchers are the pull request watchers it started again.
 	Watchers []Watcher
-	// Err is a failure that stopped the agent step as a whole: Herdr could
-	// not be asked or could not be started.
+	// Err is a failure that stopped the pass as a whole.
 	Err error
 }
 
@@ -117,8 +116,7 @@ func oneLine(err error) string {
 }
 
 // Run recovers the workspace: the machine-bound links, then every Mate and
-// Crew that its meta records and that is gone, with the Herdr server first
-// when a Crew's pane needs it.
+// Crew that its meta records and that is gone.
 // It holds `.mate/recover.lock` throughout, so a second console opened at the
 // same moment waits and then finds nothing left to do. A failure of one item
 // never stops the next; progress, when non-nil, hears of each step.
@@ -134,55 +132,31 @@ func Run(ctx context.Context, ws *store.Workspace, deps spawn.Deps, progress fun
 		}
 	}
 
-	spec, err := spawn.SessionSpec(deps, ws)
-	if err != nil {
-		return Result{Err: err}
-	}
 	binary := deps.Binary
 	if binary == "" {
 		binary, _ = os.Executable()
 	}
 	var res Result
 
-	// 1. Links. The workspace is read again afterwards: this step may have
-	// renamed the session, and every later one must use the new name.
+	// 1. Links.
 	say(Progress{})
-	res.Fixes = RepairLinks(ctx, Env{WS: ws, Git: gitx.New(), Harnesses: deps.Harnesses, Binary: binary, ConfigHome: spec.ConfigHome})
-	if spec, err = spawn.SessionSpec(deps, ws); err != nil {
-		res.Err = err
-		return res
-	}
+	res.Fixes = RepairLinks(ctx, Env{WS: ws, Git: gitx.New(), Harnesses: deps.Harnesses, Binary: binary})
 
-	// 1b. Pull request watchers. They are background processes of their own
-	// and need no Herdr, so this runs before Herdr is asked and whatever
-	// Herdr answers: a watcher that died with the machine is the reason a
-	// merged pull request would go unreported (docs/mvp.md M18).
+	// 1b. Pull request watchers. They are background processes of their own: a
+	// watcher that died with the machine is the reason a merged pull request
+	// would go unreported (docs/mvp.md M18).
 	res.Watchers = RestartWatchers(ws)
 
-	// 2. Which agents are gone. Herdr is asked without starting anything: a
-	// workspace whose agents all stopped on purpose has no reason to bring
-	// a server up just because a console opened.
-	live := query.ReadLiveness(ctx, deps.Runtime, spec)
-	live.Hosts, live.CrewHosts = spawn.HostLiveness(ctx, ws), spawn.CrewHostLiveness(ctx, ws)
-	if !live.Asked {
-		// A Mate's host (CON-225) and a direct Crew's are still recovered:
-		// they answered, not Herdr. lost leaves every pane out.
-		res.Err = fmt.Errorf("herdr could not be asked which agents are running")
-	}
-	todo := lost(ws, live)
+	// 2. Which agents are gone.
+	todo := lost(ws,
+		query.Liveness{Hosts: spawn.HostLiveness(ctx, ws), CrewHosts: spawn.CrewHostLiveness(ctx, ws)},
+		spawn.PaneCrews(ctx, ws, deps))
 	if len(todo) == 0 {
 		return res
 	}
 	say(Progress{Total: len(todo)})
 
-	// 3. The Herdr server, when a Crew's pane needs it, then the agents. A
-	// host needs none.
-	if needsHerdr(ws, todo) {
-		if _, err := deps.Runtime.EnsureSession(ctx, spec); err != nil {
-			res.Err = fmt.Errorf("herdr session %s could not be started: %w", spec.Name, err)
-			return res
-		}
-	}
+	// 3. The agents.
 	for i, it := range todo {
 		if ctx.Err() != nil {
 			res.Err = ctx.Err()
@@ -197,42 +171,28 @@ func Run(ctx context.Context, ws *store.Workspace, deps spawn.Deps, progress fun
 }
 
 // lost lists the Mates and Crews to restart: the meta records a host that is
-// dead, a Mate's (CON-225) or a direct Crew's; or a Crew's pane whose agent
-// Herdr does not list; and the crew is not over. A Mate that an older mate
-// ran in a pane is one of them (query.Liveness.MateGone). A meta with neither
-// is a stop somebody asked for and is left alone. When Herdr could not be
-// asked, no Crew's pane is listed.
-func lost(ws *store.Workspace, live query.Liveness) []Item {
-	var out []Item
+// dead, or a Herdr pane that an older mate ran the agent in and where it runs
+// no more; and the crew is not over. A Mate of a pane is always one of them
+// (query.Liveness.MateGone): its start finds out. A meta with neither is a
+// stop somebody asked for and is left alone. panes is what the process list
+// says of each Crew of a pane; one whose agent may live is left as it is, and
+// its row says so (spawn.PaneCrewHealth).
+func lost(ws *store.Workspace, live query.Liveness, panes map[query.CrewKey]spawn.PaneCrew) (todo []Item) {
 	for _, ref := range ws.Projects() {
 		if meta, err := ws.ReadMateMeta(ref.Name); err == nil && live.MateGone(ref.Name, meta) {
-			out = append(out, Item{Project: ref.Name})
+			todo = append(todo, Item{Project: ref.Name})
 		}
 		for _, c := range crewsOf(ws, ref.Name) {
-			if !live.CrewGone(ref.Name, c.crew, c.meta) {
-				continue
-			}
 			if query.CrewStateOf(c.meta, false, "").Closed() {
 				continue
 			}
-			out = append(out, Item{Project: ref.Name, Crew: c.crew})
+			look, inPane := panes[query.CrewKey{Project: ref.Name, Crew: c.crew}]
+			if inPane && look.Gone() || live.CrewGone(ref.Name, c.crew, c.meta) {
+				todo = append(todo, Item{Project: ref.Name, Crew: c.crew})
+			}
 		}
 	}
-	return out
-}
-
-// needsHerdr reports whether restarting todo needs the Herdr server: a Crew
-// that will not run in a host.
-func needsHerdr(ws *store.Workspace, todo []Item) bool {
-	for _, it := range todo {
-		if it.Crew == "" {
-			continue
-		}
-		if meta, err := ws.ReadCrewMeta(it.Project, it.Crew); err != nil || !store.CrewDirect(meta) && ws.NodeOf() == "" {
-			return true
-		}
-	}
-	return false
+	return todo
 }
 
 // WatcherStarter starts a detached pull request watcher. A test replaces it.
@@ -250,16 +210,20 @@ func RestartWatchers(ws *store.Workspace) []Watcher {
 	return out
 }
 
-// restart brings it back. acted is false when a direct Crew was stopped, or
-// started again, by somebody faster.
+// restart brings it back. acted is false when a Crew was stopped, or started
+// again, by somebody faster, and when it is left in its Herdr pane.
 func restart(ctx context.Context, ws *store.Workspace, deps spawn.Deps, it Item) (_ Item, acted bool) {
 	if it.Crew != "" {
 		res, err := spawn.RelaunchCrew(ctx, ws, deps, it.Project, it.Crew, "", spawn.RelaunchOptions{Resume: true, Lost: true})
 		if errors.Is(err, spawn.ErrCrewNotLost) {
 			return it, false
 		}
-		it.Resumed, it.Note, it.Warning, it.Err = res.Resumed, res.ResumeNote, res.RunnerNote, err
-		return it, true
+		it.Resumed, it.Note, it.Warning, it.Err = res.Resumed, res.ResumeNote, res.Note, err
+		if res.FromPane {
+			it.Warning = strings.TrimPrefix(it.Warning+"; left its Herdr pane, and "+spawn.PaneTabNote, "; ")
+		}
+		var still *spawn.PaneCrewLeft
+		return it, !errors.As(err, &still)
 	}
 	req := spawn.StartRequest{Project: it.Project, Resume: true}
 	if meta, err := ws.ReadMateMeta(it.Project); err == nil && strings.TrimSpace(meta[spawn.MetaHarness]) != "" {
@@ -298,18 +262,34 @@ func RestartHost(ctx context.Context, ws *store.Workspace, deps spawn.Deps, proj
 	})
 }
 
-// RestartCrewHost is RestartHost for the direct Crew whose host pid died. It
-// asks again a last time under the Crew's own stop lock (spawn.ErrCrewNotLost).
-func RestartCrewHost(ctx context.Context, ws *store.Workspace, deps spawn.Deps, project, crew, pid string, hold func() (release func(), ok bool)) (it Item, acted bool) {
+// CrewHostID tells the host that a Crew's meta records from any other: its
+// pid, or, for a Crew that an older mate left in a Herdr pane, the pane.
+func CrewHostID(meta map[string]string) string {
+	if store.CrewInPane(meta) {
+		return CrewPanePrefix + meta[spawn.MetaPane]
+	}
+	return meta[store.MetaCrewPID]
+}
+
+// CrewPanePrefix begins the CrewHostID of a pane.
+const CrewPanePrefix = "pane "
+
+// RestartCrewHost is RestartHost for the Crew whose host (CrewHostID) died. It
+// asks again a last time under the Crew's own stop lock (spawn.ErrCrewNotLost,
+// spawn.PaneCrewLeft).
+func RestartCrewHost(ctx context.Context, ws *store.Workspace, deps spawn.Deps, project, crew, id string, hold func() (release func(), ok bool)) (it Item, acted bool) {
 	return restartHeld(ctx, ws, deps, Item{Project: project, Crew: crew}, hold, func() bool {
 		meta, err := ws.ReadCrewMeta(project, crew)
-		if err != nil || !store.CrewDirect(meta) || !store.CrewRecorded(meta) || meta[store.MetaCrewPID] != pid {
+		if err != nil || !store.CrewRecorded(meta) || CrewHostID(meta) != id {
 			return false
 		}
 		// Asked for whatever holds recover.lock now holds up every other
 		// restart: a stop that has the crew may take its time.
 		if held, err := ws.CrewStopping(project, crew); err != nil || held {
 			return false
+		}
+		if store.CrewInPane(meta) {
+			return true // the relaunch looks at the processes
 		}
 		alive, asked := spawn.CrewHostAlive(ctx, ws, project, crew)
 		return asked && !alive

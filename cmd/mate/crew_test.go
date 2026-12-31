@@ -174,7 +174,7 @@ func TestCrewStopReportLineDescribesEachOutcome(t *testing.T) {
 		{
 			name: "clean",
 			res: spawn.StopResult{
-				Agent: "crew-k3", TabClosed: true,
+				Agent:    "crew-k3",
 				Teardown: spawn.TeardownClean, State: spawn.CrewStateFinished, Branch: "mate/k3",
 			},
 			want: []string{"removed", "already landed", "state finished"},
@@ -182,7 +182,7 @@ func TestCrewStopReportLineDescribesEachOutcome(t *testing.T) {
 		{
 			name: "discarded",
 			res: spawn.StopResult{
-				Agent: "crew-k3", TabClosed: true,
+				Agent:    "crew-k3",
 				Teardown: spawn.TeardownDiscarded, State: spawn.CrewStateFailed, Ahead: 3, DirtyFiles: 2,
 			},
 			want: []string{"removed", "--discard", "3 commit(s)", "2 dirty file(s)", "state failed"},
@@ -190,7 +190,7 @@ func TestCrewStopReportLineDescribesEachOutcome(t *testing.T) {
 		{
 			name: "orphaned worktree",
 			res: spawn.StopResult{
-				Agent: "crew-k3", TabClosed: true, OrphanedWorktree: true, WorktreeRemoved: true,
+				Agent: "crew-k3", OrphanedWorktree: true, WorktreeRemoved: true,
 				Teardown: spawn.TeardownClean, State: spawn.CrewStateFinished, Branch: "mate/k3",
 			},
 			want: []string{"git no longer knew the worktree", "already landed", "state finished"},
@@ -198,7 +198,7 @@ func TestCrewStopReportLineDescribesEachOutcome(t *testing.T) {
 		{
 			name: "cleanup with something left behind",
 			res: spawn.StopResult{
-				Agent: "crew-k3", TabClosed: true, WorktreeRemoved: true, BranchRemoved: true,
+				Agent: "crew-k3", WorktreeRemoved: true, BranchRemoved: true,
 				Teardown: spawn.TeardownClean, State: spawn.CrewStateFinished, Branch: "mate/k3",
 				Cleanup: teardown.Report{Hook: "ok", Removed: []string{"simulator PlanTrip-shop-k3"}, Pending: []string{"docker: daemon not running"}},
 			},
@@ -207,14 +207,14 @@ func TestCrewStopReportLineDescribesEachOutcome(t *testing.T) {
 		{
 			name: "already gone",
 			res: spawn.StopResult{
-				Agent: "crew-k3", AlreadyGone: true, TabClosed: true,
+				Agent: "crew-k3", AlreadyGone: true,
 			},
 			want: []string{"already gone", "kept"},
 		},
 		{
 			name: "already closed",
 			res: spawn.StopResult{
-				AlreadyClosed: true, AlreadyGone: true, TabClosed: true,
+				AlreadyClosed: true, AlreadyGone: true,
 				Teardown: spawn.TeardownClean, State: spawn.CrewStateFinished,
 			},
 			want: []string{"already closed", "state finished", "nothing changed"},
@@ -229,6 +229,22 @@ func TestCrewStopReportLineDescribesEachOutcome(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A crew that was in the pane an older mate gave it may leave a tab behind, and
+// both reports say so.
+func TestReportsOfACrewOutOfItsPaneNameTheTab(t *testing.T) {
+	t.Parallel()
+	const tab = "its tab in Herdr may still be open"
+	stopped := spawn.StopResult{Agent: "crew-k3", FromPane: true, Teardown: spawn.TeardownClean, State: spawn.CrewStateFinished, Branch: "mate/k3"}
+	if line := stopped.CrewLine("shop", "k3"); strings.Count(line, tab) != 1 {
+		t.Errorf("stop = %q", line)
+	}
+	var out bytes.Buffer
+	writeCrewRelaunchReport(&out, spawn.RelaunchResult{Project: "shop", Crew: "k3", Agent: "crew-k3", PID: "4243", Harness: claude.KindClaude, FromPane: true, Stopped: true})
+	if got := out.String(); strings.Count(got, tab) != 1 || !strings.Contains(got, "with no terminal, host pid 4243") {
+		t.Errorf("relaunch = %q", got)
 	}
 }
 
@@ -312,13 +328,13 @@ func TestCrewRelaunchReportNamesTheLaunchProfileAndEndsTheTurn(t *testing.T) {
 	t.Parallel()
 	var out bytes.Buffer
 	writeCrewRelaunchReport(&out, spawn.RelaunchResult{
-		Project: "shop", Crew: "k3", Agent: "crew-k3", Pane: "p9", Harness: claude.KindClaude,
+		Project: "shop", Crew: "k3", Agent: "crew-k3", PID: "4243", Harness: claude.KindClaude,
 		Model: "haiku", Effort: harness.EffortLow, Repo: "shop", Branch: "mate/k3",
 		Worktree: "/w/.worktrees/shop-k3", BriefPath: "/w/brief.md", Stopped: true,
 	})
 	got := out.String()
 	for _, want := range []string{
-		"relaunched shop/k3: agent crew-k3 in pane p9 (harness claude, model haiku, effort low,",
+		"relaunched shop/k3: agent crew-k3 with no terminal, host pid 4243 (harness claude, model haiku, effort low,",
 		"the previous agent was stopped",
 		"brief /w/brief.md",
 		turnRelaunchLine("k3"),
