@@ -20,7 +20,7 @@ const (
 	maxPeekLines     = 200
 )
 
-// cmdPeek implements `mate peek <project> <crew> [--lines 40]`
+// cmdPeek implements `mate peek <project> <crew> [--lines 40] [--follow]`
 // (docs/mvp.md task 13, section 4 "Doc crew"): a read-only snapshot of the
 // crew's pane, or of the log of a crew that has none. It never types anything and never waits for the agent to do
 // anything, so it is always safe to run on a crew that might be busy.
@@ -28,10 +28,11 @@ func cmdPeek(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("peek", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: mate peek <project> <crew> [--lines 40] [--workspace <dir>]")
+		fmt.Fprintln(stderr, "usage: mate peek <project> <crew> [--lines 40] [--follow] [--workspace <dir>]")
 	}
 	workspaceFlag := fs.String("workspace", "", "workspace directory")
 	linesFlag := fs.Int("lines", defaultPeekLines, "how many trailing pane lines to read (max 200)")
+	followFlag := fs.Bool("follow", false, "keep showing what a crew without a terminal does, until ^C; for a person's terminal")
 	if err := fs.Parse(reorderArgs(fs, args)); err != nil {
 		return &usageError{err}
 	}
@@ -43,6 +44,9 @@ func cmdPeek(args []string, stdout, stderr io.Writer) error {
 	w, err := resolveWorkspace(*workspaceFlag)
 	if err != nil {
 		return err
+	}
+	if *followFlag {
+		return cmdPeekFollow(w, fs.Arg(0), fs.Arg(1), lines, stdout)
 	}
 	if ran, err := onNode(w, fs.Arg(0), fs.Arg(1), node.CLIRequest{
 		Args: []string{"peek", "--lines", strconv.Itoa(lines), "--", fs.Arg(0), fs.Arg(1)},

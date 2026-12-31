@@ -19,6 +19,7 @@ import (
 var nodeSites = map[string]string{
 	"cmd/mate/console_stage.go":        "the stage has no pane to show",
 	"cmd/mate/node.go":                 "the commands about nodes",
+	"cmd/mate/peek_follow.go":          "the log it follows is on the node",
 	"internal/autopilot/budget.go":     "the node's core enforces the budget",
 	"internal/core/assemble.go":        "tokens are in the node's database",
 	"internal/dashboard/read.go":       "tokens are in the node's database",

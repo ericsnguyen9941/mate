@@ -69,6 +69,12 @@ func REPLArgv(mate, workspace, project string) []string {
 	return []string{ResolveExec(orDefault(mate, "mate")), "mate-agent", "repl", project, "--workspace", workspace, "--in-pane"}
 }
 
+// FollowArgv is the program a stage column runs to show a crew that has no
+// terminal of its own: its log as it grows, read only.
+func FollowArgv(mate, workspace, project, crew string) []string {
+	return []string{ResolveExec(orDefault(mate, "mate")), "peek", project, crew, "--follow", "--lines", "200", "--workspace", workspace}
+}
+
 func orDefault(s, def string) string {
 	if s == "" {
 		return def

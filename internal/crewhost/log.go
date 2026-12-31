@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/nguyenngocanh94/mate/internal/harness"
@@ -70,13 +71,32 @@ func openLog(crewDir string) (*os.File, error) {
 	return f, nil
 }
 
-// tailBytes is how much of the log's end Tail reads: many hundred items.
+// tailBytes is how much of the log's end Tail and a LogReader's first read
+// take: many hundred items.
 const tailBytes = 256 << 10
 
 // Tail is the last n items the Crew in crewDir left, oldest first. A Crew
 // no host ever ran has none.
 func Tail(crewDir string, n int) ([]Item, error) {
-	f, err := os.Open(filepath.Join(crewDir, LogName))
+	items, err := (&LogReader{Dir: crewDir}).Next()
+	if len(items) > n {
+		items = items[len(items)-n:]
+	}
+	return items, err
+}
+
+// LogReader reads a Crew's log as it grows.
+type LogReader struct {
+	// Dir is the Crew's directory.
+	Dir string
+	at  int64
+}
+
+// Next is the items the log gained since the last call; the first call
+// returns the log's end. A line still being written is left for a later
+// call.
+func (r *LogReader) Next() ([]Item, error) {
+	f, err := os.Open(filepath.Join(r.Dir, LogName))
 	if os.IsNotExist(err) {
 		return nil, nil
 	}
@@ -88,34 +108,36 @@ func Tail(crewDir string, n int) ([]Item, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := bufio.NewReader(f)
-	if info.Size() > tailBytes {
-		if _, err := f.Seek(-tailBytes, io.SeekEnd); err != nil {
-			return nil, err
-		}
-		// The first line is cut short by the seek.
-		if _, err := r.ReadString('\n'); err != nil {
-			return nil, nil
-		}
+	at, cutShort := r.at, false
+	if info.Size() < at {
+		at = 0 // another log than the one read before
+	}
+	if at == 0 && info.Size() > tailBytes {
+		at, cutShort = info.Size()-tailBytes, true
+	}
+	if _, err := f.Seek(at, io.SeekStart); err != nil {
+		return nil, err
 	}
 	var items []Item
-	for {
-		line, err := r.ReadBytes('\n')
+	for in := bufio.NewReader(f); ; {
+		line, err := in.ReadBytes('\n')
+		if err != nil && err != io.EOF {
+			return nil, err
+		}
 		var it Item
-		// A last line still being written does not parse, and is left out.
-		if json.Unmarshal(line, &it) == nil && it.Kind != "" {
+		read := json.Unmarshal(line, &it) == nil && it.Kind != ""
+		if read && !cutShort {
 			items = append(items, it)
 		}
+		if read || err == nil {
+			at += int64(len(line))
+		}
+		cutShort = false
 		if err == io.EOF {
 			break
 		}
-		if err != nil {
-			return nil, err
-		}
 	}
-	if len(items) > n {
-		items = items[len(items)-n:]
-	}
+	r.at = at
 	return items, nil
 }
 
@@ -124,7 +146,20 @@ const maxTextLine = 400
 
 // Text renders items for a person or a Mate that peeks: what the agent was
 // told, said and ran, at most lines lines, the newest last.
-func Text(items []Item, lines int) string {
+func Text(items []Item, lines int) string { return new(Printer).Text(items, lines) }
+
+// Printer renders a log that comes in parts.
+type Printer struct {
+	// steps are the names of the steps rendered before they ended.
+	steps map[string]string
+}
+
+// Text is Text for the next items: a step rendered earlier that failed is
+// named again.
+func (p *Printer) Text(items []Item, lines int) string {
+	if p.steps == nil {
+		p.steps = map[string]string{}
+	}
 	failed := map[string]bool{}
 	for _, it := range items {
 		if it.Kind == string(harness.DirectStepEnd) && it.Failed {
@@ -138,7 +173,7 @@ func Text(items []Item, lines int) string {
 			if i > 0 {
 				head = strings.Repeat(" ", utf8.RuneCountInString(head))
 			}
-			out = append(out, head+cut(line, maxTextLine))
+			out = append(out, head+cut(plain(line), maxTextLine))
 		}
 	}
 	for _, it := range items {
@@ -156,8 +191,15 @@ func Text(items []Item, lines int) string {
 			}
 			if failed[it.ID] {
 				line += " (failed)"
+			} else {
+				p.steps[it.ID] = it.Name
 			}
 			add(it, "$ ", line)
+		case string(harness.DirectStepEnd):
+			if name, ok := p.steps[it.ID]; ok && it.Failed {
+				add(it, "$ ", name+" (failed)")
+			}
+			delete(p.steps, it.ID)
 		case string(harness.DirectBackground):
 			add(it, "-- ", fmt.Sprintf("%d background task(s) running", it.Count))
 		case string(harness.DirectNeeds):
@@ -185,6 +227,17 @@ func Text(items []Item, lines int) string {
 		return ""
 	}
 	return strings.Join(out, "\n") + "\n"
+}
+
+// plain is line without what a terminal would act on: an agent's words are
+// not mate's own.
+func plain(line string) string {
+	return strings.Map(func(r rune) rune {
+		if (unicode.IsControl(r) && r != '\t') || unicode.Is(unicode.Bidi_Control, r) {
+			return -1
+		}
+		return r
+	}, line)
 }
 
 func cut(s string, n int) string {

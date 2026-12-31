@@ -203,7 +203,8 @@ func (c *consoleColumns) close() {
 // leaves Herdr (CON-216), so neither its pane nor the Herdr session is
 // asked. Its news and work requests (open_news and open_work, which
 // internal/core runs) reach that REPL through the host. A Mate with a TUI -
-// `mate.mode: pane` - and a crew are attached as before.
+// `mate.mode: pane` - and a crew are attached as before. A crew that runs
+// without a terminal is shown by `mate peek --follow`, which reads its log.
 func consoleStage(ws *store.Workspace, deps spawn.Deps, c *consoleColumns) console.StageFunc {
 	if c == nil {
 		return nil
@@ -211,6 +212,15 @@ func consoleStage(ws *store.Workspace, deps spawn.Deps, c *consoleColumns) conso
 	return func(ctx context.Context, target console.StageTarget) error {
 		if target.Kind == console.StageMate && target.ProjectID != "" && ws.MateHeadless(target.ProjectID) {
 			return c.show(ctx, c.cols, c.stage, panerun.Command{Argv: host.REPLArgv(c.mate, ws.Root(), target.ProjectID), Env: c.env})
+		}
+		if target.Kind == console.StageCrew && target.ProjectID != "" && target.ID != "" {
+			meta, err := ws.ReadCrewMeta(target.ProjectID, target.ID)
+			if err != nil {
+				return err
+			}
+			if store.CrewDirect(meta) && store.CrewRecorded(meta) {
+				return c.show(ctx, c.cols, c.stage, panerun.Command{Argv: host.FollowArgv(c.mate, ws.Root(), target.ProjectID, target.ID), Env: c.env})
+			}
 		}
 		ref, _, err := stageRef(ws, target)
 		if err != nil {

@@ -255,8 +255,12 @@ func (r hostRunner) waitBriefed(ctx context.Context, crew, crewDir string, launc
 // crew's directory goes on when its id is used again.
 func tailSince(crewDir string, n int, since time.Time) ([]crewhost.Item, error) {
 	items, err := crewhost.Tail(crewDir, n)
+	return itemsSince(items, since), err
+}
+
+func itemsSince(items []crewhost.Item, since time.Time) []crewhost.Item {
 	since = since.Truncate(time.Second) // as the meta keeps it
-	return slices.DeleteFunc(items, func(it crewhost.Item) bool { return it.At.Before(since) }), err
+	return slices.DeleteFunc(items, func(it crewhost.Item) bool { return it.At.Before(since) })
 }
 
 // refusedParts is what of its launch the agent refused once it ran, such as

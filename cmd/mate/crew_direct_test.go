@@ -3,8 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -175,6 +178,113 @@ func TestStateAndPeekOfADirectCrew(t *testing.T) {
 		t.Errorf("peek of a dead host = %q", got)
 	}
 	noHerdrCalls(t, rt)
+}
+
+// screenLog is what a follow view wrote, safe to read while it writes.
+type screenLog struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (s *screenLog) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.buf.Write(p)
+}
+
+func (s *screenLog) await(t *testing.T, want string) {
+	t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		s.mu.Lock()
+		got := s.buf.String()
+		s.mu.Unlock()
+		if strings.Contains(got, want) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the view never showed %q; it showed %q", want, got)
+		}
+	}
+}
+
+func TestFollowShowsADirectCrewAsItWorksUntilItIsClosed(t *testing.T) {
+	w, deps, hosts, rt := directCrew(t)
+	dir := w.CrewDir("shop", "k3")
+	crewtest.AwaitStatus(t, dir, crewhost.StatusIdle)
+	var view screenLog
+	ended := make(chan error, 1)
+	go func() {
+		ended <- followCrew(context.Background(), w, "shop", "k3", 40, &view, func() int { return 200 })
+	}()
+	view.await(t, "now: idle (its last turn ended)")
+	crewtest.Say(t, dir, "work on", crewhost.StatusWorking)
+	view.await(t, "> work on\nnow: busy (a turn runs")
+
+	hosts.Kill(dir)
+	view.await(t, "now: its agent does not run")
+	if _, err := spawn.RelaunchCrew(context.Background(), w, deps, "shop", "k3", ""); err != nil {
+		t.Fatal(err)
+	}
+	crewtest.Say(t, dir, "quota", crewhost.StatusNeeds)
+	view.await(t, "now: needs (quota")
+
+	if _, err := stopFakeCrew(t, w, deps, "shop", "k3"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-ended:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the view of a closed crew goes on")
+	}
+	if got := view.buf.String(); !strings.HasSuffix(got, "now: the crew is stopped\n") || strings.Count(got, "> work on\n") != 1 {
+		t.Errorf("view = %q", got)
+	}
+	noHerdrCalls(t, rt)
+}
+
+func TestFollowRefusesWhatItCannotShow(t *testing.T) {
+	t.Parallel()
+	w := liveCrewWorkspace(t, "shop")
+	for want, meta := range map[string]map[string]string{
+		"runs on node box": {"runner": "direct", "node": "box", spawn.MetaAgent: "crew-k3"},
+		"has a pane":       {spawn.MetaAgent: "crew-k3", spawn.MetaPane: "p1"},
+	} {
+		if err := w.WriteCrewMeta("shop", "k3", meta); err != nil {
+			t.Fatal(err)
+		}
+		if err := followCrew(context.Background(), w, "shop", "k3", 40, io.Discard, nil); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, want %q", err, want)
+		}
+	}
+	if err := followCrew(context.Background(), w, "shop", "k9", 40, io.Discard, nil); err == nil || !strings.Contains(err.Error(), "no crew k9") {
+		t.Errorf("err = %v", err)
+	}
+	// Not a terminal: a Mate's shell must not wait for a view without an end.
+	if err := cmdPeek([]string{"shop", "k3", "--follow", "--workspace", w.Root()}, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "needs a terminal") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestTheConsoleShowsADirectCrewByItsLog(t *testing.T) {
+	t.Parallel()
+	w, deps := consoleFixture(t, "shop")
+	if err := w.WriteCrewMeta("shop", "k3", map[string]string{"runner": "direct", spawn.MetaAgent: "crew-k3", "pid": "4242"}); err != nil {
+		t.Fatal(err)
+	}
+	rec := newRecordingColumns(t)
+	rec.env = []string{"PATH=/console/bin"}
+	target := console.StageTarget{Kind: console.StageCrew, ProjectID: "shop", ID: "k3"}
+	if err := consoleStage(w, deps, rec.consoleColumns)(context.Background(), target); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"/opt/mate", "peek", "shop", "k3", "--follow", "--lines", "200", "--workspace", w.Root()}
+	if stage := rec.of(roleStage); len(stage) != 1 || !slices.Equal(stage[0].Argv, want) || !slices.Equal(stage[0].Env, rec.env) {
+		t.Fatalf("stage shown %+v, want %q", stage, want)
+	}
+	noHerdrCalls(t, deps.Runtime.(*runtime.Fake))
 }
 
 func TestTheConsoleCannotAttachToADirectCrewAndSaysHowToReadIt(t *testing.T) {

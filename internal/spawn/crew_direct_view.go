@@ -128,3 +128,62 @@ func PeekDirectCrew(ctx context.Context, w *store.Workspace, project, crew strin
 	}
 	return text, running, nil
 }
+
+// followEvery is how often FollowDirectCrew looks at the crew.
+const followEvery = 500 * time.Millisecond
+
+// FollowDirectCrew is PeekDirectCrew that goes on: show gets the last lines
+// lines, then what the crew's agent is told, says and runs as it does, each
+// time with how it is now. It goes on over a relaunch, and returns when the
+// crew is closed, ctx ends or show fails.
+func FollowDirectCrew(ctx context.Context, w *store.Workspace, project, crew string, lines int, show func(text, now string) error) error {
+	meta, err := w.ReadCrewMeta(project, crew)
+	if err != nil {
+		return err
+	}
+	started, _ := time.Parse(time.RFC3339, meta[MetaStartedAt])
+	log := crewhost.LogReader{Dir: w.CrewDir(project, crew)}
+	var printer crewhost.Printer
+	tick := time.NewTicker(followEvery)
+	defer tick.Stop()
+	for {
+		// Read before the log, so what a closing crew wrote last is shown.
+		meta, err := w.ReadCrewMeta(project, crew)
+		if err != nil {
+			return err
+		}
+		closed := crewstate.Declare(crewstate.Declaration{Meta: meta}).Closed()
+		now := "the crew is stopped"
+		if !closed {
+			now = directCrewNow(ctx, w, project, crew)
+		}
+		items, err := log.Next()
+		if err != nil {
+			return err
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
+		if err := show(printer.Text(itemsSince(items, started), lines), now); err != nil || closed {
+			return err
+		}
+		lines = 0
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-tick.C:
+		}
+	}
+}
+
+// directCrewNow is how a direct crew is, in one line.
+func directCrewNow(ctx context.Context, w *store.Workspace, project, crew string) string {
+	s, running, err := CrewHostState(ctx, w, project, crew)
+	switch {
+	case err != nil:
+		return flat(err.Error())
+	case !running:
+		return "its agent does not run"
+	}
+	return strings.Join(append([]string{CrewHostHealth(s, time.Now()).String()}, CrewHostNotes(s)...), "; ")
+}
