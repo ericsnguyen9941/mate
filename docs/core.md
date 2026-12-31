@@ -219,14 +219,14 @@ new core, which writes its own record over the old one.
 | `tui.lock` | Held by `mate mate-agent tui` while a Mate's session is open in the TUI (CON-227). JSON: `project`, `pid` (`mate mate-agent tui`), `started`, `harness_pid` (Claude, while it runs). The file stays after it ends. |
 | `core.log` | The output of every core: `mate core start` sends the core's output there, and a core in the foreground (`mate`, `mate core run`) appends what it prints to the terminal. Before it opens the log, either moves a log larger than 10 MB to `core.log.1`, keeping that one old log. The log of a core that is running is never rotated. |
 
-## The headless Mates' hosts
+## The Mates' hosts
 
-A headless Mate's host is a process of its own (CON-225), not the core's:
+A Mate's host is a process of its own (CON-225), not the core's:
 stopping or restarting the core sends it nothing, and a turn in it runs on.
 A core that starts finds each host alive on its socket and leaves it be.
 
 While it runs, the core watches every host that `mate.meta` records
-(`pid`, no pane) every 5 seconds (CON-226). A host found dead twice in a row,
+(`mode=headless` with a `pid`) every 5 seconds (CON-226). A host found dead twice in a row,
 under the same `pid`, is started again on its session through recovery:
 under `.mate/recover.lock` first, then the action lock of its Project, and
 only while `mate.meta` still records that `pid`. `core.log` gets a line:
@@ -240,7 +240,7 @@ mate core: Mate shop: host pid 4242 died; started again (1 of 3 in 10m), resumed
 | The captain stopped the Mate | Nothing: the stop drops `agent`, `pid` and `socket` from `mate.meta`. |
 | The host holds its host lock but does not answer | Nothing: it is alive and wedged; stop it. |
 | A UI is stopping, starting or restarting that Mate | Nothing this time: that action decides. |
-| A Mate in a Herdr pane (`mate.mode: pane`) | Nothing: Herdr reports it. |
+| A Mate an older mate ran in a Herdr pane | Nothing: it has no host. Its next start runs it headless ([architecture.md](architecture.md#a-mate-an-older-mate-ran-in-a-pane)). |
 | A Manual project | The same as an Auto one: starting the host types nothing into the Mate. |
 | A fourth death within 10 minutes | Starts nothing more. A notification, unless `MATE_NOTIFICATIONS=off`, and the notice `Mate shop: host died 4 times in 10m; not restarting` on the console's status line, on the Mate's row and in `mate core status` (when the engine is the core's; a console's engine serves no socket to ask). |
 | A host the core did not start (a start by hand, a UI's restart, recovery) | A new count, even before the core gave up. |
@@ -253,12 +253,11 @@ host running, or have it started once more; stop again.
 
 ## A Mate's TUI
 
-A headless Mate's session can be opened in Claude Code's own TUI for a
-while (CON-227), for slash commands, `/mcp`, plan mode or a long back and
-forth. Starting a headless Mate opens a shell pane beside it in the
-workspace's Herdr session, `mate-<project>-shell`, cwd the Mate's
-directory; `./tui` there runs `mate mate-agent tui <project>`, which works from
-any terminal too and needs no core:
+A Mate's session can be opened in Claude Code's own TUI for a while
+(CON-227), for slash commands, `/mcp`, plan mode or a long back and forth:
+`mate mate-agent tui <project>` in any terminal. A start of the Mate writes
+the same command as the script `tui` in the Mate's directory and says where
+it is. It needs no core and no Herdr:
 
 1. It takes `.mate/tui.lock`, the workspace's TUI flag. One TUI per
    workspace: a second one, of any project, says `Mate shop đang mở TUI

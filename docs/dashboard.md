@@ -237,7 +237,7 @@ it does not limit a workspace installation to that project.
 | `harness unsupported` | valid, but the app has an MCP server and the Mate's harness cannot be given one; `error` says why |
 
 Whether the Mate is logged in to an app, or its tools answer, is unknown here: there is no auth, connected or ready field, and a valid file is not evidence of either.
-The place to check is `/mcp` in the Mate's Claude pane.
+The place to check is `/mcp` in the Mate's TUI.
 
 `harness` is the running Mate's (`actor.harness`, section 9); for a Mate that is not running it is `workspace.yaml`'s `defaults.mate_harness`, which a new start uses, and `unknown` when that is empty.
 Whether a harness can be given MCP servers is the harness profile's answer, not the dashboard's: the server asks `Deps.PluginHarness(kind)`, which `mate dashboard` and the console's dashboard wire to the profile's `MCPConfig` capability (`harness.Capabilities`), so `internal/dashboard` names no harness (the harness ratchet, `internal/harness/ratchet_test.go`).
@@ -822,7 +822,7 @@ The Mate drawer and the crew drawer each have an `Actions` block after `Current 
 `Usage details` is a link to `../#/p/<project>/t/<crew>/usage` (names `encodeURIComponent`-ed) that opens the admin page in a new tab (`target="_blank"`, `rel="noopener"`); the Mate has none.
 
 The Mate drawer ends with an Apps block from `/api/plugins?project=<p>` (section 3b), read only while that drawer is open: one line per app with its name, its status chip and, only for a `configured` app with an `http(s)` `open.url`, an `Open` link to that URL in a new tab (`target="_blank"`, `rel="noopener"`).
-A `configuration error` shows its message as text; when any app has an MCP server one line says "Login and tool status: check /mcp in the Mate's Claude pane", because the page does not know.
+A `configuration error` shows its message as text; when any app has an MCP server one line says "Login and tool status: check /mcp in the Mate's TUI", because the page does not know.
 A project with no apps has no block, and a failed read shows `Apps: ?` while the rest of the drawer still draws.
 It is a view, not a place to manage apps: no form, button or request beyond that GET.
 
