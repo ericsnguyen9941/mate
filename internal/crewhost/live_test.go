@@ -292,6 +292,9 @@ func TestEndDoesNotSignalAPidThatStartedAtAnotherTime(t *testing.T) {
 	stranger := sleepingHolder(t, c)
 	old := stranger
 	old.Started = old.Started.Add(-time.Hour)
+	if old.Start != "" {
+		old.Start += "0" // Linux goes by this one
+	}
 	if err := writeAgentRecord(c.dir, agentRecord{proc: old, Running: []proc{old}}); err != nil {
 		t.Fatal(err)
 	}
