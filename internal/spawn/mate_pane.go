@@ -2,13 +2,7 @@ package spawn
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
-	"slices"
-	"strings"
-	"time"
 
 	"github.com/nguyenngocanh94/mate/internal/observability"
 	"github.com/nguyenngocanh94/mate/internal/process"
@@ -47,7 +41,7 @@ func paneModeNote(cfg store.MateConfig, prior map[string]string) (string, error)
 // pane. When nobody can tell whether its agent ended, only a fresh start goes
 // ahead: it shares no session with an agent that may still run.
 func refuseIfPaneLive(ctx context.Context, w *store.Workspace, deps Deps, project string, fresh bool) (stale bool, err error) {
-	agent, err := paneAgent(ctx, deps, w.MateDir(project))
+	agent, err := agentIn(ctx, deps, w.MateDir(project))
 	switch {
 	case err != nil && fresh:
 		return false, nil
@@ -65,7 +59,7 @@ func refuseIfPaneLive(ctx context.Context, w *store.Workspace, deps Deps, projec
 // stopPaneMate is StopMate for such a Mate. It ends nothing: its agent is a
 // person's to end where it runs, and once it is gone the record is cleared.
 func stopPaneMate(ctx context.Context, w *store.Workspace, deps Deps, project string, meta map[string]string, out StopResult) (StopResult, error) {
-	agent, err := paneAgent(ctx, deps, w.MateDir(project))
+	agent, err := agentIn(ctx, deps, w.MateDir(project))
 	if err != nil {
 		return StopResult{}, observability.WrapError(observability.CodeUnknown, fmt.Sprintf(
 			"an older mate ran the Mate of %s in a Herdr pane, and nobody can tell whether it still runs there; stop is not confirmed", project), err)
@@ -81,7 +75,7 @@ func stopPaneMate(ctx context.Context, w *store.Workspace, deps Deps, project st
 
 // paneState is MateStatus for such a Mate.
 func paneState(ctx context.Context, w *store.Workspace, deps Deps, project string) (State, string) {
-	agent, err := paneAgent(ctx, deps, w.MateDir(project))
+	agent, err := agentIn(ctx, deps, w.MateDir(project))
 	switch {
 	case err != nil:
 		return StateStale, fmt.Sprintf("an older mate ran it in a Herdr pane, and nobody can tell whether it still runs there (%s)", oneLineErr(err))
@@ -95,39 +89,4 @@ func paneState(ctx context.Context, w *store.Workspace, deps Deps, project strin
 func paneLive(project string, agent process.InDir) string {
 	return fmt.Sprintf("the Mate of %s still runs in the Herdr pane an older mate started it in (%s, pid %d); end it there, or with `kill %d`",
 		project, agent.Name, agent.PID, agent.PID)
-}
-
-// paneAgentTimeout bounds one look at the process list.
-const paneAgentTimeout = 20 * time.Second
-
-// paneAgent is the process that may be the agent of a Mate in a pane: one
-// that works in mateDir and is no shell or editor, nor mate's or Herdr's own.
-// It is zero when there is none; an error is that nobody can tell.
-func paneAgent(ctx context.Context, deps Deps, mateDir string) (process.InDir, error) {
-	ctx, cancel := context.WithTimeout(ctx, paneAgentTimeout)
-	defer cancel()
-	run := deps.Processes
-	if run == nil {
-		run = process.ExecRunner{}
-	}
-	all, err := process.WorkingDirs(ctx, run)
-	if err != nil {
-		return process.InDir{}, fmt.Errorf("list the processes: %w", err)
-	}
-	// A list without this very process says nothing about any other.
-	self := os.Getpid()
-	if !slices.ContainsFunc(all, func(p process.InDir) bool { return p.PID == self }) {
-		return process.InDir{}, errors.New("list the processes: lsof left this process out")
-	}
-	// lsof names a directory by its real path.
-	if real, err := filepath.EvalSymlinks(mateDir); err == nil {
-		mateDir = real
-	}
-	for _, p := range all {
-		own := p.PID == self || p.Name == "mate" || p.Name == "lsof" || strings.HasPrefix(p.Name, "herdr")
-		if !own && !p.Interactive() && (p.Dir == mateDir || strings.HasPrefix(p.Dir, mateDir+string(filepath.Separator))) {
-			return p, nil
-		}
-	}
-	return process.InDir{}, nil
 }

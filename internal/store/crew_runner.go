@@ -45,6 +45,14 @@ func CrewDirect(meta map[string]string) bool {
 	return meta[MetaCrewRunner] == CrewRunnerDirect
 }
 
+// CrewInPane reports whether a crew meta records an agent that an older mate
+// started on this machine in a Herdr pane, and that was not stopped since. No
+// Crew runs that way any more, and nothing reaches one that does. The hub's
+// record of a Crew on a node names no pane.
+func CrewInPane(meta map[string]string) bool {
+	return !CrewDirect(meta) && strings.TrimSpace(meta["pane"]) != ""
+}
+
 // CrewRecorded reports whether a crew meta records an agent that was started
 // on this machine and not stopped: a pane, or a host of its own. A stop
 // drops both. Whether the agent is alive is Herdr's to say of the one and
