@@ -18,9 +18,10 @@ mate mate-agent stop <project>
 mate mate-agent start <project>
 ```
 
-Then, in the Mate's pane, run `/mcp`, log in to `linear-work`, and ask the Mate
-for one read, for example "list my open Linear issues in this project".
-`doctor` checks offline only; `/mcp` and a live read are the proof.
+Then open the Mate's TUI (`mate mate-agent tui <project>`), run `/mcp`, log in
+to `linear-work`, and ask the Mate for one read, for example "list my open
+Linear issues in this project". `doctor` checks offline only; `/mcp` and a live
+read are the proof.
 
 Run installation from the workspace, or pass `--workspace <dir>`. Restart each
 running Mate that should receive it; future projects inherit it automatically.

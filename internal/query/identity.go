@@ -134,8 +134,8 @@ type AutoDaemon struct {
 // which is what puts its indicator in the MODE cell.
 func (d AutoDaemon) Sent() bool { return d.Sends > 0 }
 
-// MateStatus is the Mate lifecycle. Herdr's blocked/idle/done are runtime
-// observations, not Mate statuses (mvp.md §2 decision 8).
+// MateStatus is the Mate lifecycle. What its agent does at the moment is an
+// observation, not a Mate status (mvp.md §2 decision 8).
 type MateStatus string
 
 const (

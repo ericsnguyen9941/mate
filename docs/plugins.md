@@ -86,7 +86,7 @@ mate mate-agent stop <project> && mate mate-agent start <project>  # repeat for 
 Then open the Mate's TUI (`mate mate-agent tui <project>`), run `/mcp` there and
 log in to `tracker-work` (only when the package has an MCP server), and ask the Mate for one read through its
 tools. That read, not `doctor`, is the proof the tools work.
-Measured so far: a stdio server through `claude -p`, and Linear's http server in an interactive Mate pane: one `/mcp` OAuth login serves every Mate and survives stop/start and resume ([evidence/linear-pilot-2026-10-12.md](evidence/linear-pilot-2026-10-12.md)). A Mate on a harness without a verified `MCPConfig` capability is refused at start while an enabled plugin brings an MCP server.
+Measured so far: a stdio server through `claude -p`, and Linear's http server in an interactive session of a Mate: one `/mcp` OAuth login serves every Mate and survives stop/start and resume ([evidence/linear-pilot-2026-10-12.md](evidence/linear-pilot-2026-10-12.md)). A Mate on a harness without a verified `MCPConfig` capability is refused at start while an enabled plugin brings an MCP server.
 
 - `add` is the captain's (a Mate or Crew is refused). It writes one explicit
   workspace installation. `--set` is its opaque config; every key the package's

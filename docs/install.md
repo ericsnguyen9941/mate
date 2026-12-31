@@ -6,9 +6,6 @@ clone of the source.
 ## Requirements
 
 - Go 1.25 or later, to install or build mate.
-- Herdr, which runs the Crews' terminal sessions. Put `herdr` on `PATH`.
-  The console also looks for it in `$XDG_BIN_HOME`, `~/.local/bin`,
-  `/opt/homebrew/bin` and `/usr/local/bin`, but other `mate` commands do not.
 - git.
 - gh, the GitHub CLI, logged in (`gh auth login`), for pull requests.
 - At least one harness CLI, such as `claude` (Claude Code) or `codex`, logged
@@ -74,6 +71,11 @@ A core started before the install keeps running the old binary: `mate core
 status` says `stale`, and `mate core restart` runs the new one
 ([core.md](core.md)).
 
+An agent that an older mate left in a Herdr pane, on this machine or on a node,
+runs on there, where mate no longer reaches it. `mate crew relaunch <project>
+<crew>` ends such a Crew and goes on without a terminal; `mate mate-agent start
+<project>` names the process of such a Mate, which you end first.
+
 ## A node
 
 A node runs Crews for a hub, which reaches it over ssh. It needs:
@@ -81,14 +83,13 @@ A node runs Crews for a hub, which reaches it over ssh. It needs:
 - ssh from the hub without a password or a question.
 - mate, the same version as on the hub. Two versions that do not understand
   each other refuse to work together and say so.
-- git, and at least one harness CLI that runs without a terminal, `claude`,
-  `codex` or `agy`, logged in there.
+- git, and at least one harness CLI, `claude`, `codex` or `agy`, logged in
+  there.
 - `mate`, `git` and the harness on the `PATH` that a login shell gets over ssh
   (`ssh <host> 'exec "$SHELL" -lc "command -v mate git claude"'`).
 
-It needs no Herdr: a Crew there runs in the background. It needs gh, logged in,
-only for Crews that open pull requests (`--deliver pr`). `mate node check
-<name>` says what is missing.
+It needs gh, logged in, only for Crews that open pull requests (`--deliver
+pr`). `mate node check <name>` says what is missing.
 
 - Linux: where systemd-logind is set to end a user's processes at logout
   (`KillUserProcesses=yes` in `logind.conf`), it ends the Crews and the core
@@ -96,8 +97,6 @@ only for Crews that open pull requests (`--deliver pr`). `mate node check
   `KillExcludeUsers`.
 - After an upgrade of mate on a node, the next spawn or relaunch there, or the
   hub's core when it connects, replaces the core that runs the old version.
-  Crews that an older version left in Herdr panes need Herdr there until they
-  are closed or started again.
 
 ## macOS
 
@@ -128,7 +127,7 @@ only for Crews that open pull requests (`--deliver pr`). `mate node check
 mate runs on Windows only through WSL2; there is no native Windows build.
 
 - Install and run mate inside the WSL2 distribution, as on Linux above: Go,
-  Herdr, git, gh and the harness CLIs are all installed inside WSL.
+  git, gh and the harness CLIs are all installed inside WSL.
 - Keep the workspace and the repositories on the WSL file system, for example
   under `~`, not under `/mnt/c`. git is slow on `/mnt/c`, and file locks there
   may not behave as they do on Linux.

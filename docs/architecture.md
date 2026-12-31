@@ -18,11 +18,9 @@ and plain `mate` running the core (CON-213); `internal/refresh`
 (CON-170); `internal/platform` (CON-184, CON-185); `CrewIsScout` in `store`
 (CON-165); the CLI command table (CON-171); `internal/wake` (CON-169);
 `internal/usage` (CON-168) and `--why` out of it in `internal/usage/why`
-(CON-234); `internal/recall` (CON-167); the Herdr adapter
-in `internal/runtime/herdr` (CON-190). Every
-part marked **Target** below is planned, not built; the issue named beside it
-owns the change. A PR that moves a package or a process updates the
-paragraph it changes.
+(CON-234); `internal/recall` (CON-167). Every part marked **Target** below is
+planned, not built; the issue named beside it owns the change. A PR that moves
+a package or a process updates the paragraph it changes.
 
 ## 1. Packages by layer
 
@@ -39,10 +37,10 @@ names the layers its imports and importers allow.
 
 | Layer | What belongs | Packages |
 | -- | -- | -- |
-| 1 leaf (lá) | Types, rules, formats and OS shims that import no other layer | `assets`, `brief`, `capability`, `config`, `consolecmd`, `crewstate`, `fswatch`, `loopstat`, `memory`, `names`, `observability`, `platform`, `process`, `telemetry` |
+| 1 leaf (lá) | Types, rules, formats and OS shims that import no other layer | `assets`, `brief`, `capability`, `config`, `consolecmd`, `crewstate`, `deliver`, `fswatch`, `loopstat`, `memory`, `names`, `observability`, `platform`, `process`, `telemetry` |
 | 2 storage (lưu trữ) | The workspace store and the database and config files beside it | `store`, `db`, `plugin`, `learnings` |
-| 3 read (đọc) | Read models over stored state, and the ports they read through | `query`, `coreapi`, `box`, `timeline/scene`, `timeline/read`, `diagnostics`, `dispatch`, `harness`, `runtime` |
-| 4 integration (tích hợp) | Adapters to something outside mate: harness CLIs, Herdr, the terminal host, git, `gh`, Jev, OS notifications | `harness/catalog`, `harness/agy`, `harness/claude`, `harness/codex`, `screen`, `screen/fixture`, `screen/jev`, `screen/chain`, `send`, `notice`, `host`, `panerun`, `gitx`, `github`, `facts`, `quota`, `teardown`, `notifications`, `matehost`, `crewhost`, `coreclient`, `node`, `runtime/herdr` |
+| 3 read (đọc) | Read models over stored state, and the ports they read through | `query`, `coreapi`, `box`, `timeline/scene`, `timeline/read`, `diagnostics`, `dispatch`, `harness` |
+| 4 integration (tích hợp) | Adapters to something outside mate: harness CLIs, the terminal host, git, `gh`, Jev, OS notifications | `harness/catalog`, `harness/agy`, `harness/claude`, `harness/codex`, `notice`, `host`, `panerun`, `gitx`, `github`, `facts`, `quota`, `teardown`, `notifications`, `matehost`, `crewhost`, `coreclient`, `node` |
 | 5 service (dịch vụ) | Application logic that combines the layers below, and the core that runs it | `spawn`, `outbox`, `autopilot`, `watch`, `timeline`, `recovery`, `refresh`, `prwatch`, `route`, `migrate`, `mateassets`, `hook`, `wake`, `recall`, `dashboard`, `usage`, `usage/why`, `core` |
 | 6 UI (giao diện) | What the captain looks at; Office and City are web pages in `internal/dashboard/ui/`, served by `dashboard` (service) | `ui/console` |
 | 7 binary | Wiring and CLI | `cmd/mate` |
@@ -58,11 +56,8 @@ packages below storage still read or write a file under `.mate/` (section
 2. Placing a package (a guide for the table, not checked by itself): a port
    (an interface several layers use) sits at or below the lowest layer that
    imports it; its concrete adapters sit in integration. Today: `process` in
-   leaf (it imports nothing of mate's); `runtime` (the `Adapter`/`ReadAdapter` port) in read, and its
-   Herdr adapter `runtime/herdr` in integration; `harness` (the
-   contract and Registry) in read, because `runtime` and `dispatch` import
-   it; `screen` (the `Observer` port) in integration, because its lowest
-   user is `send`.
+   leaf (it imports nothing of mate's); `harness` (the contract and Registry)
+   in read, because `dispatch` imports it, and each harness in integration.
 3. Outside the rules: `_test.go` files, the test-only packages
    `brief/brieftest`, `harness/harnesstest`, `harness/codex/codexlab`,
    `matehost/matehosttest` and `spawn/crewtest` (no non-test file imports
@@ -84,7 +79,7 @@ Packages that mix layers, until their issue splits them:
   code) and the owner of `news.jsonl` and `work.jsonl`. The REPL is a
   client of the host's socket (CON-223): it reaches the host only through
   `matehost.Conn` (`REPLConn` over `host.sock`), never a `*Host`, and runs
-  in a process of its own. `matehost` has no Herdr code (CON-225).
+  in a process of its own.
 
 `dashboard` is in service, not UI: it is the Office/City HTTP server the
 engine runs (`internal/core/dashboard.go`), so `core` imports it, and it
@@ -129,7 +124,7 @@ import `usage`.
 | -- | -- | -- | -- |
 | Console | `mate console` (plain `mate` and `mate <dir>` run the core since 2026-11-06) | `runConsole`, `cmd/mate/console.go`; reaching the core in `cmd/mate/console_core.go` | One per workspace (flock on `.mate/console.lock`, CON-162). A client of the core (CON-214): runs no engine, reads the snapshot and sends actions over `.mate/core.sock`; starts the core when none answers, never stops it ([core.md](core.md#the-console)) |
 | Core | `mate`, `mate <dir>`, `mate core run` (foreground); `mate core start` (background, CON-213) | `cmdCoreHere`, `cmdCoreRun`, `runCore`, `cmd/mate/core.go`; start/stop/status in `cmd/mate/core_control.go`, stats in `cmd/mate/core_stats.go` | The engine, with or without a console: observer, timeline, outbox, auto daemon, recovery, Office/City and notifications, plus `.mate/core.sock` and the clients' routes on it (CON-212). Stops within the engine's bound on SIGINT, SIGTERM or SIGHUP. `start` runs `mate core run` in a session of its own with its output in `.mate/core.log`; `stop` sends SIGTERM, then SIGKILL after 60 s, only to the pid `core.lock`'s holder wrote ([core.md](core.md)). With `MATE_PPROF=127.0.0.1:6060` in its environment it serves Go's profiles on that address, loopback only (CON-257, `cmd/mate/core_pprof.go`). `mate core stats` asks it, over the socket, what each of its loops and the process have cost since it started (CON-263) |
-| Pane runner | the console's host columns | `mate pane serve`, `internal/panerun` | One per sibling pane: the stage, and command tabs (a file review is a command tab); ends when the console's pid is gone. The stage runs the Mate REPL for a Mate (CON-224), and for a Crew `mate peek --follow`, which reads `agent.jsonl` as it grows (`stageArgv`, `cmd/mate/console_stage.go`). A Crew an older mate left in a Herdr pane has neither: Enter says so in one sentence |
+| Pane runner | the console's host columns | `mate pane serve`, `internal/panerun` | One per sibling pane: the stage, and command tabs (a file review is a command tab); ends when the console's pid is gone. The stage runs the Mate REPL for a Mate (CON-224), and for a Crew `mate peek --follow`, which reads `agent.jsonl` as it grows (`stageArgv`, `cmd/mate/console_stage.go`). A Crew an older mate left in a pane has neither: Enter says so in one sentence |
 | Mate | `spawn` (`startHost`, `internal/spawn/headless.go`; `ExecHosts`, `hostproc.go`) | `mate mate-agent host <project>`, `internal/matehost` (`Host.Live`) | One host per Mate, a background process of its own (CON-225): its own session (`platform.StartNewSession`), no terminal, stdout and stderr in `host.log`. Each turn is one `claude -p`, which calls `mate hook mate-prompt` / `mate-stop` (`internal/hook`); a harness without headless turns runs Crews only (CON-236). `mate.meta` records its `pid` and `socket`; whether it is alive is what `host.sock` answers (`spawn.HostLiveness`; a host that does not answer but still holds its host lock is alive and wedged). Runs until the `stop` op, SIGTERM or SIGHUP; a stop the op does not end sends SIGTERM, then SIGKILL, to the recorded pid, only while some process holds the host lock and no host answers under another pid. The escalation runs to its end even when the stop was cut short. The engine watches it (CON-226, `internal/core/hostwatch.go`): a host found dead in two looks 5 s apart, under the same `pid`, is started again on its session through `recovery.RestartHost`, at most 3 times in 10 minutes per Mate; the next death is left to the captain, with a notification and a notice. A stop drops `pid` from `mate.meta`, so a stopped Mate is not watched. Stopping the core sends the host nothing; recovery at the next engine start also brings back a host that died meanwhile. Each start also writes the `tui` script into the Mate's directory (CON-227, `internal/spawn/mate_tui.go`) and says where it is; failing that does not fail the start. See "A Mate an older mate ran in a pane" below |
 | Mate TUI | the captain, in any terminal: `mate mate-agent tui <project>`, or the `tui` script in the Mate's directory | `cmdMateTUI`, `cmd/mate/mate_tui.go`; `matehost.RunTUI`, `internal/matehost/tui.go` | A Mate's session in the harness's own TUI, for a while (CON-227): `claude` with the Mate's launch (`host.launch.json`) and `--resume <mate.meta's session_id>`, in the foreground of that terminal. It takes `.mate/tui.lock` (one per workspace), waits for the turn in flight and holds the Mate's turn lock until the TUI ends, however it ends; then, when the Mate's hooks recorded another session meanwhile, it writes it into `host.launch.json` and moves the host to it (`set-session`). The host stays alive and runs no turn meanwhile (`matehost.Options.Paused`), and the outbox tries none of the Mate's lines; every UI only looks (section 2). A `mate mate-agent tui` killed outright leaves the flag up while the Claude its record names (`harness_pid`) still runs (`store.TUIRunning`, Orphaned). Needs no core |
 | Mate REPL | the console's stage; the captain, in any terminal | `mate mate-agent repl <project>`, `matehost.RunREPL` | A client of `host.sock` (CON-223): `subscribe` for events, `history` on each connection, one op per action; connects again on its own when the host restarts. Any number per Mate; they share the chat and the draft |
@@ -195,7 +190,7 @@ nor waits for it: the core runs it to its end (CON-214).
 run`, true while a request saying
 `X-Mate-Client: console` (`coreapi.ClientHeader`) reached its socket in the
 last 10 s (`core.ConsoleSeen`, CON-212). Only the outbox loop reads it
-(`outbox.Deps.ConsolePresent`, wired by `engineOptions`): with no console it types nothing into a Manual
+(`outbox.Deps.ConsolePresent`, wired by `engineOptions`): with no console it gives nothing to a Manual
 project's Mate (a digest at the head is still withdrawn), while an Auto
 project gets its lines, digests and refreshes as before; `Attempt` called
 by itself (`assign`, `mate pr watch`) is not gated. The auto daemon does
@@ -298,7 +293,7 @@ How processes exchange state:
   reaches a Crew by the engine's actions
   (`peek`, `stop`, `restart_crew`...), and none of them carries the page's
   own text to the agent.
-- **The process list.** A Crew an older mate left in a Herdr pane
+- **The process list.** A Crew an older mate left in a pane
   (`store.CrewInPane`) has no host to ask. `mate state`, `mate crew list` and
   the core's snapshot (`internal/core/panecrews.go`, one look for all of them
   every 30 s) say from the process list and its worktree whether its agent still
@@ -436,13 +431,13 @@ feed, CON-260).
 
 ### A Mate an older mate ran in a pane
 
-An older mate could run a Mate's harness TUI in a Herdr pane (`mate.mode:
-pane`, `--mode pane`). No Mate runs there now, and nothing of mate reaches
-one that still does: UIs show it as stopped, and the outbox keeps its lines.
-What must not happen is a second agent on its session, so what decides is the
-process list (`agentIn`, `internal/spawn/crew_pane.go`): an agent that works
-in the Mate's directory, as `lsof` lists it (`process.WorkingDirs`), is that
-Mate's. Herdr is not asked and no signal is sent.
+An older mate could run an agent's TUI in a pane of Herdr, a terminal
+multiplexer, a Mate's too (`mate.mode: pane`, `--mode pane`). No Mate runs
+there now, and nothing of mate reaches one that still does: UIs show it as
+stopped, and the outbox keeps its lines. What must not happen is a second
+agent on its session, so what decides is the process list (`agentIn`,
+`internal/spawn/crew_pane.go`): an agent that works in the Mate's directory,
+as `lsof` lists it (`process.WorkingDirs`), is that Mate's. No signal is sent.
 
 | The record | `start` | `stop` | `status` |
 | -- | -- | -- | -- |
@@ -466,17 +461,17 @@ the hub before it calls and by the node (`checkNodeHarness`).
 
 The Crew's `.meta` records `runner=direct`, which a stop keeps: a meta without
 it is one an older mate wrote, and an older mate that reads a meta without it
-takes the Crew for one in a Herdr pane. Ask `store.CrewRecorded` whether an
-agent was started and not stopped. A running Crew's meta names `agent`, the
-host's `pid` and its `socket`.
+takes the Crew for one in a pane. Ask `store.CrewRecorded` whether an agent was
+started and not stopped. A running Crew's meta names `agent`, the host's `pid`
+and its `socket`.
 
-Where a Crew runs was once a choice: `crew.runner` in `workspace.yaml`,
-`crew_runner` in `project.yaml`. Both still load, with any value, and choose
-nothing. `mate crew runner [direct]` and `mate project crew-runner <project>
-[direct|workspace]` answer that every Crew runs without a terminal, and refuse
-`herdr` with the same sentence; `workspace` takes the project's key out. They
-and a spawn say in one line that a file still names something else
-(`store.Workspace.CrewRunnerNote`, `store.ProjectCrewRunnerNote`).
+`crew.runner` in `workspace.yaml` and `crew_runner` in `project.yaml` still
+load, with any value, and choose nothing. `mate crew runner [direct]` and `mate
+project crew-runner <project> [direct|workspace]` answer that every Crew runs
+without a terminal, and refuse any other word with the same sentence;
+`workspace` takes the project's key out. They and a spawn say in one line that
+a file still names something else (`store.Workspace.CrewRunnerNote`,
+`store.ProjectCrewRunnerNote`).
 
 **On a node** the host is in a session of its own and holds nothing of the ssh
 that started it, so it outlives the connection, and it gets the environment of
@@ -484,10 +479,10 @@ the node's login shell like any other. The node's core watches it and starts it
 again; the hub never speaks to it (section 3).
 
 **A Crew an older mate left in a pane** (`store.CrewInPane`: its meta names a
-`pane` and no runner) may still have its agent at work in a Herdr pane, where
-nothing of mate reaches it. The process list says whether something works in
-its worktree (`internal/spawn/crew_pane.go`; `lsof`, as for such a Mate): a
-process there that is no shell or editor, nor mate's or Herdr's own. The rule is
+`pane` and no runner) may still have its agent at work there, where nothing of
+mate reaches it. The process list says whether something works in its worktree
+(`internal/spawn/crew_pane.go`; `lsof`, as for such a Mate): a process there
+that is no shell or editor, nor mate's or the multiplexer's own. The rule is
 the same on a node, for the node's own list.
 
 | | Something works there | Nothing does | Nobody can tell |
@@ -498,8 +493,8 @@ the same on a node, for the node's own list.
 | Recovery, the engine's watch | left as it is: nobody asked for its end | a host on the recorded session, like any lost Crew's; one more look comes right before the start | left as it is |
 
 `mate migrate` refuses while such a Crew is open, and names the stop. What a
-person reads of a stop or a relaunch adds once that the tab in Herdr may still
-be open: nothing closes it. Recovery reads the list once for all such Crews and
+person reads of a stop or a relaunch adds once that its old tab may still be
+open: nothing closes it. Recovery reads the list once for all such Crews and
 the watch at most once a minute (`paneLooks`, `internal/core/crewhostwatch.go`),
 neither when there is none.
 
@@ -606,7 +601,7 @@ interfaces on the side of each reader, is planned in
 | `projects/<p>/project.yaml`, `PROJECT.md` | `store` | `mate project …`; the Mate (`PROJECT.md`) | spawn, query, `mate recall` |
 | `projects/<p>/sent.log` | `store` | outbox, `mate send`, hook, refresh, autopilot, the console | box, timeline |
 | `projects/<p>/incidents.log` | `store` | watch, outbox, timeline, `mate crew budget` | box |
-| `projects/<p>/crews/<c>.meta` | `store` | spawn, `mate crew …`, prwatch, autopilot | query, watch, timeline, recovery. `runner=direct`, with its host's `pid` and `socket` while it runs; a `pane` and no `runner` is a Crew an older mate left in a Herdr pane (`store.CrewInPane`) |
+| `projects/<p>/crews/<c>.meta` | `store` | spawn, `mate crew …`, prwatch, autopilot | query, watch, timeline, recovery. `runner=direct`, with its host's `pid` and `socket` while it runs; a `pane` and no `runner` is a Crew an older mate left in a pane (`store.CrewInPane`) |
 | `projects/<p>/crews/<c>.stop.lock` | `store` | the spawn, a stop, a halt, a relaunch and the Project's removal (flock) | the observer and the watch over Crew hosts, which leave the Crew alone meanwhile |
 | `projects/<p>/crews/<c>.send.json`, `.send.json.lock` | `store` | nothing any more: an older mate, for a line it typed into a Crew's pane | nothing |
 | `projects/<p>/crews/<c>.say.json`, `.say.json.lock` | `store` | `spawn.SayToCrew`, for `mate send` and what sends like it: the attempts whose end is not known yet | the next line to that Crew |
@@ -653,22 +648,20 @@ creates and removes; `teardown` first stops what the worktree started.
 
 ## 4. Boundary tests
 
-Each test fails `make check` when its rule breaks. The first four are the
-ones CON-179 names; the next three came with CON-184, CON-206 and CON-207,
-then one each with CON-190, CON-239, CON-244 and CON-234.
+Each test fails `make check` when its rule breaks. The first three are ones
+CON-179 names; the next three came with CON-184, CON-206 and CON-207, then
+one each with CON-239, CON-244 and CON-234.
 They add local rules to the repo-wide layer rule, which
 `internal/archtest/layers_test.go` checks (section 1).
 
 | Test | Rule |
 | -- | -- |
 | `internal/harness/ratchet_test.go` | Outside `internal/harness/...`, no non-test file names a harness: no import of a harness package, no harness-named identifier of package `harness`, no string literal that carries, as a whole token, a harness name or a name its profile declares (config directory, instruction file, env keys: `.claude`, `CLAUDE.md`, `CODEX_HOME`). Ceiling 0; `ratchetAllow` lists three exceptions, each with a reason, and an entry that matches nothing fails |
-| `internal/screen/ratchet_test.go` | Every `Observe` call in `send`, `spawn` and `outbox` is listed in `observeSites` with the deterministic check (string compare or highlight confirmation) that must follow it in the same function, or, for a helper, in each caller the entry names; a Jev reading alone never triggers an irreversible key |
-| `internal/ui/console/boundary_test.go` | `internal/ui/console` imports none of `store`, `runtime`, `harness`, `process`, `box`, `send`, `spawn`, `watch`, `autopilot`, `outbox`, `host`, `core`, `coreclient`, `dashboard` (or their subpackages), nor any path containing `herdr`; test files included. It sees `query` types, the `coreapi` contract and closures from `cmd/mate` |
+| `internal/ui/console/boundary_test.go` | `internal/ui/console` imports none of `store`, `harness`, `process`, `box`, `deliver`, `spawn`, `watch`, `autopilot`, `outbox`, `host`, `core`, `coreclient`, `dashboard` (or their subpackages); test files included. It sees `query` types, the `coreapi` contract and closures from `cmd/mate` |
 | `internal/ui/console/tool_keys_test.go` | Three lists are equal: `ownedKeys`, the keys the tree's handlers (`onKey`, `onListKey`, `onDetailKey`, `onBoxKey`) compare against in their source, and `consolecmd.ReservedKeys`; a key the console does not own reaches a configured tool from every pane |
 | `internal/platform/ratchet_test.go` | Outside `internal/platform`, no `syscall.Flock`/`LOCK_*`/`O_NOFOLLOW`/`Kill`/`Getpgid`, `Setsid`/`Setpgid`, `runtime.GOOS`, import of `x/sys/unix` or `creack/pty`, or `"osascript"`, except the files in `platformAdapters` |
 | `internal/coreapi/boundary_test.go` | `internal/coreapi` imports the standard library and `internal/query` only |
 | `internal/core/boundary_test.go` | Nothing `internal/core` links, transitively, is under `cmd/` or `internal/ui/` |
-| `internal/runtime/herdr/boundary_test.go` | Outside `internal/runtime/herdr`, only `internal/spawn` (which builds the live adapter in `LiveDeps`) imports it in a non-test file; the rest of mate reaches Herdr through `runtime.Adapter`, `runtime.ReadAdapter` and `runtime.SessionStream` |
 | `internal/store/groups_test.go` | Every non-test file of `internal/store` that declares a method of `Workspace`, `Paths` or `Migration` is in one group of `methodGroups`; each method the table lists is in a file of its group; `workspace.go` declares no method; `Paths` methods are only in `layout*.go`, which hold no other method of these types and import only `fmt` and `path/filepath`. Since CON-244 each group has a kind (paths, records), and an exported method that writes the disk, directly or through the package's functions (calls matched by name), has a name that starts with a write prefix of `writePrefixes` followed by an upper-case letter, or is listed with a reason in `writesWithoutPrefix`; a path method has neither |
 | `internal/archtest/store_readers_test.go` | For the readers of the store in `storeReaders` (`box`, `query`, `dashboard`, `usage`, `usage/why`, `learnings`, `db`, and `spawn.CrewReader`), type-checked against `go list -export` data: their interfaces, embedded ones included, have no method that writes by the store's rule, read from `internal/store/groups_test.go`; and, except in `spawn`, no non-test file holds a `*store.Workspace` outside `var _ Workspace = (*store.Workspace)(nil)` and the `noWorkspace` nil check, holds or calls through an interface that has a write of the store (a writer's `Workspace` included), or calls a function of `store` that writes or returns a `*store.Workspace` (`store.Open`, `store.Init`) |
 | `internal/usage/boundary_test.go` | Nothing `internal/usage` links, transitively, is `internal/dashboard` or under it, so `dashboard` can import `usage` (CON-234); `--why`, which reads through `dashboard.Server`, is in `internal/usage/why` |
@@ -676,8 +669,8 @@ They add local rules to the repo-wide layer rule, which
 ## 5. Where to make a change
 
 **A harness.** Add `internal/harness/<name>` implementing `harness.Profile`
-(`internal/harness/contract.go`: `Launcher`, `ScreenProfile`, and the optional
-interfaces such as `MCPConfigurer` and `GracefulStopper`). Register it in
+(`internal/harness/contract.go`: `Launcher`, and the optional interfaces such
+as `MCPConfigurer` and `SessionIdentity`). Register it in
 `catalog.Default` (`internal/harness/catalog/catalog.go`), the one list of
 harnesses; in `cmd/` and `internal/`, only `cmd/mate` imports `catalog`. The contract suite in
 `internal/harness/catalog/contract_test.go` then runs over it, and the

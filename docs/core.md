@@ -121,7 +121,7 @@ files       9 watched · 1 missing · 312 events → 40 changes
 ```
 
 - Each loop's figures are wall time since the core started: a run that
-  waited on git, Herdr or a lock counts the wait. `busy` is the share of the
+  waited on git, a host or a lock counts the wait. `busy` is the share of the
   core's life the loop spent running; a loop near 100% never rests. `last
   run` says `running for …` while a run is in flight, and `never` for a loop
   that is wired and has not run (notifications off, a timer not yet due).
@@ -170,7 +170,7 @@ section 2).
 | Loop | Runs on | Safety net | Before |
 | -- | -- | -- | -- |
 | `workspace.yaml reload` | once at start; a `workspace` notice (`mate project …`, a UI of another process; CON-266 adds an edit by hand), read before the notice wakes anything else | a look every 30 s at the file's size and modification time, which reads it only when either changed | a read every 2 s, and one more in each pass of the observer, the outbox loop and the auto daemon |
-| `outbox pass` | once at start (it compacts a quiet outbox, CON-258); an `outbox` notice; an `Enqueue` or `Offer` in the core itself (the auto daemon's digest, a UI's `[assign]`, the PR sweep, a stow); a `sent` or `mate` notice while a line waits (the Mate's composer may have emptied) | every 2 s while any project has a line queued, as before (the wedged clock, the refusals and M21's rules are unchanged); otherwise every minute | every 2 s |
+| `outbox pass` | once at start (it compacts a quiet outbox, CON-258); an `outbox` notice; an `Enqueue` or `Offer` in the core itself (the auto daemon's digest, a UI's `[assign]`, the PR sweep, a stow); a `sent` or `mate` notice while a line waits (the Mate may take one now) | every 2 s while any project has a line queued, as before (the wedged clock, the refusals and M21's rules are unchanged); otherwise every minute | every 2 s |
 | `notifications` | once at start; any notice; a snapshot computed for another reader; the 10-minute report falling due (`notifications.NextReport`) | every minute; a failed tick waits a minute | every 5 s |
 
 A change brings the notifications no sooner than 5 s after their last
@@ -238,7 +238,7 @@ mate core: Mate shop: host pid 4242 died; started again (1 of 3 in 10m), resumed
 | The host holds its host lock but does not answer | Nothing: it is alive and wedged; stop it. |
 | A UI is stopping, starting or restarting that Mate | Nothing this time: that action decides. |
 | A Mate an older mate ran in a Herdr pane | Nothing: it has no host. Its next start runs it headless ([architecture.md](architecture.md#a-mate-an-older-mate-ran-in-a-pane)). |
-| A Manual project | The same as an Auto one: starting the host types nothing into the Mate. |
+| A Manual project | The same as an Auto one: starting the host gives the Mate no line. |
 | A fourth death within 10 minutes | Starts nothing more. A notification, unless `MATE_NOTIFICATIONS=off`, and the notice `Mate shop: host died 4 times in 10m; not restarting` on the console's status line, on the Mate's row and in `mate core status` (when the engine is the core's; a console's engine serves no socket to ask). |
 | A host the core did not start (a start by hand, a UI's restart, recovery) | A new count, even before the core gave up. |
 
@@ -254,7 +254,7 @@ A Mate's session can be opened in Claude Code's own TUI for a while
 (CON-227), for slash commands, `/mcp`, plan mode or a long back and forth:
 `mate mate-agent tui <project>` in any terminal. A start of the Mate writes
 the same command as the script `tui` in the Mate's directory and says where
-it is. It needs no core and no Herdr:
+it is. It needs no core:
 
 1. It takes `.mate/tui.lock`, the workspace's TUI flag. One TUI per
    workspace: a second one, of any project, says `Mate shop đang mở TUI
@@ -307,7 +307,7 @@ Crew's row instead of the Mate's). What differs:
 | A spawn was killed while it waited for the agent | Starts the Crew, or leaves the host that runs: the Crew was recorded. `mate crew stop` ends it. |
 | The Crew's last status line waits for somebody | Starts the host again, and tells the agent to go on waiting. |
 | The Crew is closed, or its meta records no agent | Nothing. |
-| A Crew an older mate left in a Herdr pane | Looks at the process list once a minute. Nothing works in its worktree at two looks: starts it in a host, on its session. Something does, or nobody can tell: leaves it, and its row says so ([architecture.md](architecture.md#a-crew-without-a-terminal)). |
+| A Crew an older mate left in a pane | Looks at the process list once a minute. Nothing works in its worktree at two looks: starts it in a host, on its session. Something does, or nobody can tell: leaves it, and its row says so ([architecture.md](architecture.md#a-crew-without-a-terminal)). |
 
 `mate core stats` counts it as `crew host watch`. The Crew side is in
 `docs/architecture.md` section 2, "A Crew without a terminal".
