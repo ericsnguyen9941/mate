@@ -21,15 +21,14 @@ import (
 // internal/store) is the caller's business, not this package's.
 var forbiddenImports = []string{
 	"github.com/nguyenngocanh94/mate/internal/store",
-	"github.com/nguyenngocanh94/mate/internal/runtime",
 	"github.com/nguyenngocanh94/mate/internal/harness",
 	"github.com/nguyenngocanh94/mate/internal/process",
 	// internal/box merges the message box over internal/store, and
-	// internal/send marks what an agent is told. The Console draws the box
+	// internal/deliver marks what an agent is told. The Console draws the box
 	// and offers the three keys, but it sees only query.BoxView and reaches
 	// an agent only through ActionFunc (mvp.md task 15).
 	"github.com/nguyenngocanh94/mate/internal/box",
-	"github.com/nguyenngocanh94/mate/internal/send",
+	"github.com/nguyenngocanh94/mate/internal/deliver",
 	"github.com/nguyenngocanh94/mate/internal/spawn",
 	// internal/watch observes crews over their hosts and internal/autopilot sends
 	// digests to the Mate. The Console draws what both produce - the health
@@ -79,9 +78,6 @@ func TestConsoleImportsNeitherStoreNorRuntime(t *testing.T) {
 				if path == forbidden || strings.HasPrefix(path, forbidden+"/") {
 					t.Errorf("%s imports %s; the Console must reach state only through LoadFunc and reach the host only through StageFunc (see doc.go)", e.Name(), path)
 				}
-			}
-			if strings.Contains(strings.ToLower(path), "herdr") {
-				t.Errorf("%s imports %s; the Console never talks to Herdr", e.Name(), path)
 			}
 		}
 	}

@@ -381,38 +381,35 @@ type TokenValue struct {
 	ContextTokens *int64
 }
 
-// CrewHealth is one observation of a Crew's pane and of Herdr's inventory,
-// made by the observer (internal/watch) rather than read from a file.
+// CrewHealth is one answer of a Crew's host about its agent, had by the
+// observer (internal/watch) rather than read from a file.
 //
 // Composer is a string type here for the reason CrewStatus is: internal/ui/
-// console may not import internal/send (its boundary test), so the measured
-// composer states travel as their own words and an unrecognised one renders
+// console may not import internal/deliver (its boundary test), so what the
+// agent does travels as its own word and an unrecognised one renders
 // as itself.
 type CrewHealth struct {
-	// AgentPresent is whether Herdr still lists the agent the Crew's meta
-	// records. False is a positive answer from Herdr - the agent is gone -
+	// AgentPresent is whether the Crew's agent runs. False is a positive
+	// answer - no host, or one whose agent is gone -
 	// not a failed read: a lookup the observer could not complete leaves
 	// the whole Field Absent instead.
 	AgentPresent bool
-	// Composer is what the pane was showing: empty, pending, busy, unknown.
+	// Composer is what the agent does: empty (idle), busy or unknown.
 	Composer CrewComposer
-	// QuietFor is how long the pane's contents and the Crew's status file
-	// have both been unchanged, as of ObservedAt.
+	// QuietFor is how long the agent and the Crew's status file have both
+	// said nothing new, as of ObservedAt.
 	QuietFor time.Duration
-	// ComposerFor is how long the composer has read its current state; the
-	// duration the NOTE column shows for a busy pane, since a working
-	// harness redraws its spinner and is never quiet.
+	// ComposerFor is how long Composer has been what it is; the duration the
+	// NOTE column shows for a busy agent, which is never quiet.
 	ComposerFor time.Duration
 	// ObservedAt is when the observation was made. It is not the snapshot's
 	// AsOf: the observer polls on its own interval, so this can be older.
 	ObservedAt time.Time
-	// Source is the observer whose reading Composer is ("fixture", "jev"),
-	// empty when none was named.
+	// Source is who said Composer ("host"), empty when none was named.
 	Source string
 }
 
-// CrewComposer is the composer state of a Crew's pane, as internal/send
-// classified it.
+// CrewComposer is what a Crew's agent does, in internal/deliver's words.
 type CrewComposer string
 
 const (

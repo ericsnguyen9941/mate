@@ -42,7 +42,6 @@ func labDeps(t *testing.T) spawn.Deps {
 		Harnesses:        harnesses,
 		Binary:           consoleBinaryPath(t),
 		ReadinessTimeout: 90 * time.Second,
-		StartTimeout:     60 * time.Second,
 	}
 }
 

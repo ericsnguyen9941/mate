@@ -14,7 +14,7 @@
 //
 // The package deliberately imports nothing from the rest of mate. Its
 // vocabulary for a status verb and for a composer reading is spelled out
-// here rather than imported from internal/box and internal/send, so that
+// here rather than imported from internal/box and internal/deliver, so that
 // crewstate stays a leaf a CLI, a read model and a console can all depend
 // on without pulling in file merging or a host's protocol. The callers translate; the
 // table stays free of both.
@@ -202,7 +202,7 @@ func Declare(d Declaration) State {
 }
 
 // Composer is whether a crew's agent works, as its host says it. It mirrors
-// internal/send's four values without importing it.
+// internal/deliver's four values without importing it.
 type Composer string
 
 const (

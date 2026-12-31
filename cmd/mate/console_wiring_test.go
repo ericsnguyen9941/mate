@@ -19,7 +19,6 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/matehost/matehosttest"
 	"github.com/nguyenngocanh94/mate/internal/panerun"
 	"github.com/nguyenngocanh94/mate/internal/query"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/ui/console"
@@ -46,20 +45,14 @@ func consoleFixture(t *testing.T, project string) (*store.Workspace, spawn.Deps)
 	if err := w.AddProject(project, store.ProjectConfig{Repos: []store.RepoConfig{{Path: repo, DefaultBranch: "main"}}}); err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	rt := runtime.NewFake()
 	deps := spawn.Deps{
-		Harnesses:            harnesses,
-		Runtime:              rt,
-		Names:                rt.Names,
-		ConfigHome:           t.TempDir(),
-		Binary:               filepath.Join(t.TempDir(), "mate"),
-		ReadinessTimeout:     time.Second,
-		StartupPromptTimeout: 50 * time.Millisecond,
-		StartTimeout:         10 * time.Second,
-		Sleep:                func(context.Context, time.Duration) error { return nil },
-		Now:                  func() time.Time { return time.Date(2026, 9, 17, 10, 0, 0, 0, time.UTC) },
-		NewSessionID:         func() string { return "11111111-2222-3333-4444-555555555555" },
-		Processes:            matehosttest.Machine(),
+		Harnesses:        harnesses,
+		Binary:           filepath.Join(t.TempDir(), "mate"),
+		ReadinessTimeout: time.Second,
+		Sleep:            func(context.Context, time.Duration) error { return nil },
+		Now:              func() time.Time { return time.Date(2026, 9, 17, 10, 0, 0, 0, time.UTC) },
+		NewSessionID:     func() string { return "11111111-2222-3333-4444-555555555555" },
+		Processes:        matehosttest.Machine(),
 	}
 	matehosttest.Play(t, w, &deps, project)
 	return w, deps
@@ -328,7 +321,6 @@ func TestConsoleStageRunsAMatesREPL(t *testing.T) {
 	t.Parallel()
 	w, deps := consoleFixture(t, "shop")
 	action := engineAction(t, w, deps)
-	fake := deps.Runtime.(*runtime.Fake)
 	if _, err := action(context.Background(), coreapi.ActionRequest{Action: coreapi.ActionStart, Target: "shop", TargetKind: "mate"}); err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -349,9 +341,6 @@ func TestConsoleStageRunsAMatesREPL(t *testing.T) {
 	}
 	if len(rec.of(roleReview)) != 0 || len(rec.closedRoles) != 0 || rec.fronts != 0 {
 		t.Fatalf("review told %+v, host closed %q, fronts %d; Enter leaves the report tab alone", rec.of(roleReview), rec.closedRoles, rec.fronts)
-	}
-	if len(fake.Calls) != 0 {
-		t.Fatalf("starting and showing the Mate asked Herdr %q", fake.Calls)
 	}
 
 	// Stopped: the mode stays in mate.meta, the agent does not.

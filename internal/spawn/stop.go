@@ -226,7 +226,7 @@ func sessionAtStop(deps Deps, kind harness.Kind, cwd string, meta map[string]str
 	}
 	// An unreadable launched_at is the zero time, which no harness goes by.
 	launched, _ := time.Parse(time.RFC3339, strings.TrimSpace(meta[MetaLaunchedAt]))
-	return session.Impl.AtStop(cwd, launched, "")
+	return session.Impl.AtStop(cwd, launched)
 }
 
 // clearRunMeta drops everything that named a live agent and keeps what a

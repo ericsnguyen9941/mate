@@ -182,7 +182,6 @@ type CrewResult struct {
 	Budget int64
 	Task   string
 	Agent  string
-	paneFields
 	// PID is the crew's host, as its meta records it.
 	PID string
 	// SettingNote says that a setting still names where the crew is to run,

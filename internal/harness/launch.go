@@ -115,8 +115,8 @@ type LaunchFile struct {
 }
 
 // AgentSpec is the role-generic request Build turns into a LaunchSpec. Cwd
-// is the directory the agent process will run in (the Herdr pane cwd), not
-// Mate's process cwd.
+// is the directory the agent process will run in of its host's making, not
+// mate's process cwd.
 type AgentSpec struct {
 	ID   string
 	Role AgentRole
@@ -158,15 +158,15 @@ type AgentSpec struct {
 // so a LaunchSpec outside this package is always one that passed its checks
 // (plan section 3.5).
 type LaunchPlan struct {
-	// RuntimeKind is what Herdr is told at `agent start --kind`.
-	RuntimeKind string
-	Args        []string
-	Cwd         string
-	Env         []EnvVar
+	// Program is the harness's executable.
+	Program string
+	Args    []string
+	Cwd     string
+	Env     []EnvVar
 	// EnvKeys are the variables Env may carry besides the identity keys
 	// (config.IdentityEnvKeys).
 	EnvKeys []string
-	// UnsetEnv are variables removed from the pane before the start, besides
+	// UnsetEnv are variables removed from the environment before the start, besides
 	// NestedSessionEnv, which every launch removes.
 	UnsetEnv        []string
 	Delivery        Delivery
@@ -189,9 +189,6 @@ type LaunchPlan struct {
 	// resolved, recorded on the spec.
 	CodexHome       string
 	ClaudeConfigDir string
-	// Screen is the profile the launched pane is read with. Every plan
-	// names one, so whoever starts the pane knows what it looks like.
-	Screen ScreenProfile
 	// CheckContext is the harness's own check that the context is
 	// deliverable. It runs after the generic checks, here and again each
 	// time ValidateRequiredContext runs, so the runtime boundary repeats it.
@@ -204,16 +201,12 @@ type LaunchPlan struct {
 // required context that exists, fits and is what the argv names - and then
 // the harness's CheckContext, and returns no spec when any of them fails.
 func NewLaunchSpec(p LaunchPlan) (LaunchSpec, error) {
-	if p.Screen == nil {
-		return LaunchSpec{}, observability.NewError(observability.CodeUsage,
-			fmt.Sprintf("harness %q launch names no screen profile; mate refuses a pane it cannot read", p.RuntimeKind))
-	}
 	env, err := filterLaunchEnv(p.Env, p.EnvKeys)
 	if err != nil {
 		return LaunchSpec{}, err
 	}
 	s := LaunchSpec{
-		kind:            p.RuntimeKind,
+		kind:            p.Program,
 		args:            append([]string(nil), p.Args...),
 		cwd:             p.Cwd,
 		env:             env,
@@ -234,7 +227,6 @@ func NewLaunchSpec(p LaunchPlan) (LaunchSpec, error) {
 		unsetEnv:        append([]string(nil), p.UnsetEnv...),
 		envKeys:         append([]string(nil), p.EnvKeys...),
 		checkContext:    p.CheckContext,
-		screen:          p.Screen,
 	}
 	if len(p.ContextFiles) == 0 {
 		s.contextFiles = nil

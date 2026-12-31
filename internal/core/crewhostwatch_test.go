@@ -106,8 +106,7 @@ func TestCrewHostWatchGivesUpOnASlowLoop(t *testing.T) {
 // The core starts a killed host again on its session, and touches none that
 // it finds alive.
 func TestTheCoreRestartsAKilledCrewHostAndLeavesALiveOne(t *testing.T) {
-	w, deps, hosts, _ := directCrew(t)
-	deps.Runtime, deps.Names = nil, nil // nothing here needs one
+	w, deps, hosts := directCrew(t)
 	dir := w.CrewDir("shop", "k3")
 	crewtest.AwaitStatus(t, dir, crewhost.StatusIdle)
 	var asked atomic.Int64
@@ -170,7 +169,7 @@ func TestTheCoreRestartsAKilledCrewHostAndLeavesALiveOne(t *testing.T) {
 // A core that stops while it starts a crew again leaves no half of it: no
 // host, and a meta by which the next core does the same work.
 func TestACoreStoppedInARestartLeavesTheCrewToTheNext(t *testing.T) {
-	w, deps, hosts, _ := directCrew(t)
+	w, deps, hosts := directCrew(t)
 	dir := w.CrewDir("shop", "k3")
 	engine := func() *Engine {
 		t.Helper()
@@ -203,7 +202,7 @@ func TestACoreStoppedInARestartLeavesTheCrewToTheNext(t *testing.T) {
 }
 
 func TestTheCoreStartsACrewWhoseSpawnDiedWithItsHost(t *testing.T) {
-	w, deps, hosts, _ := directCrew(t)
+	w, deps, hosts := directCrew(t)
 	dir := w.CrewDir("shop", "k3")
 	if err := w.UpdateCrewMeta("shop", "k3", map[string]string{"pid": ""}); err != nil {
 		t.Fatal(err)
@@ -222,7 +221,7 @@ func TestTheCoreStartsACrewWhoseSpawnDiedWithItsHost(t *testing.T) {
 // Whoever stops a crew, or starts it again, holds its lock with the host
 // gone: that is no death.
 func TestCrewHostWatchLeavesACrewThatIsBeingStopped(t *testing.T) {
-	w, deps, hosts, _ := directCrew(t)
+	w, deps, hosts := directCrew(t)
 	e := New(Options{Workspace: w, Spawn: deps, Harnesses: testHarnesses, Stderr: &bytes.Buffer{}})
 	defer e.Stop()
 	unlock, err := w.LockCrewStop(context.Background(), "shop", "k3")
@@ -272,10 +271,10 @@ func leaveInPane(t *testing.T, w *store.Workspace, hosts *crewtest.Hosts) string
 // after ending one. The watch reads the process list once a minute at most, and
 // snapshots do not read it each time.
 func TestTheCoreStartsAPaneCrewOnceItsAgentEnded(t *testing.T) {
-	w, deps, hosts, _ := directCrew(t)
+	w, deps, hosts := directCrew(t)
 	tree := leaveInPane(t, w, hosts)
 	run := matehosttest.Machine(process.InDir{PID: 501, Name: "claude", Dir: tree})
-	deps.Runtime, deps.Names, deps.Processes = nil, nil, run
+	deps.Processes = run
 	e := New(Options{Workspace: w, Spawn: deps, Harnesses: testHarnesses, Stderr: &bytes.Buffer{}})
 	defer e.Stop()
 	clock := time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC)

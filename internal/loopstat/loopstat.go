@@ -131,7 +131,7 @@ func (l *Loop) read() Stat {
 }
 
 // Stat is one loop's figures, in wall time: a run that waited on git,
-// Herdr or a lock counts the wait. internal/coreapi's LoopStats carries
+// a host or a lock counts the wait. internal/coreapi's LoopStats carries
 // them to `mate core stats`.
 type Stat struct {
 	Name string

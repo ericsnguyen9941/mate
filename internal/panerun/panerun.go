@@ -273,7 +273,7 @@ func (s *Server) wait(c *exec.Cmd, done chan struct{}, gen int) {
 		return
 	}
 	s.showing, s.current = false, Command{}
-	// What it printed last - herdr's reason for refusing an attach -
+	// What it printed last - its reason for ending, say -
 	// stays on screen; only the modes it left are undone.
 	s.restoreModes()
 	s.appendIdle(exitNote(c.Args[0], err))

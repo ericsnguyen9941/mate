@@ -16,7 +16,7 @@ import (
 // has no discard, so the work stays put.
 func TestConsoleStopCrewClosesTheTaskLikeTheCLI(t *testing.T) {
 	t.Parallel()
-	w, deps, _, _ := directCrew(t)
+	w, deps, _ := directCrew(t)
 	worktree := w.WorktreeDir("shop", "k3")
 	commitInCrew(t, w, "work.go", "work")
 	stop := func() (string, error) {

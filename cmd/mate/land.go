@@ -93,7 +93,7 @@ func (c cli) cmdLand(args []string, stdout, stderr io.Writer) error {
 	var followups, landed string
 	if meta[crewstate.MetaPRState] == crewstate.PRStateMerged {
 		landed = meta[crewstate.MetaMergeCommit]
-		res, err := spawn.StopCrew(ctx, w, liveDeps(w, stderr), project, crew, false)
+		res, err := spawn.StopCrew(ctx, w, baseDeps(), project, crew, false)
 		if err != nil {
 			return err
 		}

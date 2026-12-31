@@ -45,11 +45,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/loopstat"
 	"github.com/nguyenngocanh94/mate/internal/matehost"
 	"github.com/nguyenngocanh94/mate/internal/observability"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
@@ -455,7 +455,7 @@ func (s *Sender) Attempt(ctx context.Context, project string) (Attempt, error) {
 			out = Attempt{Item: *item, Refusal: matehost.ErrTUI}
 			return items, false, nil
 		}
-		report, err := s.deliver(ctx, project, *item)
+		agent, err := s.deliver(ctx, project, *item)
 		if errors.Is(err, errWithdrawn) {
 			item.State = store.OutboxDropped
 			item.LastRefusal = "auto mode was turned off before the digest could be typed"
@@ -487,8 +487,8 @@ func (s *Sender) Attempt(ctx context.Context, project string) (Attempt, error) {
 			Target: store.TargetMate,
 			Text:   item.Text,
 		})
-		postErr = errors.Join(recordErr, s.settle(project, item, delivered, report.Agent))
-		out = Attempt{Item: *item, Delivered: true, Agent: report.Agent}
+		postErr = errors.Join(recordErr, s.settle(project, item, delivered, agent))
+		out = Attempt{Item: *item, Delivered: true, Agent: agent}
 		return items, true, nil
 	})
 	return out, errors.Join(err, postErr)
@@ -533,15 +533,15 @@ func (s *Sender) withdrawn(project string, item store.OutboxItem) bool {
 // deliver hands the line to the Mate's host within DeliverTimeout. Running
 // out of it is a refusal like any other: the caller keeps the item queued,
 // and the lock it holds is released.
-func (s *Sender) deliver(ctx context.Context, project string, item store.OutboxItem) (send.Report, error) {
+func (s *Sender) deliver(ctx context.Context, project string, item store.OutboxItem) (agent string, err error) {
 	bound := s.deps.deliverTimeout()
 	dctx, cancel := context.WithTimeout(ctx, bound)
 	defer cancel()
-	report, err := s.deliverToHost(dctx, project, item)
+	agent, err = s.deliverToHost(dctx, project, item)
 	if err != nil && errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
-		return report, fmt.Errorf("the delivery did not finish within %s: %w", bound, err)
+		return agent, fmt.Errorf("the delivery did not finish within %s: %w", bound, err)
 	}
-	return report, err
+	return agent, err
 }
 
 // Running is the mate.meta of project's Mate, or why nothing can reach it:
@@ -567,24 +567,23 @@ func Running(ws interface {
 // deliverToHost hands the line to the Mate's host (CON-78). The host refuses
 // it while a turn runs or the captain has messages waiting: the item stays
 // queued. The marker goes with it, so the Mate's prompt hook records it as
-// the app's line.
-func (s *Sender) deliverToHost(ctx context.Context, project string, item store.OutboxItem) (send.Report, error) {
+// the app's line. agent is the Mate's name.
+func (s *Sender) deliverToHost(ctx context.Context, project string, item store.OutboxItem) (agent string, err error) {
 	meta, err := Running(s.ws, project)
 	if err != nil {
-		return send.Report{}, err
+		return "", err
 	}
 	// Read again as late as it can be read: a captain who wrote to the Mate
 	// meanwhile has already had `.auto` deleted by the Mate's own hook.
 	// Answering them a moment later is the takeover auto mode promises not
 	// to fight.
 	if s.withdrawn(project, item) {
-		return send.Report{}, errWithdrawn
+		return "", errWithdrawn
 	}
-	text := send.Marker + item.Text
-	if err := matehost.Dial(s.ws.MateDir(project)).Deliver(ctx, text); err != nil {
-		return send.Report{}, err
+	if err := matehost.Dial(s.ws.MateDir(project)).Deliver(ctx, deliver.Marker+item.Text); err != nil {
+		return "", err
 	}
-	return send.Report{Agent: meta["agent"], Text: text, Typed: true}, nil
+	return meta["agent"], nil
 }
 
 // recorded looks for the item's own line in sent.log after it was queued.

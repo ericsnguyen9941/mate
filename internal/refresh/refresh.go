@@ -18,11 +18,11 @@ import (
 	"time"
 
 	"github.com/nguyenngocanh94/mate/internal/db"
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/matehost"
 	"github.com/nguyenngocanh94/mate/internal/memory"
 	"github.com/nguyenngocanh94/mate/internal/outbox"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/timeline"
@@ -205,8 +205,8 @@ func (a *attempt) ready(ctx context.Context) (bool, error) {
 	if err != nil {
 		return a.putOff(err)
 	}
-	if composer.State != send.StateEmpty {
-		return a.putOff(fmt.Errorf("refresh postponed: Mate composer is %s", send.ComposerLabel(composer.State)))
+	if composer.Activity != deliver.Idle {
+		return a.putOff(fmt.Errorf("refresh postponed: Mate composer is %s", composer.Activity))
 	}
 	return true, nil
 }

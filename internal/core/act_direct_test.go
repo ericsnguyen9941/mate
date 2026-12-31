@@ -15,26 +15,24 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/crewhost"
 	"github.com/nguyenngocanh94/mate/internal/harness/catalog"
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/spawn/crewtest"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
 // directCrew is crew k3 of project shop, running without a terminal.
-func directCrew(t *testing.T) (*store.Workspace, spawn.Deps, *crewtest.Hosts, *runtime.Fake) {
+func directCrew(t *testing.T) (*store.Workspace, spawn.Deps, *crewtest.Hosts) {
 	t.Helper()
 	t.Setenv(claude.ClaudeConfigDirEnv, "")
 	w := crewtest.Workspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := spawn.Deps{Harnesses: catalog.Default(), Runtime: rt, Names: rt.Names, ConfigHome: t.TempDir(), Binary: filepath.Join(t.TempDir(), "mate")}
+	deps := spawn.Deps{Harnesses: catalog.Default(), Binary: filepath.Join(t.TempDir(), "mate")}
 	hosts := crewtest.Play(t, &deps, claude.KindClaude)
 	crewtest.Spawn(t, w, deps, "shop", "k3", claude.KindClaude)
-	return w, deps, hosts, rt
+	return w, deps, hosts
 }
 
 func TestReplyAndPeekReachADirectCrew(t *testing.T) {
-	w, deps, hosts, rt := directCrew(t)
+	w, deps, hosts := directCrew(t)
 	e := New(Options{Workspace: w, Spawn: deps, Harnesses: testHarnesses})
 	t.Cleanup(e.Stop)
 	act := func(action coreapi.Action, input string) string {
@@ -65,9 +63,6 @@ func TestReplyAndPeekReachADirectCrew(t *testing.T) {
 	}
 	if got := act(coreapi.ActionRestartCrew, ""); !strings.Contains(got, "with no terminal, host pid") {
 		t.Errorf("relaunch = %q", got)
-	}
-	if len(rt.Calls) != 0 {
-		t.Errorf("Herdr was asked: %q", rt.Calls)
 	}
 }
 
@@ -131,7 +126,7 @@ func (b brokenRelease) Release(context.Context, spawn.WorktreeLease, spawn.Relea
 // further than its agent.
 func TestTheCoreLeavesACrewWhoseStopWasCutShort(t *testing.T) {
 	for _, killed := range []bool{false, true} {
-		w, deps, hosts, _ := directCrew(t)
+		w, deps, hosts := directCrew(t)
 		broken := deps
 		broken.Worktrees = brokenRelease{spawn.GitWorktrees{}, killed}
 		over := make(chan struct{})

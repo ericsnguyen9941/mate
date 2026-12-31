@@ -9,13 +9,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 	"github.com/nguyenngocanh94/mate/internal/harness/codex"
 	"github.com/nguyenngocanh94/mate/internal/matehost"
 	"github.com/nguyenngocanh94/mate/internal/memory"
 	"github.com/nguyenngocanh94/mate/internal/outbox"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
@@ -82,7 +82,7 @@ func TestStowEndsOnTheStopHookAnswer(t *testing.T) {
 	if !res.Stowed || res.Outcome() != "stowed" {
 		t.Fatalf("result = %+v", res)
 	}
-	if lines := f.delivered(); len(lines) != 1 || lines[0] != send.Marker+memory.StowLine {
+	if lines := f.delivered(); len(lines) != 1 || lines[0] != deliver.Marker+memory.StowLine {
 		t.Fatalf("delivered %+v, want the marked stow line once", lines)
 	}
 	items := f.outboxItems()

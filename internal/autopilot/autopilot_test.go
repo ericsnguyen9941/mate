@@ -9,8 +9,8 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/autopilot"
 	"github.com/nguyenngocanh94/mate/internal/box"
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/matehost"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
@@ -263,7 +263,7 @@ func TestOneVerifiedDigestPerTick(t *testing.T) {
 	f.mustTick()
 
 	line := f.requireOneDigest()
-	if !strings.HasPrefix(line, send.Marker+"digest: 2 item(s) — ") {
+	if !strings.HasPrefix(line, deliver.Marker+"digest: 2 item(s) — ") {
 		t.Fatalf("digest = %q", line)
 	}
 	for _, want := range []string{
@@ -287,7 +287,7 @@ func TestOneVerifiedDigestPerTick(t *testing.T) {
 	if sent[0].Source != store.SourceApp || sent[0].Target != store.TargetMate {
 		t.Fatalf("sent entry = %+v, want an app line to the Mate", sent[0])
 	}
-	if sent[0].Text != strings.TrimPrefix(line, send.Marker) {
+	if sent[0].Text != strings.TrimPrefix(line, deliver.Marker) {
 		t.Fatalf("sent.log text %q is not the line that was delivered", sent[0].Text)
 	}
 
@@ -683,7 +683,7 @@ func TestTheDigestGoesThroughTheOutboxAndTheCursorWaitsForSent(t *testing.T) {
 	f.drain()
 
 	line := f.requireOneDigest()
-	if line != send.Marker+queued.Text {
+	if line != deliver.Marker+queued.Text {
 		t.Fatalf("delivered %q, want the queued digest %q", line, queued.Text)
 	}
 	items = f.outboxItems()

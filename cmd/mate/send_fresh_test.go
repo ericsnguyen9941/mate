@@ -18,7 +18,7 @@ import (
 // (CON-73).
 func restingShip(t *testing.T, verb string) (*store.Workspace, spawn.Deps, *crewtest.Hosts) {
 	t.Helper()
-	w, deps, hosts, _ := directCrew(t)
+	w, deps, hosts := directCrew(t)
 	commitInCrew(t, w, "button.go", "add the button")
 	if err := os.WriteFile(w.CrewHandback("shop", "k3"), []byte("## For the next crew\n- the button is in button.go\n"), 0o644); err != nil {
 		t.Fatal(err)

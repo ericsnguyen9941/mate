@@ -15,7 +15,6 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 	"github.com/nguyenngocanh94/mate/internal/matehost/matehosttest"
 	"github.com/nguyenngocanh94/mate/internal/platform"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
@@ -45,24 +44,18 @@ func runGitOrFatal(t *testing.T, dir string, args ...string) {
 }
 
 // fakeSpawnDeps are the deps of a test's spawns: a frozen clock, sleeps that
-// take no time, a machine on which nothing runs, and a Herdr (rt) that a test
-// can see was not asked. A crew started with them runs where crewtest.Play
-// puts it (directCrew).
-func fakeSpawnDeps(t *testing.T, rt *runtime.Fake) spawn.Deps {
+// take no time, and a machine on which nothing runs. A crew started with them
+// runs where crewtest.Play puts it (directCrew).
+func fakeSpawnDeps(t *testing.T) spawn.Deps {
 	t.Helper()
 	return spawn.Deps{
-		Harnesses:            harnesses,
-		Runtime:              rt,
-		Names:                rt.Names,
-		ConfigHome:           t.TempDir(),
-		Binary:               filepath.Join(t.TempDir(), "mate"),
-		ReadinessTimeout:     time.Second,
-		StartupPromptTimeout: 50 * time.Millisecond,
-		StartTimeout:         10 * time.Second,
-		Sleep:                func(context.Context, time.Duration) error { return nil },
-		Now:                  func() time.Time { return time.Date(2026, 9, 17, 10, 0, 0, 0, time.UTC) },
-		NewSessionID:         func() string { return "11111111-2222-3333-4444-555555555555" },
-		Processes:            matehosttest.Machine(),
+		Harnesses:        harnesses,
+		Binary:           filepath.Join(t.TempDir(), "mate"),
+		ReadinessTimeout: time.Second,
+		Sleep:            func(context.Context, time.Duration) error { return nil },
+		Now:              func() time.Time { return time.Date(2026, 9, 17, 10, 0, 0, 0, time.UTC) },
+		NewSessionID:     func() string { return "11111111-2222-3333-4444-555555555555" },
+		Processes:        matehosttest.Machine(),
 	}
 }
 

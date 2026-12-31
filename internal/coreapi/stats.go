@@ -50,7 +50,7 @@ type FileWatchStats struct {
 }
 
 // LoopStats is one loop's runs since the core started, in wall time: a run
-// that waited on git, Herdr or a lock counts the wait. Durations are
+// that waited on git, a host or a lock counts the wait. Durations are
 // nanoseconds on the wire.
 type LoopStats struct {
 	Name string `json:"name"`

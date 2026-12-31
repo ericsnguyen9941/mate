@@ -47,10 +47,8 @@ func fixture(t *testing.T, project string) (*store.Workspace, spawn.Deps) {
 	}
 	return w, spawn.Deps{
 		Harnesses:        reg,
-		ConfigHome:       t.TempDir(),
 		Binary:           filepath.Join(t.TempDir(), "mate"),
 		ReadinessTimeout: time.Second,
-		StartTimeout:     10 * time.Second,
 		Sleep:            tick,
 		Now:              func() time.Time { return time.Date(2026, 9, 17, 10, 0, 0, 0, time.UTC) },
 		NewSessionID:     func() string { return "11111111-2222-3333-4444-555555555555" },

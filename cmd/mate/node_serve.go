@@ -29,7 +29,7 @@ import (
 // run it is ssh's question; the cluster id only keeps two hubs, or a hub and
 // somebody's own workspace, from being mixed up.
 type nodeServer struct {
-	deps func(w *store.Workspace, stderr io.Writer) spawn.Deps
+	deps func() spawn.Deps
 	// startCore makes sure the node's core runs: its observer and its
 	// budget daemon are what watch the crews here.
 	startCore func(w *store.Workspace) error
@@ -39,7 +39,7 @@ type nodeServer struct {
 
 func liveNodeServer() nodeServer {
 	return nodeServer{
-		deps:      liveDeps,
+		deps:      baseDeps,
 		startCore: func(w *store.Workspace) error { return liveCoreControl().startCurrent(w, io.Discard) },
 		self:      os.Executable,
 	}
@@ -102,7 +102,7 @@ func serveOp[Req, Reply any](s nodeServer, ctx context.Context, root string, std
 	if err != nil {
 		return nil, err
 	}
-	return fn(ctx, w, s.deps(w, stderr), body)
+	return fn(ctx, w, s.deps(), body)
 }
 
 func openNode(root string, stdin io.Reader, body any) (*store.Workspace, error) {
@@ -149,7 +149,7 @@ func (s nodeServer) prepare(ctx context.Context, root, cluster string) (node.Inf
 	info := node.Info{Root: w.Root(), Version: config.Version, OS: platform.System()}
 	for _, kind := range harnesses.Kinds() {
 		if p, err := harnesses.Lookup(kind); err == nil && p.Capabilities().Direct.Verified() {
-			if _, err := exec.LookPath(p.Info().RuntimeKind); err == nil {
+			if _, err := exec.LookPath(p.Info().Program); err == nil {
 				info.Harnesses = append(info.Harnesses, string(kind))
 			}
 		}

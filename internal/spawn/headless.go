@@ -11,7 +11,6 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/matehost"
 	"github.com/nguyenngocanh94/mate/internal/outbox"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
@@ -28,7 +27,7 @@ const HostStopWait = 2 * time.Minute
 // answers on its socket, and records mate.meta: the host's pid and socket
 // (CON-225). A failure after the process started ends it and leaves no meta.
 func startHost(ctx context.Context, w *store.Workspace, deps Deps, project string, profile harness.Profile, mateDir string, decision resumeDecision, prep harness.Prepared, servers []harness.MCPServer) (StartResult, error) {
-	agent, err := runtime.SanitizeAgentName(AgentNamePrefix, project)
+	agent, err := agentName(AgentNamePrefix, project)
 	if err != nil {
 		return StartResult{}, err
 	}
@@ -281,7 +280,7 @@ func adoptInterruptedHost(ctx context.Context, w *store.Workspace, deps Deps, pr
 	}
 	agent := l.Agent
 	if agent == "" {
-		if agent, err = runtime.SanitizeAgentName(AgentNamePrefix, project); err != nil {
+		if agent, err = agentName(AgentNamePrefix, project); err != nil {
 			return StartResult{}, false, err
 		}
 	}

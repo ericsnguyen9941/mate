@@ -3,7 +3,7 @@ package watch
 import (
 	"time"
 
-	"github.com/nguyenngocanh94/mate/internal/send"
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 )
 
 // Health is one observation of a crew: whether its host runs, what the host
@@ -19,10 +19,10 @@ type Health struct {
 	// known to be gone; a question that got no answer produces no Health at
 	// all rather than a false here.
 	AgentPresent bool
-	// Composer is what the agent does: send.StateBusy in a turn or with work
-	// it left running, send.StateEmpty between turns, and send.StateUnknown
+	// Composer is what the agent does: deliver.Busy in a turn or with work
+	// it left running, deliver.Idle between turns, and deliver.Unknown
 	// for one that needs somebody, has not begun, or is gone.
-	Composer send.ComposerState
+	Composer deliver.Activity
 	// Source is who said so, "host", empty for an agent that is gone.
 	Source string
 	// QuietFor is how long the agent and the crew's status file have both

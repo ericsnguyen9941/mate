@@ -11,11 +11,11 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/autopilot"
 	"github.com/nguyenngocanh94/mate/internal/box"
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/harness/catalog"
 	"github.com/nguyenngocanh94/mate/internal/matehost"
 	"github.com/nguyenngocanh94/mate/internal/matehost/matehosttest"
 	"github.com/nguyenngocanh94/mate/internal/outbox"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
@@ -48,7 +48,7 @@ func (c *fakeClock) Advance(d time.Duration) {
 }
 
 // instant is a Sleeper that never waits, so a test drives real durations
-// through send.Send's settle and enter retries at memory speed. The hook, if
+// at memory speed. The hook, if
 // set, runs on every sleep - which is how a test driving the running daemon
 // knows a tick has finished without waiting ninety seconds for it.
 type instant struct{ hook func() }
@@ -296,7 +296,7 @@ func (f *fixture) requireOneDigest() string {
 	if len(lines) != 1 {
 		f.t.Fatalf("delivered %d line(s), want exactly one digest: %#v", len(lines), lines)
 	}
-	if !strings.HasPrefix(lines[0], send.Marker) {
+	if !strings.HasPrefix(lines[0], deliver.Marker) {
 		f.t.Fatalf("the digest carries no from-app marker: %q", lines[0])
 	}
 	return lines[0]

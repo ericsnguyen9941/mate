@@ -12,8 +12,8 @@ import (
 // 3.2): everything the core may ask about a harness. A harness is a Profile
 // in a Registry; the core asks the profile instead of comparing kinds.
 //
-// The required part is small: who the harness is, how it launches, and how
-// its screens read. Everything else is a capability with a named state, so
+// The required part is small: who the harness is and how it launches.
+// Everything else is a capability with a named state, so
 // a harness that lacks one says so, with a reason, and the core takes a
 // named degraded path (plan section 3.7) instead of a silent default branch.
 
@@ -22,17 +22,16 @@ type Profile interface {
 	Kind() Kind
 	Info() Info
 	Launcher() Launcher
-	Screen() ScreenProfile
 	Capabilities() Capabilities
 }
 
-// Info is what a harness is called, to Herdr and on disk.
+// Info is what a harness is called, to people and on disk.
 type Info struct {
 	// Name is the harness as people call it ("Claude Code"), for text a
 	// Mate or the captain reads.
 	Name string
-	// RuntimeKind is what Herdr is told at `agent start --kind`.
-	RuntimeKind string
+	// Program is the harness's executable.
+	Program string
 	// ConfigDir, InstructionFile and EnvKeys are the names the harness reads
 	// from a directory and the environment. Code outside internal/harness
 	// that spells one of them knows this harness by name; the harness
@@ -89,8 +88,8 @@ func (i Info) SupportsEffort(e Effort) bool {
 }
 
 // Launcher lays out and builds a harness's launch (launch.go). It never
-// forks the harness; spawn writes the files Prepare names and the runtime
-// hands Build's spec to Herdr.
+// forks the harness; spawn writes the files Prepare names and puts
+// Build's spec in the launch record of the agent's host.
 type Launcher interface {
 	// Prepare names the files the launch needs and the data Build reads
 	// back. It reads the filesystem and writes nothing.
@@ -104,93 +103,11 @@ type Launcher interface {
 	PaneEnv() ([]EnvVar, error)
 }
 
-// ScreenProfile recognises a harness's pane: how it is read, its startup
-// dialogs, and its composer. It names what the screen shows and leaves what
-// to do about it to the caller (startup_prompt.go, composer.go).
-//
-// Plan PR 3 moved the per-kind tables here unchanged; the TUI probe plan's
-// PR 1 reshapes the composer half into an observation the core's policy
-// decides from.
-type ScreenProfile interface {
-	// Kind is the harness whose screens these are, the same as its
-	// Profile's Kind.
-	Kind() Kind
-
-	// ReadSource is the pane read this harness's screens were measured
-	// through. Every read of its pane uses it, so what is classified is
-	// what was measured.
-	ReadSource() ReadSource
-
-	// ClassifyStartup names what the pane shows right after launch.
-	ClassifyStartup(screen string) StartupScreen
-	// StartupAnswer is the measured key sequence that answers one startup
-	// dialog, or a refusal when this harness draws no such dialog.
-	StartupAnswer(dialog StartupScreen) (StartupDialogAnswer, error)
-	// StartupTargetSelected reports whether that dialog is on screen,
-	// structurally confirmed, with its highlight on the option
-	// StartupAnswer confirms. It is false on any other screen.
-	StartupTargetSelected(dialog StartupScreen, screen string) bool
-	// ReadyScreen is the smallest screen ClassifyStartup calls ready: what
-	// a fake runtime shows for an agent that started cleanly.
-	ReadyScreen() string
-
-	// ComposerGlyph is the glyph the harness draws at its composer.
-	ComposerGlyph() string
-	// Composer returns the composer line's content after the glyph, and
-	// whether a composer was found at all.
-	Composer(lines []string) (content string, ok bool)
-	// ComposerPlaceholders are the measured texts an empty composer holds.
-	ComposerPlaceholders() []string
-	// ComposerRows returns every row of a composer holding text, the first
-	// without its glyph, or false when the composer's extent cannot be
-	// read off the screen.
-	ComposerRows(lines []string) (rows []string, ok bool)
-	// Busy returns the line proving the harness is mid-turn.
-	Busy(lines []string) (evidence string, ok bool)
-}
-
-// HookReviewScreens is implemented by a ScreenProfile whose harness walks
-// its hook review through screens past the first dialog - lists and tables
-// whose highlighted row carries the composer glyph (codex-cli 0.156.1 and
-// 0.162.1). Such a screen is not a composer holding a draft, whatever
-// ClassifyComposer reads off it; the startup state leaves it to Jev.
-type HookReviewScreens interface {
-	// InHookReview reports whether screen is one of those lists or tables.
-	InHookReview(screen string) bool
-}
-
-// BackgroundScreens is implemented by a ScreenProfile whose harness draws,
-// between turns, a count of work a turn started and left running - shells,
-// monitors - that will wake the agent again (Claude Code, measured
-// 2026-10-13). The composer under it is empty and takes a typed line; the
-// pane is still not idle in the sense the stale rule means.
-type BackgroundScreens interface {
-	// Background returns the drawn count proving such work is running.
-	Background(lines []string) (evidence string, ok bool)
-}
-
-// ReadSource is a `herdr agent read --source`.
-type ReadSource string
-
-const (
-	// ReadRecentUnwrapped is the agent's recent output with wrapped rows
-	// joined. While Herdr refuses it for a working agent drawn on the
-	// alternate screen, the runtime reads ReadVisible instead
-	// (herdr.Herdr.readAgent).
-	ReadRecentUnwrapped ReadSource = "recent-unwrapped"
-	// ReadVisible is the screen as it is drawn, rows wrapped at the pane
-	// width.
-	ReadVisible ReadSource = "visible"
-)
-
 // Capabilities are the optional parts of the contract. Every field must be
 // declared by every harness: the zero Cap is "undeclared", which the
 // contract suite (internal/harness/catalog) refuses, so a new field forces
 // every registered harness to answer it.
 type Capabilities struct {
-	// GracefulStop is a stop that lets the harness exit on its own. Without
-	// it a stop closes the pane.
-	GracefulStop Cap[GracefulStopper]
 	// Session is how the harness names a session, so a stopped Mate can be
 	// resumed. Without it every start is a fresh session, and says why.
 	Session Cap[SessionIdentity]
@@ -198,8 +115,8 @@ type Capabilities struct {
 	// tasks 08 and 37). Without them the harness cannot run a Mate; a Crew
 	// needs none.
 	Hooks Cap[HookInstaller]
-	// TurnEnd is evidence that a turn ended other than the composer, which
-	// can read empty mid-turn. Without it the composer is the only evidence.
+	// TurnEnd is evidence that a turn ended besides the host's word that the
+	// agent is between turns. Without it that word is the only evidence.
 	TurnEnd Cap[TurnEndEvidence]
 	// Transcript is the harness's transcript, read into turns, tool calls
 	// and usage. Without it the timeline records the agent as unobserved
@@ -226,26 +143,15 @@ type MCPConfigurer interface {
 	MCPConfig(servers []MCPServer) ([]byte, error)
 }
 
-// GracefulStopper is a harness's own way to exit.
-type GracefulStopper interface {
-	// ClearKeys are pressed, one call, before the line is typed: what
-	// empties a composer that may hold a draft, for a harness whose exit
-	// line is taken only on an empty one. Nil presses nothing.
-	ClearKeys() []string
-	// ExitPrompt is the line that, typed into the composer, ends the agent.
-	ExitPrompt() string
-}
-
 // SessionIdentity is how a harness names its sessions. One names it at
 // launch, another only once the first prompt opens it, so the core asks at
 // stop instead of knowing which (plan section 3.3).
 type SessionIdentity interface {
 	// AtStop names the session an agent launched in cwd at launched is in,
-	// read while it stops: the id the runtime reports for it (runtimeRef),
-	// else what the harness wrote on disk. Empty means the harness cannot
-	// say, and the caller keeps the id it recorded; a harness that names
-	// its session at launch always answers empty.
-	AtStop(cwd string, launched time.Time, runtimeRef string) string
+	// read from what the harness wrote on disk while it stops. Empty means
+	// the harness cannot say, and the caller keeps the id it recorded; a
+	// harness that names its session at launch always answers empty.
+	AtStop(cwd string, launched time.Time) string
 	// Resumable is nil when the session id can be resumed, or says why not,
 	// before anything is launched: a *NoSessionError when the harness
 	// looked and holds no record of it.
@@ -266,16 +172,6 @@ func (e *NoSessionError) Error() string { return e.Session + ": " + e.Missing }
 // HookInstaller is the hooks a Mate's launch installs. Launcher.Prepare
 // names their files; this is what the rest of the core asks about them.
 type HookInstaller interface {
-	// Own are the hooks a Mate launch in cwd wrote that the harness asks
-	// the operator to trust at startup. The startup settle trusts these and
-	// nothing else.
-	Own(binary, cwd string) []OwnHook
-	// ReviewOwn walks the harness's review of untrusted hooks, from the
-	// StartupScreenHooksReview dialog on screen back to the composer,
-	// trusting own and nothing else. A screen the walk does not expect is
-	// a *ScreenRefusal, with nothing further pressed. A harness that never
-	// asks the operator to trust a hook refuses.
-	ReviewOwn(ctx context.Context, pane HookReviewPane, screen string, own []OwnHook) error
 	// DigestMaxBytes bounds the session-start digest the hook prints, to
 	// what the harness puts in context whole.
 	DigestMaxBytes() int
@@ -291,36 +187,7 @@ type HookInstaller interface {
 	BareSessionHook() bool
 }
 
-// OwnHook is one hook the settle may trust: mate wrote it, in this file,
-// with this command, for this event.
-type OwnHook struct {
-	Event   string
-	Source  string // the absolute path of the hooks.json that holds it
-	Command string
-}
-
-// HookReviewPane is the pane a hook review is walked in. Whoever settles the
-// startup owns it: which pane, read through which source, and how long a
-// key press is given to redraw.
-type HookReviewPane interface {
-	// Read re-reads the screen.
-	Read(ctx context.Context) (string, error)
-	// Press sends one key and waits for the harness to redraw.
-	Press(ctx context.Context, key string) error
-	// Wait pauses before a screen still being drawn is read again.
-	Wait(ctx context.Context) error
-}
-
-// ScreenRefusal is a screen walk stopping on a screen it did not expect,
-// before pressing anything into it.
-type ScreenRefusal struct {
-	Screen string
-	Reason string
-}
-
-func (e *ScreenRefusal) Error() string { return e.Reason }
-
-// TurnEndEvidence is what, besides the composer, shows that a turn of the
+// TurnEndEvidence is what, besides the host's word, shows that a turn of the
 // harness ended.
 type TurnEndEvidence interface {
 	// LogsAnswers is true when mate's own Stop hook logs the agent's answer
@@ -330,8 +197,8 @@ type TurnEndEvidence interface {
 	LogsAnswers() bool
 	// EndsInTranscript is true when the harness's transcript records the
 	// end of every turn. Once the agent's meta names that transcript,
-	// TranscriptTurnEnded is then the only rule: an empty composer is not
-	// the end of a turn.
+	// TranscriptTurnEnded is then the only rule: a host that is between
+	// turns is not the end of one.
 	EndsInTranscript() bool
 	// TranscriptTurnEnded reports whether the transcript records a turn
 	// that ended after after.
@@ -373,16 +240,6 @@ const (
 	// CapUnknown means not measured yet; Reason says what is missing.
 	CapUnknown = capability.Unknown
 )
-
-// ExitCommand is a GracefulStopper that types one line.
-type ExitCommand string
-
-// ClearKeys implements GracefulStopper: the line is typed as the composer
-// stands.
-func (ExitCommand) ClearKeys() []string { return nil }
-
-// ExitPrompt implements GracefulStopper.
-func (p ExitCommand) ExitPrompt() string { return string(p) }
 
 // QuotaRow is a QuotaProvider that names one row.
 type QuotaRow struct{ Provider, Lane string }

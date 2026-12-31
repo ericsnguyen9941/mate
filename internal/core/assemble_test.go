@@ -11,9 +11,9 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/autopilot"
 	"github.com/nguyenngocanh94/mate/internal/db"
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/process"
 	"github.com/nguyenngocanh94/mate/internal/query"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/timeline"
@@ -32,9 +32,9 @@ func TestWithCrewHealthLeavesUnobservedCrewsAlone(t *testing.T) {
 		},
 	}}}
 	observed := map[watch.CrewRef]watch.Health{
-		{Project: "shop", Crew: "k3"}: {AgentPresent: true, Composer: send.StateBusy, QuietFor: 3 * time.Second, Source: "host"},
+		{Project: "shop", Crew: "k3"}: {AgentPresent: true, Composer: deliver.Busy, QuietFor: 3 * time.Second, Source: "host"},
 		// A crew of another project with the same id must not leak across.
-		{Project: "blog", Crew: "k9"}: {AgentPresent: false, Composer: send.StateUnknown},
+		{Project: "blog", Crew: "k9"}: {AgentPresent: false, Composer: deliver.Unknown},
 	}
 
 	out := withCrewHealth(snap, observed)
@@ -48,12 +48,12 @@ func TestWithCrewHealthLeavesUnobservedCrewsAlone(t *testing.T) {
 }
 
 func TestComposerDTOCarriesEveryMeasuredState(t *testing.T) {
-	for state, want := range map[send.ComposerState]query.CrewComposer{
-		send.StateEmpty:                     query.ComposerEmpty,
-		send.StatePending:                   query.ComposerPending,
-		send.StateBusy:                      query.ComposerBusy,
-		send.StateUnknown:                   query.ComposerUnknown,
-		send.ComposerState("something new"): query.ComposerUnknown,
+	for state, want := range map[deliver.Activity]query.CrewComposer{
+		deliver.Idle:                      query.ComposerEmpty,
+		deliver.Draft:                     query.ComposerPending,
+		deliver.Busy:                      query.ComposerBusy,
+		deliver.Unknown:                   query.ComposerUnknown,
+		deliver.Activity("something new"): query.ComposerUnknown,
 	} {
 		if got := composerDTO(state); got != want {
 			t.Fatalf("composerDTO(%q) = %q, want %q", state, got, want)

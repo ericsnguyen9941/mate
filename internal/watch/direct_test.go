@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/nguyenngocanh94/mate/internal/crewstate"
-	"github.com/nguyenngocanh94/mate/internal/send"
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/watch"
 )
 
@@ -95,12 +95,12 @@ func TestWatchReadsADirectCrewsHealthFromItsHost(t *testing.T) {
 	f.poll()
 	for _, tt := range []struct {
 		kind crewstate.HealthKind
-		want send.ComposerState
+		want deliver.Activity
 	}{
-		{crewstate.HealthBusy, send.StateBusy},
-		{crewstate.HealthIdle, send.StateEmpty},
-		{crewstate.HealthNeeds, send.StateUnknown},
-		{crewstate.HealthUnrecognised, send.StateUnknown},
+		{crewstate.HealthBusy, deliver.Busy},
+		{crewstate.HealthIdle, deliver.Idle},
+		{crewstate.HealthNeeds, deliver.Unknown},
+		{crewstate.HealthUnrecognised, deliver.Unknown},
 	} {
 		f.clock.advance(5 * time.Second)
 		f.is(tt.kind, "x")
@@ -124,7 +124,7 @@ func TestWatchOpensRuntimeLostForADeadHostAndResolvesItWhenOneAnswers(t *testing
 	f.after(5 * time.Second)
 	f.assertIncidents("d1 runtime_lost open")
 	f.lastText("host of crew d1 is gone", "pid 100")
-	if h, ok := f.health("d1"); !ok || h.AgentPresent || h.Composer != send.StateUnknown {
+	if h, ok := f.health("d1"); !ok || h.AgentPresent || h.Composer != deliver.Unknown {
 		t.Errorf("health = %+v (ok=%v), want the agent gone", h, ok)
 	}
 	f.after(5 * time.Second)

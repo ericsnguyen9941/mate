@@ -50,7 +50,7 @@ const (
 )
 
 // Deps are the watcher's collaborators; every one is a seam, so a test never
-// reaches GitHub, a real remote or a real Herdr.
+// reaches GitHub, a real remote or a real agent.
 type Deps struct {
 	WS     Workspace
 	GH     github.Client

@@ -86,7 +86,7 @@ func fakeNodeMain(dir string, args []string) int {
 		return testCLI().mainRun(args, os.Stdout, os.Stderr)
 	}
 	s := nodeServer{
-		deps: func(*store.Workspace, io.Writer) spawn.Deps { return fakeNodeDeps(dir) },
+		deps: func() spawn.Deps { return fakeNodeDeps(dir) },
 		startCore: func(*store.Workspace) error {
 			if exists(filepath.Join(dir, "no-core")) {
 				return errors.New("no core today")

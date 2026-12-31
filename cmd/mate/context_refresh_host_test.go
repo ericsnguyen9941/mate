@@ -11,7 +11,6 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 	"github.com/nguyenngocanh94/mate/internal/matehost"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
@@ -27,7 +26,6 @@ func TestContextRefreshKeepsTheMatesHost(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	rt := deps.Runtime.(*runtime.Fake)
 	// playHosts plays `mate mate-agent host`: a host on the Mate's socket whose
 	// turns run a stand-in claude that answers every message.
 	notes := make(chan string, 4)
@@ -86,9 +84,6 @@ func TestContextRefreshKeepsTheMatesHost(t *testing.T) {
 	changed, err := contextRefresh(ctx, w, deps, "shop", false)
 	if err != nil || !changed {
 		t.Fatalf("refresh: %v %v", changed, err)
-	}
-	if len(rt.Calls) != 0 {
-		t.Fatalf("Herdr was asked %q, want it left alone", rt.Calls)
 	}
 	meta, err := w.ReadMateMeta("shop")
 	if err != nil {

@@ -9,10 +9,10 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
 	"github.com/nguyenngocanh94/mate/internal/db"
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/matehost"
 	"github.com/nguyenngocanh94/mate/internal/memory"
 	"github.com/nguyenngocanh94/mate/internal/query"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
@@ -69,7 +69,7 @@ func TestConsoleRestartMateStopsThenStartsTheSameProject(t *testing.T) {
 	if len(lines) != 1 || lines[0].Source != store.SourceApp || lines[0].Target != store.TargetMate || lines[0].Text != memory.StowLine {
 		t.Fatalf("sent.log after the restart = %+v, want exactly the stow line to the Mate", lines)
 	}
-	if got := old.Lines(); len(got) != 1 || got[0] != send.Marker+memory.StowLine {
+	if got := old.Lines(); len(got) != 1 || got[0] != deliver.Marker+memory.StowLine {
 		t.Fatalf("delivered to the old host = %q, want the marked stow line only", got)
 	}
 	if f.host() == old || len(f.host().Lines()) != 0 {

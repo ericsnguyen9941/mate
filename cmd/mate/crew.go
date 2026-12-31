@@ -138,7 +138,7 @@ func (c cli) cmdCrewSpawn(args []string, stdin io.Reader, stdout, stderr io.Writ
 	if err := laneGuard(w, req); err != nil {
 		return err
 	}
-	res, err := spawn.SpawnCrew(context.Background(), w, liveDeps(w, stderr), req)
+	res, err := spawn.SpawnCrew(context.Background(), w, baseDeps(), req)
 	if errors.Is(err, spawn.ErrRepoRefused) {
 		// Which repo a crew works in is the caller's argument to get right,
 		// so it exits 2 like any other bad argument.
@@ -155,7 +155,7 @@ func (c cli) cmdCrewSpawn(args []string, stdin io.Reader, stdout, stderr io.Writ
 // warnings on stderr, the three lines the manual tells the Mate to keep on
 // stdout, and, in auto mode, the line telling it to end its turn now
 // (auto_turn.go). Kept apart from flag parsing so a test can drive it with
-// a result from a fake-runtime spawn.
+// a result of its own.
 func writeCrewSpawnReport(stdout, stderr io.Writer, w *store.Workspace, res spawn.CrewResult) {
 	if res.StaleMeta {
 		fmt.Fprintf(stderr, "note: crew %s had a recorded agent that no longer runs; the stale record was replaced\n", res.Crew)
@@ -329,7 +329,7 @@ func (c cli) cmdCrewStop(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	project, crew := fs.Arg(0), fs.Arg(1)
-	res, err := spawn.StopCrew(context.Background(), w, liveDeps(w, stderr), project, crew, *discardFlag)
+	res, err := spawn.StopCrew(context.Background(), w, baseDeps(), project, crew, *discardFlag)
 	if err != nil {
 		// Including ErrUnlandedWork, which is now a refusal that changed
 		// nothing: there is no outcome to report, only the reason.
@@ -368,7 +368,7 @@ func cmdCrewRelaunch(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	project, crew := fs.Arg(0), fs.Arg(1)
-	res, err := spawn.RelaunchCrew(context.Background(), w, liveDeps(w, stderr), project, crew, *noteFlag)
+	res, err := spawn.RelaunchCrew(context.Background(), w, baseDeps(), project, crew, *noteFlag)
 	if err != nil {
 		return err
 	}

@@ -154,7 +154,7 @@ func (c cli) cmdProjectRemove(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return projectRemove(context.Background(), w, liveDeps(w, stderr), name, c.caller(), stdout, stderr)
+	return projectRemove(context.Background(), w, baseDeps(), name, c.caller(), stdout, stderr)
 }
 
 // projectRemove is cmdProjectRemove's core, over any deps, for tests.

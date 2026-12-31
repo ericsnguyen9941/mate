@@ -17,7 +17,7 @@ import (
 // Project leaves workspace.yaml, and its files stay.
 func TestConsoleRemoveProjectStopsAgentsThenUnregisters(t *testing.T) {
 	t.Parallel()
-	w, deps, _, _ := directCrew(t)
+	w, deps, _ := directCrew(t)
 	worktree := w.WorktreeDir("shop", "k3")
 	commitInCrew(t, w, "work.go", "work")
 	remove := func() (string, error) {

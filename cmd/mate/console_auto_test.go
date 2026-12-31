@@ -10,9 +10,9 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/autopilot"
 	"github.com/nguyenngocanh94/mate/internal/core"
 	"github.com/nguyenngocanh94/mate/internal/db"
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/outbox"
 	"github.com/nguyenngocanh94/mate/internal/query"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/spawn/crewtest"
 	"github.com/nguyenngocanh94/mate/internal/store"
@@ -50,7 +50,7 @@ func TestConsolePilotDigestsToAStartedMate(t *testing.T) {
 		t.Fatalf("Tick: %v", err)
 	}
 
-	if lines := playedMate(deps).Lines(); len(lines) != 1 || !strings.HasPrefix(lines[0], send.Marker+"digest: 1 item(s)") {
+	if lines := playedMate(deps).Lines(); len(lines) != 1 || !strings.HasPrefix(lines[0], deliver.Marker+"digest: 1 item(s)") {
 		t.Fatalf("delivered %q to %s, want one marked digest", lines, res.Agent)
 	}
 
@@ -87,7 +87,7 @@ func (noSleep) Sleep(ctx context.Context, _ time.Duration) error { return ctx.Er
 // through it, spin.
 func engineFixture(t *testing.T) (*store.Workspace, spawn.Deps, watch.CrewRef) {
 	t.Helper()
-	w, deps, _, _ := directCrew(t)
+	w, deps, _ := directCrew(t)
 	deps.Sleep = nil
 	return w, deps, watch.CrewRef{Project: "shop", Crew: "k3"}
 }

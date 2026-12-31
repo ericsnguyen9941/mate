@@ -45,7 +45,7 @@ func (Claude) Kind() harness.Kind { return KindClaude }
 func (Claude) Info() harness.Info {
 	return harness.Info{
 		Name:            "Claude Code",
-		RuntimeKind:     string(KindClaude),
+		Program:         string(KindClaude),
 		ConfigDir:       ".claude",
 		InstructionFile: "CLAUDE.md",
 		EnvKeys:         []string{ClaudeConfigDirEnv},
@@ -73,21 +73,9 @@ var adapterNotes string
 // Launcher implements Profile.
 func (c Claude) Launcher() harness.Launcher { return c }
 
-// Screen implements Profile.
-func (Claude) Screen() harness.ScreenProfile { return claudeScreen{} }
-
 // Capabilities implements Profile.
 func (c Claude) Capabilities() harness.Capabilities {
 	return harness.Capabilities{
-		GracefulStop: harness.Cap[harness.GracefulStopper]{
-			Status: harness.CapVerified,
-			Impl:   harness.ExitCommand("/exit"),
-			Evidence: harness.Evidence{
-				Version:  "claude-code 2.1.251",
-				Measured: "mate v1 G1, carried into this repo 2026-09-17",
-				Proof:    "`herdr agent prompt <name> \"/exit\"` ended the agent; herdr.Herdr.StopAgent sends it",
-			},
-		},
 		Session: harness.Cap[harness.SessionIdentity]{
 			Status: harness.CapVerified,
 			Impl:   claudeSessions{},
@@ -166,7 +154,7 @@ func (claudeMCP) MCPConfig(servers []harness.MCPServer) ([]byte, error) { return
 type claudeSessions struct{}
 
 // AtStop implements SessionIdentity.
-func (claudeSessions) AtStop(string, time.Time, string) string { return "" }
+func (claudeSessions) AtStop(string, time.Time) string { return "" }
 
 // Resumable implements SessionIdentity. Claude keeps every session it
 // named; nothing is checked before --resume.
@@ -176,15 +164,6 @@ func (claudeSessions) Resumable(string) error { return nil }
 // file (ClaudeSettings), which Claude never asks the operator to trust.
 type claudeHooks struct{}
 
-// Own implements HookInstaller.
-func (claudeHooks) Own(string, string) []harness.OwnHook { return nil }
-
-// ReviewOwn implements HookInstaller. Claude has no hook review.
-func (claudeHooks) ReviewOwn(context.Context, harness.HookReviewPane, string, []harness.OwnHook) error {
-	return observability.NewError(observability.CodeUsage, "claude asks no one to review its hooks; there is no review to walk")
-}
-
-// DigestMaxBytes implements HookInstaller.
 // Repoint implements HookInstaller.
 func (claudeHooks) Repoint(binary, cwd string, exists func(string) bool) (bool, error) {
 	path := ClaudeSettingsPath(cwd)
@@ -202,6 +181,7 @@ func (claudeHooks) Repoint(binary, cwd string, exists func(string) bool) (bool, 
 	return true, os.WriteFile(path, out, 0o644)
 }
 
+// DigestMaxBytes implements HookInstaller.
 func (claudeHooks) DigestMaxBytes() int { return ClaudeSessionHookMaxBytes }
 
 // BareSessionHook implements HookInstaller: every Claude Mate's settings
@@ -519,8 +499,7 @@ func (c Claude) Build(_ context.Context, spec harness.AgentSpec) (harness.Launch
 		"the bypass is unconditional: there is no config key or CLI flag to opt out, a deliberate choice consistent with unattended Crew/Mate operation",
 	}
 	out := harness.LaunchPlan{
-		RuntimeKind:     c.Info().RuntimeKind,
-		Screen:          c.Screen(),
+		Program:         c.Info().Program,
 		Cwd:             cwd,
 		Env:             envInput,
 		ContextFiles:    []harness.GeneratedFile{{Path: path, Role: "canonical_context"}},

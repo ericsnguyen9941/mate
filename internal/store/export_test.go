@@ -5,7 +5,6 @@ package store
 // does not export them (CON-243). Each line only forwards.
 
 func (p Paths) CrewStopLock(project, crew string) string { return p.crewStopLock(project, crew) }
-func (p Paths) JevLog() string                           { return p.jevLog() }
 func (p Paths) MigrateLockFile() string                  { return p.migrateLockFile() }
 func (p Paths) TUILockFile() string                      { return p.tuiLockFile() }
 

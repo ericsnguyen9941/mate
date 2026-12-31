@@ -12,9 +12,8 @@ import (
 	"time"
 
 	"github.com/nguyenngocanh94/mate/internal/crewhost"
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/spawn/crewtest"
 	"github.com/nguyenngocanh94/mate/internal/store"
@@ -39,28 +38,19 @@ func TestReportsOfADirectCrewNameItsHostAndNoPane(t *testing.T) {
 	}
 }
 
-// directCrew is crew k3 of project shop, running without a terminal beside a
-// Herdr that must not be asked about it.
-func directCrew(t *testing.T) (*store.Workspace, spawn.Deps, *crewtest.Hosts, *runtime.Fake) {
+// directCrew is crew k3 of project shop, on a host that plays its agent.
+func directCrew(t *testing.T) (*store.Workspace, spawn.Deps, *crewtest.Hosts) {
 	t.Helper()
 	w := crewtest.Workspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeSpawnDeps(t, rt)
+	deps := fakeSpawnDeps(t)
 	hosts := crewtest.Play(t, &deps, claude.KindClaude)
 	crewtest.Spawn(t, w, deps, "shop", "k3", claude.KindClaude)
-	return w, deps, hosts, rt
-}
-
-func noHerdrCalls(t *testing.T, rt *runtime.Fake) {
-	t.Helper()
-	if len(rt.Calls) != 0 {
-		t.Errorf("Herdr was asked: %q", rt.Calls)
-	}
+	return w, deps, hosts
 }
 
 func TestSendAndBriefAppendReachABusyDirectCrew(t *testing.T) {
 	t.Parallel()
-	w, deps, hosts, rt := directCrew(t)
+	w, deps, hosts := directCrew(t)
 	crewtest.Say(t, w.CrewDir("shop", "k3"), "work on", crewhost.StatusWorking)
 	said, err := sendToCrew(context.Background(), w, "shop", "k3", "use blue", store.SourceMate, true)
 	if err != nil || said.Delivery != crewhost.Took {
@@ -74,7 +64,7 @@ func TestSendAndBriefAppendReachABusyDirectCrew(t *testing.T) {
 	if err != nil || !res.Appended || res.Said.Delivery != crewhost.Took {
 		t.Fatalf("brief append = %+v, %v", res, err)
 	}
-	if told := hosts.Told(); told[len(told)-2] != send.Marker+"use blue" || told[len(told)-1] != res.Line {
+	if told := hosts.Told(); told[len(told)-2] != deliver.Marker+"use blue" || told[len(told)-1] != res.Line {
 		t.Errorf("told = %q, want the marked line and %q", told, res.Line)
 	}
 	// The words are the last of the captain's, in the app's own copy of the
@@ -94,7 +84,6 @@ func TestSendAndBriefAppendReachABusyDirectCrew(t *testing.T) {
 			t.Errorf("sent.log entry = %+v, want mate -> crew:k3", e)
 		}
 	}
-	noHerdrCalls(t, rt)
 
 	hosts.Kill(w.CrewDir("shop", "k3"))
 	before, err := os.ReadFile(w.CrewBrief("shop", "k3"))
@@ -111,7 +100,7 @@ func TestSendAndBriefAppendReachABusyDirectCrew(t *testing.T) {
 
 func TestStateAndPeekOfADirectCrew(t *testing.T) {
 	t.Parallel()
-	w, deps, hosts, rt := directCrew(t)
+	w, deps, hosts := directCrew(t)
 	dir := w.CrewDir("shop", "k3")
 	line := func() string {
 		t.Helper()
@@ -165,7 +154,6 @@ func TestStateAndPeekOfADirectCrew(t *testing.T) {
 	if got := peek(); !strings.HasPrefix(got, "agent absent; its last lines:\n") || !strings.Contains(got, "> work on") || !strings.HasSuffix(got, "last status:\nneeds-decision: pick a db\nworking: on it\n") {
 		t.Errorf("peek of a dead host = %q", got)
 	}
-	noHerdrCalls(t, rt)
 }
 
 // screenLog is what a follow view wrote, safe to read while it writes.
@@ -197,7 +185,7 @@ func (s *screenLog) await(t *testing.T, want string) {
 
 func TestFollowShowsADirectCrewAsItWorksUntilItIsClosed(t *testing.T) {
 	t.Parallel()
-	w, deps, hosts, rt := directCrew(t)
+	w, deps, hosts := directCrew(t)
 	dir := w.CrewDir("shop", "k3")
 	crewtest.AwaitStatus(t, dir, crewhost.StatusIdle)
 	var view screenLog
@@ -231,7 +219,6 @@ func TestFollowShowsADirectCrewAsItWorksUntilItIsClosed(t *testing.T) {
 	if got := view.buf.String(); !strings.HasSuffix(got, "now: the crew is stopped\n") || strings.Count(got, "> work on\n") != 1 {
 		t.Errorf("view = %q", got)
 	}
-	noHerdrCalls(t, rt)
 }
 
 func TestFollowRefusesWhatItCannotShow(t *testing.T) {

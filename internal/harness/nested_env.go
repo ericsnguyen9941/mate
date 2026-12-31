@@ -7,11 +7,9 @@ package harness
 // never writes, while the same launch with these variables removed writes the
 // transcript before the hook runs.
 //
-// The Herdr server is long-lived and hands its environment to every pane it
-// creates, so whoever starts the server (often an agent, whose shell carries
-// these variables) would otherwise poison every Mate and Crew launched after
-// it. The runtime therefore strips them both from the spawned server's
-// environment and from each pane right before an agent starts.
+// Whoever starts a Mate or a Crew is often an agent, whose shell carries these
+// variables and would otherwise hand them on. A host is therefore started
+// without them, and so is the harness it runs.
 var NestedSessionEnv = []string{
 	"CLAUDECODE",
 	"CLAUDE_CODE_SESSION_ID",

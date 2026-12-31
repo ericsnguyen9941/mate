@@ -31,10 +31,10 @@ const (
 	// same reason MATE_STATUS is: a command can only know which of the three
 	// ran it from the environment it was given.
 	EnvCaller = "MATE_CALLER"
-	// EnvLive is the single opt-in that lets `TestLive*` proofs claim a real
-	// Herdr lab and real harnesses (AGENTS.md). The product reads it in one
+	// EnvLive is the single opt-in that lets `TestLive*` proofs run real
+	// harnesses (AGENTS.md). The product reads it in one
 	// place only: a process that carries it may not launch a harness, or
-	// hand a pane a harness home, outside the temp directory (each harness's
+	// hand an agent a harness home, outside the temp directory (each harness's
 	// Launcher refuses it), so a live run never writes trust or rollouts into
 	// the operator's own home.
 	EnvLive = "MATE_LIVE"

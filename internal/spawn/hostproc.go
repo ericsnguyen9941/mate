@@ -126,7 +126,7 @@ func rotateHostLog(path string, max int64) error {
 // hostEnv is the host's environment: this process's, less what named
 // another agent or a pane, plus the Mate's own (mateEnv). A host must not
 // take the console's caller, a Crew's identity when a Crew ran the start, or
-// the id of a Herdr pane it does not run in.
+// the id of a terminal pane it does not run in.
 func hostEnv(base []string, mate []harness.EnvVar) []string {
 	set := map[string]bool{}
 	for _, v := range mate {
@@ -177,9 +177,8 @@ func hostPath(path, home, xdgBin string) string {
 	return strings.Join(dirs, string(filepath.ListSeparator))
 }
 
-// refusedHostEnvKey is a variable the host is not given: every MATE_ one
-// (the Herdr server refuses them for its panes too), Herdr's per-pane
-// ones, and a parent Claude Code session's.
+// refusedHostEnvKey is a variable the host is not given: every MATE_ one,
+// the ones a Herdr pane sets for what runs in it, and a parent Claude Code session's.
 func refusedHostEnvKey(key string) bool {
 	switch {
 	case strings.HasPrefix(key, "MATE_"):

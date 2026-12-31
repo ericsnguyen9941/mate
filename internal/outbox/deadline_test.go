@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/outbox"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
@@ -65,7 +65,7 @@ func TestADeliveryThatOutrunsItsBoundIsARefusal(t *testing.T) {
 
 	f.host.Hang(false)
 	f.drain(s)
-	if lines := f.delivered(); len(lines) != 1 || lines[0] != send.Marker+resolveLine {
+	if lines := f.delivered(); len(lines) != 1 || lines[0] != deliver.Marker+resolveLine {
 		t.Fatalf("delivered %#v once the host answered, want the line once", lines)
 	}
 }

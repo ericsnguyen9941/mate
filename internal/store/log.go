@@ -159,13 +159,6 @@ func parseSent(line string) (SentEntry, bool) {
 	return SentEntry{Time: ts, Source: fields[1], Target: fields[2], Text: fields[3]}, true
 }
 
-// AppendJevLog appends one line to `.mate/jev.log` under the same exclusive
-// lock as the other logs. The line is the chain's (internal/screen/chain
-// LogLine); newlines in it become spaces.
-func (w *Workspace) AppendJevLog(line string) error {
-	return w.appendLine(w.jevLog(), oneLine(line))
-}
-
 type rawLine struct {
 	offset int64
 	text   string

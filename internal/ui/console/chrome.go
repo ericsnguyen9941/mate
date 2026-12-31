@@ -307,10 +307,9 @@ func (m Model) crewByID(id string) (query.CrewNode, bool) {
 }
 
 // daemonFooterMsg is the auto daemon's standing refusal line, taken verbatim
-// from the notice the daemon recorded: internal/send already names which
-// composer state it observed and quotes the screen it read that from, and a
-// reader deciding whether to take the Mate's composer back needs that
-// observation rather than a reworded summary of it.
+// from the notice the daemon recorded: it already says what the Mate does,
+// and a reader deciding whether to take the chat back needs that rather than a
+// reworded summary of it.
 //
 // The newest notice wins when more than one Project has one, and its Project
 // is named, because the reader is looking at one Project's rows and the line

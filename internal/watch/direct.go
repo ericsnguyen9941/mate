@@ -11,7 +11,7 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/box"
 	"github.com/nguyenngocanh94/mate/internal/crewstate"
-	"github.com/nguyenngocanh94/mate/internal/send"
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
@@ -120,7 +120,7 @@ func (w *Watcher) pollDirect(ref CrewRef, obs *observation, a *hostAnswer, statu
 			fmt.Sprintf("the host of crew %s is gone (pid %s)", ref.Crew, a.meta[store.MetaCrewPID])); err != nil {
 			return err
 		}
-		results[ref] = Health{Composer: send.StateUnknown, QuietFor: now.Sub(obs.changedAt), ObservedAt: now}
+		results[ref] = Health{Composer: deliver.Unknown, QuietFor: now.Sub(obs.changedAt), ObservedAt: now}
 		return nil
 	}
 	if err := w.resolveIncident(ref, box.IncidentRuntimeLost, now, open,
@@ -128,12 +128,12 @@ func (w *Watcher) pollDirect(ref CrewRef, obs *observation, a *hostAnswer, statu
 		return err
 	}
 
-	composer, movedAt := send.StateUnknown, s.LastLineAt
+	composer, movedAt := deliver.Unknown, s.LastLineAt
 	switch s.Health.Kind {
 	case crewstate.HealthBusy:
-		composer = send.StateBusy
+		composer = deliver.Busy
 	case crewstate.HealthIdle:
-		composer, movedAt = send.StateEmpty, s.Since
+		composer, movedAt = deliver.Idle, s.Since
 	case crewstate.HealthNeeds:
 		movedAt = s.Since
 	}

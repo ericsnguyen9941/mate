@@ -7,11 +7,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/matehost"
 	"github.com/nguyenngocanh94/mate/internal/memory"
-	"github.com/nguyenngocanh94/mate/internal/screen"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
@@ -113,10 +112,10 @@ func (s *Sender) Stow(ctx context.Context, project string, opts StowOptions) (St
 	if err != nil {
 		return done(StowResult{Reason: "its host did not answer (" + oneLine(err) + ")"})
 	}
-	switch before.Composer {
-	case send.StatePending:
+	switch before.Activity {
+	case deliver.Draft:
 		return done(StowResult{Held: true, Pending: before.Draft, Reason: "the composer holds unsent text"})
-	case send.StateBusy:
+	case deliver.Busy:
 		if opts.RequireEmpty {
 			return done(StowResult{Reason: "the Mate is mid-turn"})
 		}
@@ -219,7 +218,7 @@ func (s *Sender) Stow(ctx context.Context, project string, opts StowOptions) (St
 		switch {
 		case err != nil:
 			empties = 0
-		case c.Composer == send.StateBusy:
+		case c.Activity == deliver.Busy:
 			sawBusy, empties = true, 0
 		case !opts.RequireCompletion && empty(c) && (sawBusy || since >= quietPolls || s.deps.now().Sub(item.SentAt) >= stowQuiet):
 			empties++
@@ -251,23 +250,22 @@ func Span(d time.Duration) string {
 }
 
 // empty is a composer the stow may count toward its receipt.
-func empty(obs screen.Observation) bool { return obs.Composer == send.StateEmpty }
+func empty(st deliver.State) bool { return st.Activity == deliver.Idle }
 
 // composer is the Mate's composer as its host states it: the captain's draft,
 // a turn in flight or a captain message queued behind one, else empty.
-func composer(ctx context.Context, host matehost.Client) (screen.Observation, error) {
+func composer(ctx context.Context, host matehost.Client) (deliver.State, error) {
 	st, err := host.State(ctx)
 	if err != nil {
-		return screen.Observation{Composer: send.StateUnknown, Deterministic: send.StateUnknown}, err
+		return deliver.State{Activity: deliver.Unknown}, err
 	}
-	state := send.StateEmpty
 	switch {
 	case st.Draft != "":
-		state = send.StatePending
+		return deliver.State{Activity: deliver.Draft, Draft: st.Draft}, nil
 	case st.Busy || st.Queued > 0:
-		state = send.StateBusy
+		return deliver.State{Activity: deliver.Busy}, nil
 	}
-	return screen.Observation{Composer: state, Deterministic: state, Draft: st.Draft}, nil
+	return deliver.State{Activity: deliver.Idle}, nil
 }
 
 // answeredAfter reports whether sent.log has a line from the Mate after

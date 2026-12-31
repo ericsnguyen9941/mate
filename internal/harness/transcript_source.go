@@ -49,9 +49,8 @@ type TranscriptLocateRequest struct {
 	SessionID string
 	// LaunchedAt is when the agent was launched; zero when unknown.
 	LaunchedAt time.Time
-	// RuntimeSession asks the runtime for the session id it records for the
-	// agent (Herdr's agent_session), "" when it does not say. It is nil when
-	// there is no runtime record to ask. A harness that never uses it is
+	// RuntimeSession asks the agent's host for the session its agent has
+	// open, "" when it does not say. It is nil when there is no host to ask. A harness that never uses it is
 	// never charged the call.
 	RuntimeSession func() string
 	// Root is where the harness keeps its transcripts, overriding its own

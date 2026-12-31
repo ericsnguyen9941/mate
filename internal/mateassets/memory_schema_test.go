@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/memory"
-	"github.com/nguyenngocanh94/mate/internal/send"
 )
 
 // The memory shape has one source of truth, internal/memory. These tests
@@ -170,10 +170,10 @@ func TestWriteSeedsMemoryAndBacklogWithTheirSections(t *testing.T) {
 // memory check.
 func TestStowSkillQuotesTheStowLine(t *testing.T) {
 	text := skillText(t, stowSkill)
-	if !strings.Contains(text, send.Marker+memory.StowLine+"\n") {
-		t.Errorf("the stow skill does not quote the stow line %q", send.Marker+memory.StowLine)
+	if !strings.Contains(text, deliver.Marker+memory.StowLine+"\n") {
+		t.Errorf("the stow skill does not quote the stow line %q", deliver.Marker+memory.StowLine)
 	}
-	if !strings.Contains(renderedManual(t), "`"+send.Marker+"stow:`") {
+	if !strings.Contains(renderedManual(t), "`"+deliver.Marker+"stow:`") {
 		t.Error("the manual's skill list does not name the stow: line")
 	}
 	example := markdownBlock(t, "stow skill", text)

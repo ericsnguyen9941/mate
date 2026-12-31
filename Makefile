@@ -22,7 +22,7 @@ build:
 	$(GO) build -ldflags "$(LDFLAGS)" -o $(BIN) ./cmd/mate
 
 # gotestreport prints every skip and fails on any skip not declared in
-# scripts/gotestreport/expected-skips.txt. Live Herdr/harness tests run
+# scripts/gotestreport/expected-skips.txt. Live harness tests run
 # only with MATE_LIVE=1.
 test:
 	set -o pipefail; $(GO) test -json ./... | $(GO) run ./scripts/gotestreport

@@ -15,7 +15,6 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/matehost"
 	"github.com/nguyenngocanh94/mate/internal/notice"
 	"github.com/nguyenngocanh94/mate/internal/query"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
@@ -173,12 +172,10 @@ func writeEnv(t *testing.T, ws *store.Workspace, text string) {
 	}
 }
 
-// The notice explanation of a Mate reads its host's last turns, and asks Herdr
-// nothing (CON-225).
+// The notice explanation of a Mate reads its host's last turns (CON-225).
 func TestConsoleNoticeReadsTheMatesHost(t *testing.T) {
 	t.Parallel()
 	w, deps := consoleFixture(t, "shop")
-	rt := deps.Runtime.(*runtime.Fake)
 	history := matehost.HistoryPath(w.MateDir("shop"))
 	if err := os.MkdirAll(filepath.Dir(history), 0o755); err != nil {
 		t.Fatal(err)
@@ -202,8 +199,5 @@ func TestConsoleNoticeReadsTheMatesHost(t *testing.T) {
 	text, err := engineNoticeAction(t, w, deps, classifier)(context.Background(), coreapi.ActionRequest{Action: coreapi.ActionNotice, Target: "shop", TargetKind: "mate"})
 	if err != nil || !strings.Contains(text, "quota exhausted") {
 		t.Fatalf("result %q, %v", text, err)
-	}
-	if len(rt.Calls) != 0 {
-		t.Fatalf("Herdr was asked: %q", rt.Calls)
 	}
 }

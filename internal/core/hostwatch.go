@@ -394,8 +394,7 @@ func (e *Engine) notifyGivenUp(ctx context.Context, msg notifications.Message) {
 }
 
 // withHostWatch puts what the watch says about each Mate into a snapshot:
-// on the Mate's row as its error, and on the status line beside the
-// observer's word about Herdr.
+// on the Mate's row as its error, and on the status line.
 func withHostWatch(snap query.Snapshot, notices map[string]string) query.Snapshot {
 	if len(notices) == 0 {
 		return snap

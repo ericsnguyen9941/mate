@@ -12,8 +12,8 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/box"
 	"github.com/nguyenngocanh94/mate/internal/crewstate"
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/loopstat"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
@@ -319,7 +319,7 @@ type observation struct {
 	changedAt time.Time
 	// composer is what the agent did when it was last asked, and
 	// composerSince when that last changed.
-	composer      send.ComposerState
+	composer      deliver.Activity
 	composerSince time.Time
 	// silentFor is how long the crew's host has run and given no round an
 	// answer, and silentAt the last round if that was one of them

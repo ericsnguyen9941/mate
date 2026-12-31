@@ -19,7 +19,7 @@ import (
 
 func TestBriefRevisionTellsTheCrewToRereadTheTask(t *testing.T) {
 	t.Parallel()
-	w, deps, hosts, _ := directCrew(t)
+	w, deps, hosts := directCrew(t)
 	for _, captainWords := range []string{"", "Only show reachable states."} {
 		before, _ := os.ReadFile(w.CrewBrief("shop", "k3"))
 		task, _ := brief.ExtractTask(string(before))

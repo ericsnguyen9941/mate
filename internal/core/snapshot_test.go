@@ -14,9 +14,9 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/autopilot"
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/query"
 	"github.com/nguyenngocanh94/mate/internal/recovery"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/timeline"
 	"github.com/nguyenngocanh94/mate/internal/watch"
@@ -440,7 +440,7 @@ func TestSnapshotWithTheConsolesKeysIsWhatTheConsoleLoadedBefore(t *testing.T) {
 
 	rec := &recorder{}
 	watcher := &fakeWatcher{fakeLoop: fakeLoop{name: "watcher", rec: rec},
-		health: map[watch.CrewRef]watch.Health{{Project: "shop", Crew: "k3"}: {AgentPresent: true, Composer: send.StateBusy}}}
+		health: map[watch.CrewRef]watch.Health{{Project: "shop", Crew: "k3"}: {AgentPresent: true, Composer: deliver.Busy}}}
 	pilot := &fakePilot{fakeLoop: fakeLoop{name: "pilot", rec: rec},
 		status: map[string]autopilot.Status{"shop": {Sends: 2, Notice: "not delivered"}}}
 	ingest := staleIngester(t)

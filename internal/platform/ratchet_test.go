@@ -55,14 +55,6 @@ var platformAdapters = []platformEntry{
 		file: "internal/matehost/input.go", uses: []string{`import "golang.org/x/sys/unix"`},
 		reason: "reads the terminal's keys with poll(2)",
 	},
-	{
-		file: "internal/runtime/herdr/herdr.go", uses: []string{"Setsid"},
-		reason: "starts the Herdr server in a session of its own; the command is built, and its attributes tested, apart from its start, which platform.StartNewSession does in one call",
-	},
-	{
-		file: "internal/runtime/herdr/herdr_session_stream.go", uses: []string{`import "github.com/creack/pty"`, `import "golang.org/x/sys/unix"`, "syscall.Kill"},
-		reason: "runs a Herdr session stream on a pseudo-terminal and polls it; its syscall.Kill on the stream's process group could be platform.SignalGroup, debt left in a file CON-184 does not touch (CON-190 moved it here)",
-	},
 }
 
 const ratchetFile = "internal/platform/ratchet_test.go"
@@ -163,7 +155,7 @@ func f(cmd *exec.Cmd, fd int) {
 import (
 	. "syscall"
 
-	"github.com/nguyenngocanh94/mate/internal/runtime"
+	"github.com/nguyenngocanh94/mate/internal/notruntime/runtime"
 )
 
 var _, _ = runtime.GOOS, Kill

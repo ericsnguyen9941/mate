@@ -30,7 +30,6 @@ type RelaunchResult struct {
 	Model   string
 	Effort  harness.Effort
 	Agent   string
-	paneFields
 	// Node, PID and Omitted are as in CrewResult.
 	Node string
 	// Note is a problem that did not stop the start.

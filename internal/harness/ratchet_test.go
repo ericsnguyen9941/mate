@@ -535,7 +535,7 @@ var (
 	_ harness.Kind = cc.KindClaude
 	_              = codexlab.Home
 	_              = catalog.Default
-	_              = harnesstest.ReadingVisible
+	_              = harnesstest.RequireLive
 )
 `
 	path := filepath.Join(root, "x.go")

@@ -22,8 +22,7 @@ import (
 // hole M5 exists to close.
 //
 // The composer word is crewstate.Composer, the spelling the console and
-// `mate state` already share, so this package needs neither internal/send
-// nor the runtime port it pulls in.
+// `mate state` already share, so this package needs no other for it.
 type HealthReading struct {
 	Project      string
 	Crew         string // empty for the Mate

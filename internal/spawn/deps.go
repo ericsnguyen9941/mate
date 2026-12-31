@@ -13,8 +13,6 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/observability"
 	"github.com/nguyenngocanh94/mate/internal/process"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/screen"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/teardown"
 )
@@ -146,24 +144,12 @@ type Deps struct {
 	// NewSessionID mints the Claude session uuid; tests make it
 	// deterministic. Nil means uuid.NewString.
 	NewSessionID func() string
-
-	// Nothing in this package reads the fields below (pane_callers.go).
-
-	Runtime              runtime.Adapter
-	Observer             screen.Observer
-	Names                runtime.LiveNameRegistry
-	ConfigHome           string
-	StartupPromptTimeout time.Duration
-	StartTimeout         time.Duration
-	BriefDeliveryTimeout time.Duration
 }
 
 // LiveDeps is what the CLI uses: the harnesses the binary was built with, and
 // this machine's processes.
-func LiveDeps(harnesses harness.Registry, opts ...LiveOption) Deps {
-	deps := Deps{Harnesses: harnesses, Cleaner: teardown.Live()}
-	forPaneCallers(&deps, opts)
-	return deps
+func LiveDeps(harnesses harness.Registry) Deps {
+	return Deps{Harnesses: harnesses, Cleaner: teardown.Live()}
 }
 
 // Cleaner is what a crew stop asks to tear a worktree's resources down.

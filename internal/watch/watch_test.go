@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/nguyenngocanh94/mate/internal/crewstate"
-	"github.com/nguyenngocanh94/mate/internal/send"
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/watch"
 )
@@ -246,13 +246,13 @@ func TestPollCountsHowLongTheComposerHasBeenBusy(t *testing.T) {
 	f.crewIs("k3", crewstate.HealthBusy, "a turn runs")
 	f.poll()
 	h, ok := f.health("k3")
-	if !ok || h.Composer != send.StateBusy || h.QuietFor != 0 || h.ComposerFor != 5*time.Second {
+	if !ok || h.Composer != deliver.Busy || h.QuietFor != 0 || h.ComposerFor != 5*time.Second {
 		t.Fatalf("health = %+v (%v), want busy for 5s and quiet for none", h, ok)
 	}
 	f.clock.advance(5 * time.Second)
 	f.crewIs("k3", crewstate.HealthIdle, "its last turn ended")
 	f.poll()
-	if h, _ := f.health("k3"); h.Composer != send.StateEmpty || h.ComposerFor != 0 {
+	if h, _ := f.health("k3"); h.Composer != deliver.Idle || h.ComposerFor != 0 {
 		t.Fatalf("after going idle: %+v, want ComposerFor reset", h)
 	}
 }

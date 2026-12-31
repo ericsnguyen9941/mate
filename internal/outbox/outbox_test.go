@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/harness/catalog"
 	"github.com/nguyenngocanh94/mate/internal/matehost"
 	"github.com/nguyenngocanh94/mate/internal/matehost/matehosttest"
 	"github.com/nguyenngocanh94/mate/internal/outbox"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
@@ -198,7 +198,7 @@ func TestABusyMateGetsTheLineOnceItsTurnEnds(t *testing.T) {
 	}
 
 	lines := f.delivered()
-	if len(lines) != 1 || lines[0] != send.Marker+resolveLine {
+	if len(lines) != 1 || lines[0] != deliver.Marker+resolveLine {
 		t.Fatalf("delivered %#v, want the marked line exactly once", lines)
 	}
 	items = f.items()
@@ -438,11 +438,11 @@ func TestOnePassTriesOnlyTheOldestItem(t *testing.T) {
 	f.assign(s, "crews/k9.status@0", "resolve: second")
 
 	f.drain(s)
-	if lines := f.delivered(); len(lines) != 1 || lines[0] != send.Marker+"resolve: first" {
+	if lines := f.delivered(); len(lines) != 1 || lines[0] != deliver.Marker+"resolve: first" {
 		t.Fatalf("delivered %#v, want the oldest line alone", lines)
 	}
 	f.drain(s)
-	if lines := f.delivered(); len(lines) != 2 || lines[1] != send.Marker+"resolve: second" {
+	if lines := f.delivered(); len(lines) != 2 || lines[1] != deliver.Marker+"resolve: second" {
 		t.Fatalf("delivered %#v, want the second line on the next pass", lines)
 	}
 }

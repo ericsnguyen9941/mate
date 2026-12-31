@@ -8,8 +8,8 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/autopilot"
 	"github.com/nguyenngocanh94/mate/internal/db"
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/query"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/timeline"
@@ -116,7 +116,7 @@ func withAutoStatus(snap query.Snapshot, status map[string]autopilot.Status) que
 
 // crewHealth converts one observation into the read model's DTO. The
 // composer word travels as itself: internal/ui/console may not import
-// internal/send, and an unmeasured harness's state must render as whatever
+// internal/deliver, and an unmeasured harness's state must render as whatever
 // it was called rather than as a blank.
 func crewHealth(h watch.Health) query.CrewHealth {
 	return query.CrewHealth{
@@ -129,13 +129,13 @@ func crewHealth(h watch.Health) query.CrewHealth {
 	}
 }
 
-func composerDTO(state send.ComposerState) query.CrewComposer {
+func composerDTO(state deliver.Activity) query.CrewComposer {
 	switch state {
-	case send.StateEmpty:
+	case deliver.Idle:
 		return query.ComposerEmpty
-	case send.StatePending:
+	case deliver.Draft:
 		return query.ComposerPending
-	case send.StateBusy:
+	case deliver.Busy:
 		return query.ComposerBusy
 	default:
 		return query.ComposerUnknown

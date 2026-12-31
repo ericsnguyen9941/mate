@@ -10,9 +10,9 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/core"
 	"github.com/nguyenngocanh94/mate/internal/crewhost"
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 	"github.com/nguyenngocanh94/mate/internal/query"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/spawn/crewtest"
 	"github.com/nguyenngocanh94/mate/internal/store"
@@ -37,7 +37,7 @@ func kindsOf(t *testing.T, w *store.Workspace) []string {
 // (mvp.md section 4b).
 func TestTheObserversWatchADirectCrewWithNoHerdr(t *testing.T) {
 	t.Parallel()
-	w, deps, hosts, rt := directCrew(t)
+	w, deps, hosts := directCrew(t)
 	dir := w.CrewDir("shop", "k3")
 	crewtest.Say(t, dir, "work on", crewhost.StatusWorking)
 
@@ -53,7 +53,7 @@ func TestTheObserversWatchADirectCrewWithNoHerdr(t *testing.T) {
 		if err := watcher.Poll(context.Background()); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
-		if h, ok := watcher.Health("shop", "k3"); !ok || !h.AgentPresent || h.Composer != send.StateBusy || h.Source != "host" {
+		if h, ok := watcher.Health("shop", "k3"); !ok || !h.AgentPresent || h.Composer != deliver.Busy || h.Source != "host" {
 			t.Errorf("%s: health = %+v (ok=%v), want the busy agent of the host", name, h, ok)
 		}
 	}
@@ -99,14 +99,13 @@ func TestTheObserversWatchADirectCrewWithNoHerdr(t *testing.T) {
 	if !lost {
 		t.Errorf("inbox = %+v, want the runtime_lost of k3", query.LoadBox(w, "shop").Value.Inbox)
 	}
-	noHerdrCalls(t, rt)
 }
 
 // A direct crew's turns are in the ledger like another's, so no_turn is
 // about one that took none.
 func TestNoTurnOfADirectCrewFollowsItsTranscript(t *testing.T) {
 	config := t.TempDir()
-	w, deps, _, _ := directCrew(t)
+	w, deps, _ := directCrew(t)
 	t.Setenv(claude.ClaudeConfigDirEnv, config)
 	watcher, handle, _, err := consoleWatcherWithTimeline(w.Root(), deps)
 	if err != nil {
@@ -147,7 +146,7 @@ func TestNoTurnOfADirectCrewFollowsItsTranscript(t *testing.T) {
 // its agent had opened one.
 func TestTheSessionRefOfADirectCrewIsItsHosts(t *testing.T) {
 	t.Parallel()
-	w, _, _, rt := directCrew(t)
+	w, _, _ := directCrew(t)
 	meta, err := w.ReadCrewMeta("shop", "k3")
 	if err != nil {
 		t.Fatal(err)
@@ -165,5 +164,4 @@ func TestTheSessionRefOfADirectCrewIsItsHosts(t *testing.T) {
 	if got, err := consoleSessionRef(w)(context.Background(), "shop", "k4"); err != nil || got != "" {
 		t.Errorf("session of a crew in a pane = %q, %v; want none", got, err)
 	}
-	noHerdrCalls(t, rt)
 }

@@ -202,18 +202,15 @@ func TestAgySessionAtStopReadsTheCwdMap(t *testing.T) {
 	// agy keys the map by the directory the shell resolved.
 	home := writeHome(t, resolved, testConversation, time.Now())
 	s := agySessions{home: home}
-	if got := s.AtStop(cwd, launched, ""); got != testConversation {
+	if got := s.AtStop(cwd, launched); got != testConversation {
 		t.Fatalf("AtStop = %q, want %s", got, testConversation)
 	}
-	if got := s.AtStop(cwd, launched, "from-herdr"); got != "from-herdr" {
-		t.Fatalf("AtStop with a runtime ref = %q", got)
-	}
-	if got := s.AtStop(filepath.Join(cwd, "other"), launched, ""); got != "" {
+	if got := s.AtStop(filepath.Join(cwd, "other"), launched); got != "" {
 		t.Fatalf("AtStop of a directory the map lacks = %q", got)
 	}
 	// An entry whose conversation was last written before this launch is an
 	// earlier agent's.
-	if got := s.AtStop(cwd, time.Now().Add(time.Hour), ""); got != "" {
+	if got := s.AtStop(cwd, time.Now().Add(time.Hour)); got != "" {
 		t.Fatalf("AtStop of a stale entry = %q", got)
 	}
 }
@@ -230,18 +227,5 @@ func TestAgyResumableLooksForTheDatabase(t *testing.T) {
 	}
 	if err := s.Resumable("../secrets"); !errors.As(err, &missing) {
 		t.Fatalf("Resumable of a non-UUID = %v, want a NoSessionError", err)
-	}
-}
-
-func TestAgyStopsByClearingThenExiting(t *testing.T) {
-	stop := Agy{}.Capabilities().GracefulStop
-	if !stop.Verified() {
-		t.Fatal("GracefulStop is not verified")
-	}
-	if keys := stop.Impl.ClearKeys(); !slices.Equal(keys, []string{"ctrl+u"}) {
-		t.Fatalf("ClearKeys = %q: ctrl+c would arm the exit with the draft in it", keys)
-	}
-	if p := stop.Impl.ExitPrompt(); p != "/exit" {
-		t.Fatalf("ExitPrompt = %q", p)
 	}
 }

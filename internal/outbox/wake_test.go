@@ -32,7 +32,7 @@ func newStepSleeper() *stepSleeper {
 
 func (s *stepSleeper) Sleep(ctx context.Context, d time.Duration) error {
 	if d != outbox.DefaultInterval && d != outbox.DefaultIdleInterval {
-		// A delivery's own settle and retries (send.Send), at memory speed.
+		// A delivery's own waits, at memory speed.
 		return ctx.Err()
 	}
 	s.asked <- d

@@ -20,6 +20,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 )
 
 // Files of a headless Mate, all in its directory.
@@ -127,8 +129,8 @@ func ReadLaunch(mateDir string) (Launch, error) {
 	return l, l.valid()
 }
 
-// Marker opens every line the app sends the Mate (send.Marker).
-const Marker = "⟦mate⟧ "
+// Marker opens every line the app sends the Mate.
+const Marker = deliver.Marker
 
 // Label is what an app line is about, for the small tag the REPL shows in
 // its place: the word before its first colon (`digest`, `resolve`,

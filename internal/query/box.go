@@ -471,8 +471,7 @@ func BoxIncidentResolveLine(kind, crew, text string) string {
 
 // resolveQuestionRunes bounds the quoted question. A status line is one line
 // by protocol (mvp.md section 4), but nothing enforces its length, and a
-// composer handed a thousand-rune line is one that wraps and re-flows, which
-// is exactly what internal/send's verification then cannot read back. The
+// chat handed a thousand-rune line wraps over the whole of it. The
 // file the line points at holds the whole of it.
 const resolveQuestionRunes = 200
 

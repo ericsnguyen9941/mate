@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 	"github.com/nguyenngocanh94/mate/internal/matehost"
 	"github.com/nguyenngocanh94/mate/internal/outbox"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
@@ -66,7 +66,7 @@ func TestAHeadlessMateGetsTheLineThroughItsHost(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		data, _ := os.ReadFile(prompts)
-		if strings.TrimSpace(string(data)) == send.Marker+resolveLine {
+		if strings.TrimSpace(string(data)) == deliver.Marker+resolveLine {
 			break
 		}
 		if time.Now().After(deadline) {

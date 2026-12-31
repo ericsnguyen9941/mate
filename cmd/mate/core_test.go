@@ -19,9 +19,8 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
 	"github.com/nguyenngocanh94/mate/internal/coreclient"
 	"github.com/nguyenngocanh94/mate/internal/db"
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/notice"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
@@ -53,10 +52,9 @@ func coreWorkspace(t *testing.T) *store.Workspace {
 }
 
 // fakeCoreDeps are deps that start nothing, with no Sleep: the sender loop
-// sleeps its interval through it. The observer still needs a runtime to ask.
+// sleeps its interval through it.
 func fakeCoreDeps(t *testing.T) spawn.Deps {
-	rt := runtime.NewFake()
-	return spawn.Deps{Harnesses: harnesses, Runtime: rt, Names: rt.Names, ConfigHome: t.TempDir()}
+	return spawn.Deps{Harnesses: harnesses}
 }
 
 func unixGet(t *testing.T, sock, path string) int {
@@ -364,7 +362,7 @@ func TestEngineWithNoConsoleRearmsAndDigests(t *testing.T) {
 	digested := make(chan struct{})
 	var once sync.Once
 	playedMate(deps).OnDeliver(func(text string) {
-		if strings.HasPrefix(text, send.Marker+"digest: 1 item(s)") {
+		if strings.HasPrefix(text, deliver.Marker+"digest: 1 item(s)") {
 			once.Do(func() { close(digested) })
 		}
 	})

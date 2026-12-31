@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/outbox"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
@@ -39,7 +39,7 @@ func TestWithNoConsoleTheLoopStillDeliversToAnAutoProject(t *testing.T) {
 	s := f.senderWithConsole(false)
 	f.assign(s, "crews/k3.status@0", resolveLine)
 	f.drain(s)
-	if lines := f.delivered(); len(lines) != 1 || lines[0] != send.Marker+resolveLine {
+	if lines := f.delivered(); len(lines) != 1 || lines[0] != deliver.Marker+resolveLine {
 		t.Fatalf("delivered %#v, want the line delivered to the Auto project's Mate", lines)
 	}
 }

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/harness"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
@@ -67,20 +67,20 @@ func mateQuiet(w *store.Workspace, project string, now time.Time) (bool, error) 
 }
 
 // mateComposer is the Mate's composer as its host states it (CON-78).
-func mateComposer(ctx context.Context, w *store.Workspace, project string) (send.Classification, error) {
+func mateComposer(ctx context.Context, w *store.Workspace, project string) (deliver.State, error) {
 	host, err := spawn.MateHost(w, project)
 	if err != nil {
-		return send.Classification{}, err
+		return deliver.State{}, err
 	}
 	st, err := host.State(ctx)
 	if err != nil {
-		return send.Classification{}, err
+		return deliver.State{}, err
 	}
 	switch {
 	case st.Draft != "":
-		return send.Classification{State: send.StatePending, Pending: st.Draft}, nil
+		return deliver.State{Activity: deliver.Draft, Draft: st.Draft}, nil
 	case st.Busy || st.Queued > 0:
-		return send.Classification{State: send.StateBusy}, nil
+		return deliver.State{Activity: deliver.Busy}, nil
 	}
-	return send.Classification{State: send.StateEmpty}, nil
+	return deliver.State{Activity: deliver.Idle}, nil
 }

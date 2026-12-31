@@ -57,7 +57,7 @@ func (Codex) Kind() harness.Kind { return KindCodex }
 func (Codex) Info() harness.Info {
 	return harness.Info{
 		Name:            "Codex",
-		RuntimeKind:     string(KindCodex),
+		Program:         string(KindCodex),
 		ConfigDir:       ".codex",
 		InstructionFile: CodexOverrideName,
 		EnvKeys:         []string{CodexHomeEnv},
@@ -89,16 +89,9 @@ var adapterNotes string
 // Launcher implements Profile.
 func (c Codex) Launcher() harness.Launcher { return c }
 
-// Screen implements Profile.
-func (Codex) Screen() harness.ScreenProfile { return codexScreen{} }
-
 // Capabilities implements Profile.
 func (c Codex) Capabilities() harness.Capabilities {
 	return harness.Capabilities{
-		GracefulStop: harness.Cap[harness.GracefulStopper]{
-			Status: harness.CapUnknown,
-			Reason: "never measured: v1 G1 proved only Claude's /exit, so a Codex stop closes the pane",
-		},
 		Session: harness.Cap[harness.SessionIdentity]{
 			Status: harness.CapVerified,
 			Impl:   codexSessions{c},
@@ -171,22 +164,12 @@ func (s codexSessions) dir() (string, error) {
 	return CodexSessionsDir(s.c.Home)
 }
 
-// AtStop implements SessionIdentity (task 35, B11).
-//
-// The runtime's ref (Herdr's agent_session.value) is the first rule. It is
-// exact, and on Herdr 0.8.2 it is filled by the Herdr integration's
-// SessionStart hook in the operator's ~/.codex/hooks.json, which codex-cli
-// 0.154.0 runs at the first prompt of a session, not at launch (measured
-// 2026-09-24). When Herdr has none - the agent already gone, or no
-// integration - the rollout is adopted by the timeline's own rule
-// (AdoptCodexRollout: this cwd, a session_meta at or after launched, and
-// exactly one of them). Empty means neither answered: a resumed session's
-// rollout is older than its launch, so the adoption rule rightly finds
-// nothing new for it.
-func (s codexSessions) AtStop(cwd string, launched time.Time, runtimeRef string) string {
-	if ref := strings.TrimSpace(runtimeRef); ref != "" {
-		return ref
-	}
+// AtStop implements SessionIdentity (task 35, B11): the rollout is adopted by
+// the timeline's own rule (AdoptCodexRollout: this cwd, a session_meta at or
+// after launched, and exactly one of them). Empty means that it cannot say: a
+// resumed session's rollout is older than its launch, so the adoption rule
+// rightly finds nothing new for it.
+func (s codexSessions) AtStop(cwd string, launched time.Time) string {
 	if launched.IsZero() {
 		return ""
 	}
@@ -210,9 +193,8 @@ func (s codexSessions) AtStop(cwd string, launched time.Time, runtimeRef string)
 
 // Resumable implements SessionIdentity. codex-cli 0.154.0 answers `codex
 // resume <unknown id>` with "No saved session found with ID ..." and drops
-// to the shell, which Herdr reports only as an agent-start timeout a minute
-// later (measured 2026-09-24, task 35); the rollout's file name says it at
-// once.
+// to the shell (measured 2026-09-24, task 35); the rollout's file name says it
+// before anything is launched.
 func (s codexSessions) Resumable(id string) error {
 	dir, err := s.dir()
 	if err != nil {
@@ -228,15 +210,6 @@ func (s codexSessions) Resumable(id string) error {
 // `.codex/hooks.json` (CodexHooks), which Codex asks the operator to trust
 // in its hook review.
 type codexHooks struct{}
-
-// Own implements HookInstaller.
-func (codexHooks) Own(binary, cwd string) []harness.OwnHook {
-	return []harness.OwnHook{{
-		Event:   "SessionStart",
-		Source:  CodexHooksPath(cwd),
-		Command: CodexSessionHookCommand(binary),
-	}}
-}
 
 // Repoint implements HookInstaller. Codex's hooks.json is written whole by
 // every Mate launch, and recovery starts a stopped Mate before anything reads
@@ -342,10 +315,9 @@ func (c Codex) Build(_ context.Context, spec harness.AgentSpec) (harness.LaunchS
 	if spec.ResumeSessionID != "" {
 		// `codex resume [OPTIONS] [SESSION_ID]` opens the picker only when
 		// no id is given (codex-cli 0.154.0 --help). With an id it resumes
-		// that session straight to the composer: measured 2026-09-24 in a
-		// Herdr 0.8.2 pane (docs/mvp.md section 7, task 35). The id is only
-		// ever one Herdr's agent_session or a rollout's session_meta
-		// recorded, so anything that is not a UUID is refused rather than
+		// that session straight to the composer: measured 2026-09-24
+		// (docs/mvp.md section 7, task 35). The id is only ever one the
+		// app-server or a rollout's session_meta gave, so anything that is not a UUID is refused rather than
 		// passed on as an argument Codex might read as a flag or a name.
 		if _, err := uuid.Parse(resumeID); err != nil {
 			return harness.LaunchSpec{}, observability.WrapError(observability.CodeUsage,
@@ -414,8 +386,7 @@ func (c Codex) Build(_ context.Context, spec harness.AgentSpec) (harness.LaunchS
 	}
 	fallback := append([]string(nil), c.FallbackFilenames...)
 	return harness.NewLaunchSpec(harness.LaunchPlan{
-		RuntimeKind:     c.Info().RuntimeKind,
-		Screen:          c.Screen(),
+		Program:         c.Info().Program,
 		Args:            args,
 		Cwd:             cwd,
 		Env:             envInput,

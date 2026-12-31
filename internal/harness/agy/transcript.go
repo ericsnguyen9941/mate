@@ -75,7 +75,7 @@ func (s agyTranscripts) Locate(req harness.TranscriptLocateRequest) (harness.Tra
 	}
 	id := strings.TrimSpace(req.SessionID)
 	if id == "" {
-		id = agySessions{home: home}.AtStop(req.Cwd, req.LaunchedAt, "")
+		id = agySessions{home: home}.AtStop(req.Cwd, req.LaunchedAt)
 	}
 	if id == "" {
 		return harness.TranscriptLocation{}, harness.LocateNoSession

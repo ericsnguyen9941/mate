@@ -9,8 +9,8 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/core"
 	"github.com/nguyenngocanh94/mate/internal/crewstate"
 	"github.com/nguyenngocanh94/mate/internal/db"
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/loopstat"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/timeline"
@@ -169,13 +169,13 @@ func healthReadings(snapshot map[watch.CrewRef]watch.Health) []timeline.HealthRe
 	return out
 }
 
-func composerWord(state send.ComposerState) crewstate.Composer {
+func composerWord(state deliver.Activity) crewstate.Composer {
 	switch state {
-	case send.StateEmpty:
+	case deliver.Idle:
 		return crewstate.ComposerEmpty
-	case send.StatePending:
+	case deliver.Draft:
 		return crewstate.ComposerPending
-	case send.StateBusy:
+	case deliver.Busy:
 		return crewstate.ComposerBusy
 	default:
 		return crewstate.ComposerUnknown

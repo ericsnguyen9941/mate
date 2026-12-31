@@ -1314,12 +1314,3 @@ func TestCrewHostLivenessAsksOpenDirectCrewsOnly(t *testing.T) {
 		t.Errorf("a halted crew was asked: %v", got)
 	}
 }
-
-func TestACrewGivesNoPaneAway(t *testing.T) {
-	t.Parallel()
-	d := newDirectCrews(t)
-	d.spawn(t)
-	if _, _, err := spawn.CrewHandle(context.Background(), d.w, d.deps, "shop", "k3"); err == nil || !strings.Contains(err.Error(), "runs without a terminal") {
-		t.Errorf("CrewHandle: %v", err)
-	}
-}

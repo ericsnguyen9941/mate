@@ -6,10 +6,10 @@ import (
 	"testing"
 
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/matehost"
 	"github.com/nguyenngocanh94/mate/internal/matehost/matehosttest"
 	"github.com/nguyenngocanh94/mate/internal/query"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
@@ -125,7 +125,7 @@ func TestConsoleBoxResolveSendsTheResolveLineAndRecordsIt(t *testing.T) {
 		t.Errorf("outcome = %q, want it to say the line was sent to the idle Mate at once", out)
 	}
 
-	if lines := f.host().Lines(); len(lines) != 1 || lines[0] != send.Marker+wantResolve {
+	if lines := f.host().Lines(); len(lines) != 1 || lines[0] != deliver.Marker+wantResolve {
 		t.Fatalf("delivered %q to the Mate, want the marker then the resolve line, once", lines)
 	}
 
@@ -224,7 +224,7 @@ func TestConsoleBoxResolveQueuesBehindTheCaptainsMessage(t *testing.T) {
 		}
 	}
 	lines := f.host().Lines()
-	if len(lines) != 1 || lines[0] != send.Marker+req.Input {
+	if len(lines) != 1 || lines[0] != deliver.Marker+req.Input {
 		t.Fatalf("delivered %q to the Mate, want the marked resolve line exactly once", lines)
 	}
 	sent := sentLines(t, f.ws)
