@@ -296,7 +296,7 @@ look during that wait too.
 
 ## The direct Crews' hosts
 
-A Crew spawned under `crew_runner: direct` has a host of its own too, and the
+A Crew spawned under `mate crew runner direct` has a host of its own too, and the
 core treats it the same way: stopping or restarting the core sends it
 nothing, and while the core runs it looks at each of them every 5 seconds,
 starts one found dead twice in a row under the same `pid` again on its

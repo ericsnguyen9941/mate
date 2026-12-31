@@ -16,10 +16,10 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
-// cmdCrew dispatches `mate crew <spawn|list|stop|relaunch|dispatch|budget>`.
+// cmdCrew dispatches `mate crew <spawn|list|stop|relaunch|dispatch|budget|runner>`.
 func (c cli) cmdCrew(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return newUsageError("usage: mate crew <spawn|list|stop|relaunch|dispatch|budget> ...")
+		return newUsageError("usage: mate crew <spawn|list|stop|relaunch|dispatch|budget|runner> ...")
 	}
 	switch args[0] {
 	case "spawn":
@@ -34,6 +34,8 @@ func (c cli) cmdCrew(args []string, stdin io.Reader, stdout, stderr io.Writer) e
 		return cmdCrewRelaunch(args[1:], stdout, stderr)
 	case "budget":
 		return cmdCrewBudget(args[1:], stdout, stderr)
+	case "runner":
+		return cmdCrewRunner(args[1:], stdout, stderr)
 	case "host":
 		// Run by mate itself; the usage above does not name it.
 		return cmdCrewHost(args[1:], stdout, stderr)

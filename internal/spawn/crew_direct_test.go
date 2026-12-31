@@ -228,7 +228,27 @@ func TestSpawnWithACrewRunnerNobodyKnowsUsesHerdrAndSaysSo(t *testing.T) {
 	}
 }
 
-// project.yaml is for the crews to come: one that is there keeps its runner.
+// The workspace's runner is the project's that names none, and only its.
+func TestSpawnFollowsTheWorkspacesCrewRunner(t *testing.T) {
+	for _, tc := range []struct{ project, workspace string }{
+		{"", store.CrewRunnerDirect},
+		{store.CrewRunnerDirect, store.CrewRunnerHerdr},
+		{store.CrewRunnerHerdr, store.CrewRunnerDirect},
+		{"", store.CrewRunnerHerdr},
+	} {
+		direct := tc.project == store.CrewRunnerDirect || tc.project == "" && tc.workspace == store.CrewRunnerDirect
+		d := newDirectCrews(t)
+		setCrewRunner(t, d.w, tc.project)
+		if err := d.w.SetCrewRunner(tc.workspace); err != nil {
+			t.Fatal(err)
+		}
+		if res := d.spawn(t); (res.Pane == "") != direct || res.RunnerNote != "" || store.CrewDirect(d.meta(t)) != direct {
+			t.Errorf("project %q, workspace %q: result = %+v, meta = %v", tc.project, tc.workspace, res, d.meta(t))
+		}
+	}
+}
+
+// The settings are for the crews to come: one that is there keeps its runner.
 func TestAnOpenCrewKeepsItsRunner(t *testing.T) {
 	t.Run("direct", func(t *testing.T) {
 		d := newDirectCrews(t)

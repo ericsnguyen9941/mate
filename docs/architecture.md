@@ -136,7 +136,7 @@ import `usage`.
 | Mate, headless | `spawn` (`startHost`, `internal/spawn/headless.go`; `ExecHosts`, `hostproc.go`) | `mate mate-agent host <project> --no-repl`, `internal/matehost` (`Host.Live`) | One per headless Mate, a background process of its own outside Herdr (CON-225): its own session (`platform.StartNewSession`), no terminal, no tab or pane, stdout and stderr in `host.log`. Each turn is one `claude -p`. `mate.meta` records its `pid` and `socket`; whether it is alive is what `host.sock` answers (`spawn.HostLiveness`; a host that does not answer but still holds its host lock is alive and wedged). Runs until the `stop` op, SIGTERM or SIGHUP; a stop the op does not end sends SIGTERM, then SIGKILL, to the recorded pid, only while some process holds the host lock and no host answers under another pid. The escalation runs to its end even when the stop was cut short. The engine watches it (CON-226, `internal/core/hostwatch.go`): a host found dead in two looks 5 s apart, under the same `pid`, is started again on its session through `recovery.RestartHost`, at most 3 times in 10 minutes per Mate; the next death is left to the captain, with a notification and a notice. A stop drops `pid` from `mate.meta`, so a stopped Mate is not watched. Stopping the core sends the host nothing; recovery at the next engine start also brings back a host that died meanwhile. Run by hand in a terminal it runs the REPL as a child process, `mate mate-agent repl <project> --in-pane`. A host an older binary started in its Herdr pane keeps that pane, and Herdr answers for it, until its next restart. Each start also writes the `tui` script into the Mate's directory and opens, or finds, the Mate's shell pane in the workspace's Herdr session: a Herdr workspace and tab `mate-<project>-shell`, cwd the Mate's directory, no `MATE_*` variable (CON-227, `internal/spawn/mate_shell.go`); a stop leaves it open, and a restart of mate's own (recovery, the watch) opens it only in a session already running. Neither failing fails the start |
 | Mate TUI | the captain: `./tui` in the Mate's directory (its shell pane), or `mate mate-agent tui <project>` in any terminal | `cmdMateTUI`, `cmd/mate/mate_tui.go`; `matehost.RunTUI`, `internal/matehost/tui.go` | A headless Mate's session in the harness's own TUI, for a while (CON-227): `claude` with the Mate's launch (`host.launch.json`) and `--resume <mate.meta's session_id>`, in the foreground of that terminal. It takes `.mate/tui.lock` (one per workspace), waits for the turn in flight and holds the Mate's turn lock until the TUI ends, however it ends; then, when the Mate's hooks recorded another session meanwhile, it writes it into `host.launch.json` and moves the host to it (`set-session`). The host stays alive and runs no turn meanwhile (`matehost.Options.Paused`), and the outbox tries none of the Mate's lines; every UI only looks (section 2). A `mate mate-agent tui` killed outright leaves the flag up while the Claude its record names (`harness_pid`) still runs (`store.TUIRunning`, Orphaned). Needs no core |
 | Mate REPL | the console's stage; the captain, in any terminal | `mate mate-agent repl <project>`, `matehost.RunREPL` | A client of `host.sock` (CON-223): `subscribe` for events, `history` on each connection, one op per action; connects again on its own when the host restarts. Any number per Mate; they share the chat and the draft |
-| Crew | `mate crew spawn` (`internal/spawn`) | harness TUI in a Herdr pane, in `.worktrees/<project>-<crew>` | Appends status lines to its `.status` file; stops in `wait-mate` to hand back. A direct Crew (`crew_runner: direct`) does the same with no pane: its agent is the child of a Crew host |
+| Crew | `mate crew spawn` (`internal/spawn`) | harness TUI in a Herdr pane, in `.worktrees/<project>-<crew>` | Appends status lines to its `.status` file; stops in `wait-mate` to hand back. A direct Crew (`mate crew runner direct`) does the same with no pane: its agent is the child of a Crew host |
 | Crew host | `spawn` (`hostRunner`, `internal/spawn/crew_direct.go`; `ExecHosts`, `hostproc.go`), for a direct Crew | `mate crew host <project> <crew>`, `cmd/mate/crew_host.go`; `internal/crewhost` | One per direct Crew, a background process in a session of its own (`platform.StartNewSession`), its output in the Crew's `host.log`. Holds the agent's stdin and stdout and answers on the Crew's `host.sock`. Outlives the core, the console and the command that started it; ends when its agent ends, on the socket's `stop`, or on SIGTERM, SIGINT or SIGHUP. The engine watches it. See "A Crew without a terminal" below |
 | Environment reader | the Crew host, once, before it starts the agent | `mate __print-env`, run by the captain's login shell (`crewhost.LoginEnv`) | Prints the environment that shell gives a terminal, for the agent, and ends. After 20 s, or on a failure, the host uses its own environment and says so in `host.log` |
 | PR watcher | `mate pr watch` (`cmd/mate/pr.go`); `prwatch.Sweep` from recovery and the auto daemon | `internal/prwatch`, detached by `prwatch.ExecStarter` | One per crew pull request; on merge or close, queues a line in the outbox and delivers it itself |
@@ -441,13 +441,15 @@ feed, CON-260).
 
 ### A Crew without a terminal
 
-`crew_runner: direct` in `project.yaml` (`mate project crew-runner <project>
-[herdr|direct]`; no key is `herdr`) gives every Crew spawned from then on a
-Crew host instead of a pane. It is read at spawn only: the Crew's `.meta`
-records `runner=direct`, a stop keeps that key, and a relaunch or a fresh
-session follows it, whatever `project.yaml` says by then. Only `direct` is
-ever written: **a meta with no `runner` is a Crew in Herdr.** Ask
-`store.CrewDirect` which of the two it is and `store.CrewRecorded` whether an
+`crew.runner: direct` in `workspace.yaml` (`mate crew runner [herdr|direct]`;
+no key is `herdr`) gives every Crew spawned from then on a Crew host instead
+of a pane. A Project's own `crew_runner` in `project.yaml` (`mate project
+crew-runner <project> [herdr|direct|workspace]`; `workspace` takes the key
+out) goes before it (`store.Workspace.CrewRunnerFor`). Both are read at spawn
+only: the Crew's `.meta` records `runner=direct`, a stop keeps that key, and a
+relaunch or a fresh session follows it, whatever the settings say by then.
+Only `direct` is ever written: **a meta with no `runner` is a Crew in
+Herdr.** Ask `store.CrewDirect` which of the two it is and `store.CrewRecorded` whether an
 agent was started and not stopped; never test `pane=`, which a direct Crew
 has not. A running direct Crew's meta names `agent`, the host's `pid` and its
 `socket`, and no `pane`, `tab`, `workspace` or `session`. A Crew whose harness
@@ -544,7 +546,7 @@ interfaces on the side of each reader, is planned in
 
 | File | Owner | Written by | Read by |
 | -- | -- | -- | -- |
-| `workspace.yaml` | `store` | `mate init`, `mate project …` | every process (`store.Open`); the engine reads it back on a `workspace` notice and when its size or mtime changed (a look every 30 s), for itself and the loops sharing its handle (CON-270) |
+| `workspace.yaml` | `store` | `mate init`, `mate project …`, `mate crew runner` | every process (`store.Open`); the engine reads it back on a `workspace` notice and when its size or mtime changed (a look every 30 s), for itself and the loops sharing its handle (CON-270) |
 | `.env`, `WORKSPACE.md`, `CREW.md` | `store` | the captain | `store.LoadEnv`; brief and manual rendering |
 | `console.yaml` | `consolecmd` | the captain | the console (`loadConsoleCommands`) |
 | `plugins.yaml` | `plugin` | `mate plugin` | `spawn` at Mate start, console, dashboard |
@@ -556,7 +558,7 @@ interfaces on the side of each reader, is planned in
 | `core.log`, `core.log.1` | `store` path | every core's output: `mate core start` points the core's output there, a foreground core (`mate`, `mate core run`) appends what it prints; either moves a log over 10 MB to `core.log.1` before opening it | the captain |
 | `mate.db`, `mate.db.lock` | `db` | the timeline ingest in the engine; `mate reindex` | the engine's snapshot (tokens), dashboard, `mate events`, `mate usage`, `mate state`, `mate recall`, refresh; every query outside `db` and `timeline` is in `timeline/read` |
 | `notifications.json` | `notifications` | the engine's notification loop (`internal/core/notify.go`) | the same loop (flock on `notifications.json.lock`) |
-| `projects/<p>/project.yaml`, `PROJECT.md` | `store` | `mate project …`; the Mate (`PROJECT.md`) | spawn (`crew_runner` among the keys: `herdr` or `direct`, absent is `herdr`), query, `mate recall` |
+| `projects/<p>/project.yaml`, `PROJECT.md` | `store` | `mate project …`; the Mate (`PROJECT.md`) | spawn (`crew_runner` among the keys: `herdr` or `direct`, absent is the workspace's `crew.runner`), query, `mate recall` |
 | `projects/<p>/sent.log` | `store` | outbox, `mate send`, hook, refresh, autopilot, the console | box, timeline |
 | `projects/<p>/incidents.log` | `store` | watch, outbox, timeline, `mate crew budget` | box |
 | `projects/<p>/crews/<c>.meta` | `store` | spawn, `mate crew …`, prwatch, autopilot | query, watch, timeline, recovery. `runner=direct` is a Crew on a host of its own, with that host's `pid` and `socket`; no `runner` is a Crew in Herdr |

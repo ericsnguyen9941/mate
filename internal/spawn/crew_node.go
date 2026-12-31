@@ -159,7 +159,7 @@ func (h onNode) spawn(ctx context.Context, plan crewPlan) (CrewResult, error) {
 	}
 	note, runnerNote := reply.Note, ""
 	if plan.runner == store.CrewRunnerDirect {
-		runnerNote = "runs in a Herdr pane: project.yaml's crew_runner is for the crews of this machine"
+		runnerNote = "runs in a Herdr pane: crew_runner is for the crews of this machine"
 	}
 	if _, err := node.Pull(ctx, w, git, c, plan.project, plan.crew); err != nil {
 		note = strings.TrimPrefix(note+"; the crew runs, but its first state was not read: "+err.Error(), "; ")

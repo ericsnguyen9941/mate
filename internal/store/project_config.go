@@ -50,8 +50,9 @@ type ProjectConfig struct {
 	// to the crew, and tells the Mate in its next digest.
 	Autoroute string `yaml:"autoroute,omitempty"`
 	// CrewRunner is where a crew spawned from now on runs its agent:
-	// CrewRunnerHerdr, the default when empty, or CrewRunnerDirect. A crew
-	// that is already there keeps the one its meta records.
+	// CrewRunnerHerdr or CrewRunnerDirect, and the workspace's word
+	// (CrewLaunch.Runner) when empty. A crew that is already there keeps
+	// the one its meta records.
 	CrewRunner string `yaml:"crew_runner,omitempty"`
 	// StaleWorkingAfter is how long a crew's pane may stay still while it
 	// reads as working - busy, or waiting on a background task - before

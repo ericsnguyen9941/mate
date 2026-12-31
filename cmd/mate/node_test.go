@@ -310,7 +310,7 @@ func TestNodeCrewFromSpawnToMerge(t *testing.T) {
 }
 
 // A direct crew needs its host on the machine that watches it, so one on a
-// node runs in a pane there, whatever either project.yaml says.
+// node runs in a pane there, whatever the settings of either machine say.
 func TestNodeCrewRunsInAPaneAndSaysSo(t *testing.T) {
 	f := newCluster(t)
 	f.run("project", "crew-runner", "shop", "direct")
@@ -323,6 +323,9 @@ func TestNodeCrewRunsInAPaneAndSaysSo(t *testing.T) {
 	}
 	cfg.CrewRunner = store.CrewRunnerDirect
 	if err := f.node().SaveProject("shop", cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.node().SetCrewRunner(store.CrewRunnerDirect); err != nil {
 		t.Fatal(err)
 	}
 	f.spawn("k4")

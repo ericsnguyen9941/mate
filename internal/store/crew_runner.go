@@ -2,7 +2,8 @@ package store
 
 import "strings"
 
-// The values of ProjectConfig.CrewRunner: where the agent of a Crew runs.
+// The values of CrewLaunch.Runner and ProjectConfig.CrewRunner: where the
+// agent of a Crew runs.
 const (
 	// CrewRunnerHerdr is a pane of the Herdr session, the default.
 	CrewRunnerHerdr = "herdr"
@@ -11,15 +12,14 @@ const (
 	CrewRunnerDirect = "direct"
 )
 
-// ValidCrewRunner reports whether s is a value project.yaml's crew_runner
-// may hold.
+// ValidCrewRunner reports whether s is a value either setting may hold.
 func ValidCrewRunner(s string) bool { return s == CrewRunnerHerdr || s == CrewRunnerDirect }
 
-// CrewRunnerMode is CrewRunner with its default filled in: anything but
-// direct is a Herdr pane. A caller that acts on it says so when the file
-// holds a value nobody knows (ValidCrewRunner).
-func (c ProjectConfig) CrewRunnerMode() string {
-	if c.CrewRunner == CrewRunnerDirect {
+// CrewRunnerMode is value with the default filled in: anything but direct is
+// a Herdr pane. A caller that acts on it says so when value is one nobody
+// knows (ValidCrewRunner).
+func CrewRunnerMode(value string) string {
+	if value == CrewRunnerDirect {
 		return CrewRunnerDirect
 	}
 	return CrewRunnerHerdr
@@ -28,7 +28,7 @@ func (c ProjectConfig) CrewRunnerMode() string {
 // MetaCrewRunner is the crew `.meta` key recording where the Crew's agent
 // runs. Only CrewRunnerDirect is ever written: absent is a Herdr pane, so
 // the meta of a Herdr Crew is what it always was. A stop keeps it, and a
-// relaunch follows it whatever project.yaml says by then.
+// relaunch follows it whatever the settings say by then.
 //
 // MetaCrewPID and MetaCrewSocket are the host's pid and the socket it
 // answers on while the Crew runs. Such a meta records no pane, tab, Herdr

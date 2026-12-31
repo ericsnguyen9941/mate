@@ -128,7 +128,7 @@ func (h thisMachine) newRunner(plan crewPlan, launch harness.LaunchSpec) (runner
 		}
 		note = fmt.Sprintf("runs in a Herdr pane: the %s harness cannot run a crew without a terminal (%s)", plan.kind, direct.Reason)
 	default:
-		note = fmt.Sprintf("runs in a Herdr pane: project.yaml's crew_runner is %q, which is neither %s nor %s", plan.runner, store.CrewRunnerHerdr, store.CrewRunnerDirect)
+		note = fmt.Sprintf("runs in a Herdr pane: crew_runner is %q, which is neither %s nor %s", plan.runner, store.CrewRunnerHerdr, store.CrewRunnerDirect)
 	}
 	if _, err := h.deps.sessionSpec(h.w); err != nil {
 		return nil, "", err

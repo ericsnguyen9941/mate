@@ -101,7 +101,7 @@ _Avoid_: dùng "TUI" cho console hay REPL của mate
 _Trong code_: `store.TUIHolder` (`.mate/tui.lock`); `query.TUIStatus`; `matehost.RunTUI`; `coreapi.ErrTUI`
 
 **Crew runner**:
-Nơi agent của một Crew chạy: `herdr`, mặc định, là TUI của harness trong một pane Herdr; `direct` là một Crew host, không có terminal. Đặt cho cả Project bằng `mate project crew-runner <project> [herdr|direct]` và chỉ áp cho Crew spawn sau đó; mỗi Crew giữ kiểu của nó tới khi đóng. Harness chưa chạy được direct, và Crew trên node, vẫn chạy trong pane.
+Nơi agent của một Crew chạy: `herdr`, mặc định, là TUI của harness trong một pane Herdr; `direct` là một Crew host, không có terminal. Đặt cho cả workspace bằng `mate crew runner [herdr|direct]`; Project nào cần khác thì `mate project crew-runner <project> [herdr|direct|workspace]` (`workspace` là bỏ khoá riêng). Chỉ áp cho Crew spawn sau đó; mỗi Crew giữ kiểu của nó tới khi đóng. Harness chưa chạy được direct, và Crew trên node, vẫn chạy trong pane.
 _Avoid_: gọi Crew direct là headless (chữ đó chỉ kiểu chạy của Mate)
 _Trong code_: `store.CrewRunnerHerdr`, `store.CrewRunnerDirect`; `runner=direct` trong meta của Crew (`store.CrewDirect`), không có key là Herdr
 

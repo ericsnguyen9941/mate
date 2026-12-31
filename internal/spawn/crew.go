@@ -383,7 +383,7 @@ func SpawnCrew(ctx context.Context, w *store.Workspace, deps Deps, req SpawnCrew
 		budget:           spawnBudget(req, cfg),
 		rotationSlot:     req.RotationSlot,
 		hubSpawn:         req.HubSpawn,
-		runner:           spawnRunner(req, cfg),
+		runner:           spawnRunner(w, req, cfg),
 	})
 	if err != nil {
 		return CrewResult{}, err
@@ -524,8 +524,8 @@ type crewPlan struct {
 	base string
 	// hubSpawn is SpawnCrewRequest.HubSpawn, empty off a node.
 	hubSpawn string
-	// runner is where the agent is to run (store.ProjectConfig.CrewRunner):
-	// project.yaml's word for a spawn, the crew's own meta for a relaunch.
+	// runner is where the agent is to run (store.Workspace.CrewRunnerFor):
+	// the settings' word for a spawn, the crew's own meta for a relaunch.
 	runner string
 }
 
@@ -544,14 +544,14 @@ func spawnBudget(req SpawnCrewRequest, cfg store.ProjectConfig) int64 {
 	return 0
 }
 
-// spawnRunner is the runner the project asks for a new crew. A node's crew
-// runs in a pane there, whatever the node's own project.yaml says: nothing
-// carries a host's answers back to the hub.
-func spawnRunner(req SpawnCrewRequest, cfg store.ProjectConfig) string {
+// spawnRunner is the runner the project, or else the workspace, asks for a
+// new crew. A node's crew runs in a pane there, whatever the node's own files
+// say: nothing carries a host's answers back to the hub.
+func spawnRunner(w *store.Workspace, req SpawnCrewRequest, cfg store.ProjectConfig) string {
 	if req.HubSpawn != "" {
 		return ""
 	}
-	return cfg.CrewRunner
+	return w.CrewRunnerFor(cfg)
 }
 
 // spawnInWorktree is everything a failure has to compensate for: the brief,

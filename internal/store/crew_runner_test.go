@@ -16,12 +16,53 @@ func TestCrewRunnerMode(t *testing.T) {
 		store.CrewRunnerDirect: store.CrewRunnerDirect,
 		"tmux":                 store.CrewRunnerHerdr,
 	} {
-		if got := (store.ProjectConfig{CrewRunner: value}).CrewRunnerMode(); got != want {
+		if got := store.CrewRunnerMode(value); got != want {
 			t.Errorf("crew_runner %q runs %q, want %q", value, got, want)
 		}
 	}
 	if store.ValidCrewRunner("") || store.ValidCrewRunner("tmux") || !store.ValidCrewRunner(store.CrewRunnerHerdr) || !store.ValidCrewRunner(store.CrewRunnerDirect) {
 		t.Error("ValidCrewRunner accepts something other than herdr and direct")
+	}
+}
+
+// The workspace's word holds for a project without its own, reaches a handle
+// another process opened, and leaves the rest of the `crew:` block alone.
+func TestCrewRunnerIsTheWorkspacesUnlessTheProjectHasItsOwn(t *testing.T) {
+	t.Parallel()
+	w := newProjectWorkspace(t)
+	if data, err := os.ReadFile(w.WorkspaceFile()); err != nil || strings.Contains(string(data), "runner") {
+		t.Fatalf("workspace.yaml of a captain who never chose = %q, %v", data, err)
+	}
+	if got := w.CrewRunnerFor(store.ProjectConfig{}); got != "" {
+		t.Errorf("neither says: %q", got)
+	}
+	cfg := w.Config()
+	cfg.Crew.Autocompact = 150000
+	if err := saveAsAnotherProcess(w, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.LoadConfig(); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.SetCrewRunner(store.CrewRunnerDirect); err != nil {
+		t.Fatal(err)
+	}
+	other, err := store.Open(w.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := other.CrewAutocompact(); got != 150000 {
+		t.Errorf("crew.autocompact = %d after the runner was set", got)
+	}
+	for own, want := range map[string]string{
+		"":                     store.CrewRunnerDirect,
+		store.CrewRunnerHerdr:  store.CrewRunnerHerdr,
+		store.CrewRunnerDirect: store.CrewRunnerDirect,
+		"tmux":                 "tmux",
+	} {
+		if got := other.CrewRunnerFor(store.ProjectConfig{CrewRunner: own}); got != want {
+			t.Errorf("the project says %q: %q, want %q", own, got, want)
+		}
 	}
 }
 
