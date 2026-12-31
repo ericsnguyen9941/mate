@@ -430,7 +430,8 @@ func endDirectCrew(ctx context.Context, w *store.Workspace, project, crew string
 // holdCrews ends what runs of a project's open crews on this machine after each
 // was stopped once: a relaunch that waited for that stop has started an agent
 // since. Their stop locks are held until release, so that one which waits now
-// finds the project gone. again are the crews of which an agent ran.
+// finds the project gone. again are the crews of which an agent ran. A crew on
+// a node has nothing here to end, and its record names no agent to clear.
 func holdCrews(ctx context.Context, w *store.Workspace, project string) (again []StoppedAgent, release func(), err error) {
 	var held []func()
 	release = func() {

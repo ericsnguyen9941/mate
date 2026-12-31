@@ -21,7 +21,6 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/brief/brieftest"
 	"github.com/nguyenngocanh94/mate/internal/crewhost"
 	"github.com/nguyenngocanh94/mate/internal/harness"
-	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
@@ -156,9 +155,15 @@ func Play(t *testing.T, deps *spawn.Deps, kind harness.Kind) *Hosts {
 }
 
 // PlayAll is Play for a Crew of any harness that can run one: its launch is
-// made and checked by the harness itself, and its agent is the stand-in.
-func PlayAll(t *testing.T, deps *spawn.Deps) *Hosts {
+// made and checked by the harness itself, and its agent is the stand-in, which
+// speaks the lines of kind, as Play's does.
+func PlayAll(t *testing.T, deps *spawn.Deps, kind harness.Kind) *Hosts {
 	t.Helper()
+	spoken, err := deps.Harnesses.Lookup(kind)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stand := spoken.Capabilities().Direct.Impl
 	defaults := map[harness.AgentRole]harness.Kind{}
 	for _, role := range []harness.AgentRole{harness.RoleMate, harness.RoleCrew} {
 		if kind, err := deps.Harnesses.Default(role); err == nil {
@@ -166,21 +171,20 @@ func PlayAll(t *testing.T, deps *spawn.Deps) *Hosts {
 		}
 	}
 	var profiles []harness.Profile
-	for _, kind := range deps.Harnesses.Kinds() {
-		profile, err := deps.Harnesses.Lookup(kind)
+	for _, other := range deps.Harnesses.Kinds() {
+		profile, err := deps.Harnesses.Lookup(other)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if kind != claude.KindClaude {
-			profile = played{profile}
+		if other != kind {
+			profile = played{profile, stand}
 		}
 		profiles = append(profiles, profile)
 	}
-	var err error
 	if deps.Harnesses, err = harness.NewRegistry(defaults, profiles...); err != nil {
 		t.Fatal(err)
 	}
-	h := Play(t, deps, claude.KindClaude)
+	h := Play(t, deps, kind)
 	for _, profile := range profiles {
 		WriteStandIn(t, h.home, profile.Kind())
 	}
@@ -188,17 +192,23 @@ func PlayAll(t *testing.T, deps *spawn.Deps) *Hosts {
 }
 
 // played is a harness whose Crews' agent is the stand-in.
-type played struct{ harness.Profile }
+type played struct {
+	harness.Profile
+	stand harness.DirectAgent
+}
 
 func (p played) Capabilities() harness.Capabilities {
 	caps := p.Profile.Capabilities()
 	if caps.Direct.Verified() {
-		caps.Direct.Impl = playedAgent{caps.Direct.Impl}
+		caps.Direct.Impl = playedAgent{caps.Direct.Impl, p.stand}
 	}
 	return caps
 }
 
-type playedAgent struct{ harness.DirectAgent }
+type playedAgent struct {
+	harness.DirectAgent
+	stand harness.DirectAgent
+}
 
 // Direct is what the harness makes of the launch, with the stand-in's own argv
 // and lines. The session is the one the launch resumes, or a new one: such a
@@ -215,7 +225,7 @@ func (a playedAgent) Direct(spec harness.DirectSpec) (harness.DirectLaunch, erro
 		}
 	}
 	spec.Launch = session
-	stand, err := claude.Claude{}.Capabilities().Direct.Impl.Direct(spec)
+	stand, err := a.stand.Direct(spec)
 	launch.Args, launch.Conn = stand.Args, stand.Conn
 	return launch, err
 }

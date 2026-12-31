@@ -528,7 +528,7 @@ func TestAStartEndsTheHostAnInterruptedOneLeft(t *testing.T) {
 		if err := crewhost.WriteLaunch(d.dir, launch); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := d.deps.Hosts.StartHost(spawn.HostSpec{Dir: d.dir, Env: os.Environ(), Log: crewhost.OutputPath(d.dir)}); err != nil {
+		if _, _, err := d.deps.Hosts.StartHost(spawn.HostSpec{Argv: []string{"mate", "crew", "host"}, Dir: d.dir, Env: os.Environ(), Log: crewhost.OutputPath(d.dir)}); err != nil {
 			t.Fatal(err)
 		}
 		crewtest.AwaitStatus(t, d.dir, crewhost.StatusIdle)

@@ -98,7 +98,7 @@ func playCrews(t *testing.T, deps *spawn.Deps) *crewtest.Hosts {
 	t.Helper()
 	var n atomic.Int64
 	deps.NewSessionID = func() string { return session(int(n.Add(1))) }
-	return crewtest.PlayAll(t, deps)
+	return crewtest.PlayAll(t, deps, claude.KindClaude)
 }
 
 // session is the nth session id the test's crews were given.
