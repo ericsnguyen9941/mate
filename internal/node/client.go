@@ -55,8 +55,8 @@ func Dial(w *store.Workspace, name string) (Client, error) {
 }
 
 // command is `ssh <node> mate node serve --root <root> <op>`, run by the
-// user's login shell so that mate, herdr and the harnesses are on PATH as
-// they are for a person.
+// user's login shell so that mate, git and the harnesses are on PATH as they
+// are for a person.
 func (c Client) command(ctx context.Context, op string) *exec.Cmd {
 	binary := c.Config.Binary
 	if binary == "" {

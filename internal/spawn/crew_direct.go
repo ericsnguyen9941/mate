@@ -60,19 +60,22 @@ func (h thisMachine) directRunner(plan crewPlan, launch harness.LaunchSpec, agen
 }
 
 // crewPlaceLine is where a started crew runs, for a one-line result.
-func crewPlaceLine(pane, pid string) string {
+func crewPlaceLine(pane, pid, node string) string {
+	if node != "" {
+		return "on node " + node
+	}
 	if pid != "" {
 		return "with no terminal, host pid " + pid
 	}
 	return "in pane " + pane
 }
 
-// Place is where the crew runs: "in pane <id>", or for a direct crew "with
-// no terminal, host pid <n>".
-func (r CrewResult) Place() string { return crewPlaceLine(r.Pane, r.PID) }
+// Place is where the crew runs: "in pane <id>", for a direct crew "with no
+// terminal, host pid <n>", or "on node <name>".
+func (r CrewResult) Place() string { return crewPlaceLine(r.Pane, r.PID, r.Node) }
 
 // Place is CrewResult.Place for a relaunched crew.
-func (r RelaunchResult) Place() string { return crewPlaceLine(r.Pane, r.PID) }
+func (r RelaunchResult) Place() string { return crewPlaceLine(r.Pane, r.PID, r.Node) }
 
 // CrewHostArgv is the command a direct crew's host runs as.
 func CrewHostArgv(binary, root, project, crew string) []string {

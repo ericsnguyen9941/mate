@@ -91,8 +91,12 @@ func sayLocked(ctx context.Context, w *store.Workspace, project, crew string, li
 			return said, observability.NewError(observability.CodeStateConflict, fmt.Sprintf(
 				"crew %s/%s is being started or stopped, so nothing was sent; try again in a moment", project, crew))
 		}
+		core, given := "a running core", "`mate core status` says `not running` or `not restarting`"
+		if w.NodeOf() != "" { // whoever reads this is on the hub, whose core is another
+			core, given = "this node's core", "it does not"
+		}
 		return said, observability.NewError(observability.CodeRuntimeUnavailable, fmt.Sprintf(
-			"the host of crew %s/%s is gone, so nothing was sent; a running core starts it again within seconds, on the same session: send the line then. Only when `mate core status` says `not running` or `not restarting`, use `mate crew relaunch %s %s`, which starts a fresh session", project, crew, project, crew))
+			"the host of crew %s/%s is gone, so nothing was sent; %s starts it again within seconds, on the same session: send the line then. Only when %s, use `mate crew relaunch %s %s`, which starts a fresh session", project, crew, core, given, project, crew))
 	}
 	unknown := func(err error) error {
 		return observability.WrapError(observability.CodeRuntimeUnavailable, fmt.Sprintf(

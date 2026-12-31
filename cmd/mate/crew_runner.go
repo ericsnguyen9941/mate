@@ -60,7 +60,7 @@ func warnCrewRunner(stderr io.Writer, key, value string) {
 // crewRunnerLine says what a setting means for the next spawn.
 func crewRunnerLine(value string) string {
 	if store.CrewRunnerMode(value) == store.CrewRunnerDirect {
-		return "crew runner: direct - a new crew runs in a background host of its own, without a terminal; one whose harness cannot, or that runs on a node, gets a Herdr pane; crews already there keep theirs"
+		return "crew runner: direct - a new crew runs in a background host of its own, without a terminal; one whose harness cannot gets a Herdr pane; crews already there keep theirs"
 	}
-	return "crew runner: herdr - a new crew runs in a Herdr pane; crews already there keep theirs"
+	return "crew runner: herdr - a new crew runs in a Herdr pane, and one on a node in a background host there; crews already there keep theirs"
 }

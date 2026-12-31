@@ -19,9 +19,9 @@ import (
 // A crew on a node (docs/plans/cluster-2026-12-28.md). The node runs the
 // ordinary SpawnCrew, StopCrew and RelaunchCrew in its own workspace; what is
 // here is the hub's half: what it decides before it asks, and the record it
-// keeps. That record names no agent, pane or worktree, which every reader
-// already takes for "nothing of it runs on this machine", so recovery, the
-// observer and gc leave it alone.
+// keeps. That record names no runner, agent, host, pane or worktree, which
+// every reader already takes for "nothing of it runs on this machine", so
+// recovery, the observer, the watch over crew hosts and gc leave it alone.
 
 // PullCrew brings the copy of a crew on a node up to date and returns what
 // the node said of it.
@@ -157,21 +157,17 @@ func (h onNode) spawn(ctx context.Context, plan crewPlan) (CrewResult, error) {
 		})
 		return CrewResult{}, err
 	}
-	note, runnerNote := reply.Note, ""
-	if plan.runner == store.CrewRunnerDirect {
-		runnerNote = "runs in a Herdr pane: crew_runner is for the crews of this machine"
-	}
+	note := reply.Note
 	if _, err := node.Pull(ctx, w, git, c, plan.project, plan.crew); err != nil {
 		note = strings.TrimPrefix(note+"; the crew runs, but its first state was not read: "+err.Error(), "; ")
 	}
 	return CrewResult{
-		Project: plan.project, Crew: plan.crew, Node: on, Note: note, RunnerNote: runnerNote,
+		Project: plan.project, Crew: plan.crew, Node: on, Note: note, Omitted: reply.Omitted,
 		Harness: plan.kind, Model: plan.model, Effort: plan.effort, EffortOmitted: reply.EffortOmitted,
 		Budget: plan.budget, Task: plan.task, Repo: plan.repoCfg.Name, Branch: plan.branch,
 		Delivery: plan.delivery, Size: plan.size, Worktree: reply.Worktree,
 		BriefPath: w.CrewBrief(plan.project, plan.crew), StatusPath: statusPath, StartedAt: startedAt,
-		TrustDialog: reply.TrustDialog, UpdateDialog: reply.UpdateDialog,
-		BriefDelivered: reply.BriefDelivered, DeliveryWarning: reply.DeliveryWarning, PaneTail: reply.PaneTail,
+		BriefDelivered: reply.BriefDelivered, DeliveryWarning: reply.DeliveryWarning, PaneTail: reply.Tail,
 	}, nil
 }
 
@@ -236,7 +232,7 @@ func (h onNode) stop(ctx context.Context, project, crew string, _ map[string]str
 			return out, err
 		}
 	}
-	out.AlreadyGone, out.TabClosed = reply.AlreadyGone || rec.Missing, true
+	out.AlreadyGone, out.Direct, out.Untaken = reply.AlreadyGone || rec.Missing, true, reply.Untaken
 	out.Forced, out.WorktreeRemoved = reply.Forced, reply.WorktreeRemoved
 	if branchExists {
 		if err := git.DeleteBranch(ctx, repo, out.Branch); err != nil {
@@ -278,9 +274,9 @@ func (h onNode) relaunch(ctx context.Context, project, crew, note string, meta m
 	_, _ = node.Pull(ctx, w, deps.git(), c, project, crew)
 	return RelaunchResult{
 		Project: project, Crew: crew, Harness: harness.Kind(meta[MetaHarness]), Model: meta[MetaModel], Effort: harness.Effort(meta[MetaEffort]),
-		Agent: CrewAgentNamePrefix + "-" + crew, Pane: "on node " + on, Repo: meta[store.MetaRepo], Branch: meta[MetaBranch], Worktree: reply.Worktree,
-		BriefPath: w.CrewBrief(project, crew), Stopped: reply.Stopped,
-		DeliveryWarning: reply.DeliveryWarning, PaneTail: reply.PaneTail,
+		Agent: CrewAgentNamePrefix + "-" + crew, Node: on, Repo: meta[store.MetaRepo], Branch: meta[MetaBranch], Worktree: reply.Worktree,
+		BriefPath: w.CrewBrief(project, crew), Stopped: reply.Stopped, Note: reply.Note, Omitted: reply.Omitted,
+		DeliveryWarning: reply.DeliveryWarning, PaneTail: reply.Tail,
 	}, nil
 }
 
@@ -389,7 +385,8 @@ func ServeStop(ctx context.Context, w *store.Workspace, deps Deps, req node.Stop
 			return node.StopReply{}, err
 		}
 	}
-	return node.StopReply{AlreadyGone: res.AlreadyGone, Forced: res.Forced, WorktreeRemoved: res.WorktreeRemoved, Cleanup: cleanupMeta(res.Cleanup)}, nil
+	return node.StopReply{AlreadyGone: res.AlreadyGone, Forced: res.Forced, WorktreeRemoved: res.WorktreeRemoved,
+		Cleanup: cleanupMeta(res.Cleanup), Untaken: res.Untaken}, nil
 }
 
 func cleanupMeta(r teardown.Report) string {

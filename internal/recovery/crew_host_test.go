@@ -151,3 +151,54 @@ func TestRunLeavesADirectCrewSomebodyFasterStopped(t *testing.T) {
 		t.Errorf("meta = %v", got)
 	}
 }
+
+// On a node the crew that an earlier mate left in a pane comes back in a host,
+// and no Herdr server is started for it.
+func TestRunMovesANodesLostPaneCrewToAHost(t *testing.T) {
+	t.Setenv(claude.ClaudeConfigDirEnv, "")
+	w := crewtest.Workspace(t, "shop")
+	fake := runtime.NewFake()
+	rt := &herdrDown{Fake: fake}
+	d := deps(t, rt, fake.Names)
+	hosts := crewtest.Play(t, &d, claude.KindClaude)
+	d.NewSessionID = crewhost.NewID
+	crewtest.Spawn(t, w, d, "shop", "k3", claude.KindClaude)
+	session := hosts.Ran()[0]
+	hosts.Kill(w.CrewDir("shop", "k3"))
+	meta, err := w.ReadCrewMeta("shop", "k3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{store.MetaCrewRunner, store.MetaCrewPID, store.MetaCrewSocket} {
+		delete(meta, key)
+	}
+	meta[spawn.MetaPane] = "w1:p1"
+	if err := w.WriteCrewMeta("shop", "k3", meta); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(w.WorkspaceFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(w.WorkspaceFile(), append(data, "\nnode_of: hub-1\n"...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.LoadConfig(); err != nil {
+		t.Fatal(err)
+	}
+	fake.SessionNotRunning = true
+
+	res := Run(context.Background(), w, d, nil)
+	if res.Err != nil || len(res.Items) != 1 || res.Items[0].Err != nil || !res.Items[0].Resumed {
+		t.Fatalf("result = %+v", res)
+	}
+	if len(rt.order) != 0 {
+		t.Errorf("calls = %v, want no Herdr server started", rt.order)
+	}
+	if meta, err = w.ReadCrewMeta("shop", "k3"); err != nil || !store.CrewDirect(meta) || meta[spawn.MetaPane] != "" {
+		t.Errorf("meta = %v, %v", meta, err)
+	}
+	if ran := hosts.Ran(); len(ran) != 2 || ran[1] != session+" resumed" {
+		t.Errorf("agents = %q, want the second on the first's session", ran)
+	}
+}

@@ -39,7 +39,7 @@ const (
 )
 
 // nodeDeps is what spawn's calls to a node take: git and nothing else. The
-// pane, and so Herdr and the observer, are the node's.
+// agent, its host and the observer are the node's.
 var nodeDeps = spawn.Deps{}
 
 const nodeUsage = "usage: mate node <add|list|check|remove> ..."
@@ -403,16 +403,11 @@ func tellOnNode(w *store.Workspace, project, crew, source, text string, req node
 func nodeSourceArg(source string) string { return "--from=" + source }
 
 // errCrewOnNode is why the console has no pane to show for a crew on a node,
-// and how to see it.
-func errCrewOnNode(w *store.Workspace, project, crew, on string) error {
-	host := on
-	if n, err := w.Node(on); err == nil {
-		host = n.SSH
-	}
-	meta, _ := w.ReadCrewMeta(project, crew)
+// and how to see it and talk to it.
+func errCrewOnNode(project, crew, on string) error {
 	return observability.NewError(observability.CodeStateConflict, fmt.Sprintf(
-		"crew %s of %s runs on node %s; `mate peek %s %s` reads its pane, and `ssh -t %s herdr --session %s agent attach %s` opens it",
-		crew, project, on, project, crew, host, dashIfEmpty(meta[node.MetaNodeSession]), dashIfEmpty(meta[node.MetaNodeAgent])))
+		"crew %s of %s runs on node %s and has no pane here; read it with mate peek %s %s, talk to it with mate send %s %s \"<text>\"",
+		crew, project, on, project, crew, project, crew))
 }
 
 // expandHome is path with a leading ~/ in this user's home.

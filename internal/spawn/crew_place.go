@@ -13,7 +13,7 @@ import (
 )
 
 // crewPlace is the machine a crew runs on: every step of a crew's life that
-// touches its pane or its worktree. What does not depend on the machine -
+// touches its agent or its worktree. What does not depend on the machine -
 // what may be asked for, who may ask, what a closed crew answers, the merge
 // itself - stays in SpawnCrew, StopCrew, RelaunchCrew and MergeCrew, once.
 type crewPlace interface {
@@ -101,5 +101,5 @@ func (h onNode) readyToMerge(ctx context.Context, project, crew string, _ map[st
 
 func (h onNode) handle(_ context.Context, project, crew string, _ map[string]string) (runtime.AgentHandle, harness.Kind, error) {
 	return runtime.AgentHandle{}, "", observability.NewError(observability.CodeStateConflict,
-		fmt.Sprintf("crew %s of %s runs on node %s; it has no pane on this machine", crew, project, h.name))
+		fmt.Sprintf("crew %s of %s runs on node %s and has no pane on this machine; `mate peek %s %s` shows what it does", crew, project, h.name, project, crew))
 }

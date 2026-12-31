@@ -35,7 +35,9 @@ type RelaunchResult struct {
 	Workspace string
 	Tab       string
 	Pane      string
-	// PID, RunnerNote and Omitted are as in CrewResult.
+	// Node, Note, PID, RunnerNote and Omitted are as in CrewResult.
+	Node       string
+	Note       string
 	PID        string
 	RunnerNote string
 	Omitted    []string
@@ -93,8 +95,8 @@ type RelaunchOptions struct {
 	// ignored with it.
 	Fresh *FreshSession
 	// Lost starts a direct crew again only when its host is dead and nobody
-	// else sees to it, and is ErrCrewNotLost otherwise. For a crew in a pane
-	// it changes nothing.
+	// else sees to it, and is ErrCrewNotLost otherwise. Of a crew in a pane
+	// the caller has asked Herdr.
 	Lost bool
 }
 
@@ -150,7 +152,7 @@ func RelaunchCrew(ctx context.Context, w *store.Workspace, deps Deps, project, c
 	if err != nil {
 		return RelaunchResult{}, err
 	}
-	if store.CrewDirect(meta) {
+	if store.CrewDirect(meta) || w.NodeOf() != "" {
 		// Held from before the old agent is ended until the new one is in the
 		// meta: a relaunch beside this one waits, and the observer does not
 		// call the agent in between `runtime_lost`.
@@ -173,7 +175,7 @@ func RelaunchCrew(ctx context.Context, w *store.Workspace, deps Deps, project, c
 		// The project may have been removed while this waited, by another
 		// process. A file that cannot be read says no such thing.
 		_ = w.LoadConfig()
-		if opt.Lost {
+		if opt.Lost && store.CrewDirect(meta) {
 			if err := checkLost(ctx, w, project, crew, meta); err != nil {
 				return RelaunchResult{}, err
 			}
@@ -250,6 +252,11 @@ func (h thisMachine) relaunch(ctx context.Context, project, crew, note string, m
 		autocompact: w.CrewAutocompact(),
 		runner:      meta[store.MetaCrewRunner],
 	}
+	if w.NodeOf() != "" {
+		// A crew that an earlier mate of this node left in a pane too: its old
+		// agent is ended in its pane, or the relaunch is refused.
+		plan.runner = store.CrewRunnerDirect
+	}
 
 	if opt.Fresh != nil {
 		opt.Resume = false
@@ -266,7 +273,7 @@ func (h thisMachine) relaunch(ctx context.Context, project, crew, note string, m
 		if err := writeSessionInput(ctx, w, deps, project, crew, ordinal, briefPath, worktree, repoCfg, *opt.Fresh); err != nil {
 			return RelaunchResult{}, err
 		}
-		if store.CrewDirect(meta) {
+		if store.CrewDirect(meta) || w.NodeOf() != "" {
 			// Whoever asked is told that it failed and asks again: no later
 			// start may name this input beside the new one.
 			defer func() {
@@ -422,7 +429,7 @@ func (h thisMachine) relaunch(ctx context.Context, project, crew, note string, m
 		if launch, err = buildCrewLaunchSpec(ctx, plan, prep); err != nil {
 			return RelaunchResult{}, err
 		}
-		if store.CrewDirect(meta) {
+		if store.CrewDirect(meta) || place != nil {
 			ordinal++ // its host tells one conversation from the next by it
 		}
 		if started, err = start(); err != nil {
