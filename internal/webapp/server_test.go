@@ -175,6 +175,23 @@ func TestAMessageWithAFileIsRefusedWhole(t *testing.T) {
 	}
 }
 
+func TestStreamsShareASnapshot(t *testing.T) {
+	loads := 0
+	c := &snapshots{load: func(context.Context) (query.Snapshot, error) { loads++; return query.Snapshot{}, nil }}
+	for range 3 {
+		_, _ = c.get(t.Context())
+	}
+	if loads != 1 {
+		t.Errorf("three readers made %d snapshots", loads)
+	}
+	if c.stale(); loads != 1 {
+		t.Error("it was read with nobody asking")
+	}
+	if _, _ = c.get(t.Context()); loads != 2 {
+		t.Error("what an action did waits")
+	}
+}
+
 func TestAnotherHostNameIsRefused(t *testing.T) {
 	srv, _ := lab(t, nil, asked)
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/api/orchestration/shell", nil)

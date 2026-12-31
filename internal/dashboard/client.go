@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
+	"github.com/nguyenngocanh94/mate/internal/query"
 )
 
 // The core's client routes (CON-212): what a program of this user's on this
@@ -85,6 +87,12 @@ func (s *Server) handleSnapshot(w http.ResponseWriter, r *http.Request) {
 	// The engine shares its snapshot between readers: only this copy's
 	// field is cleared.
 	snap.Commands = nil
+	if r.URL.Query().Has(coreapi.QueryNoBox) {
+		snap.Projects = slices.Clone(snap.Projects)
+		for i := range snap.Projects {
+			snap.Projects[i].Box = query.Field[query.BoxView]{}
+		}
+	}
 	writeClientJSON(w, http.StatusOK, snap)
 }
 

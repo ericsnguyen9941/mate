@@ -44,7 +44,7 @@ func cmdApp(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	defer core.Close()
-	opts := webapp.Options{Root: w.Root(), MateDir: w.MateDir, CrewDir: w.CrewDir, Snapshot: core.Snapshot,
+	opts := webapp.Options{Root: w.Root(), MateDir: w.MateDir, CrewDir: w.CrewDir, Snapshot: core.SnapshotNoBox,
 		UI: os.DirFS(*ui), Log: func(line string) { fmt.Fprintln(stderr, "not answered:", line) }}
 	if *act {
 		opts.Act = core.Act

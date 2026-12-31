@@ -111,6 +111,23 @@ func (c *Client) Snapshot(ctx context.Context) (query.Snapshot, error) {
 	return snap, err
 }
 
+// SnapshotNoBox is Snapshot with no Project's Box. A core of an older build
+// sends them all the same, and here they are not read.
+func (c *Client) SnapshotNoBox(ctx context.Context) (query.Snapshot, error) {
+	var got struct {
+		query.Snapshot
+		Projects []struct { // in place of the snapshot's own
+			query.ProjectNode
+			Box struct{}
+		}
+	}
+	err := c.do(ctx, http.MethodGet, coreapi.PathSnapshot+"?"+coreapi.QueryNoBox+"=1", nil, &got)
+	for _, p := range got.Projects {
+		got.Snapshot.Projects = append(got.Snapshot.Projects, p.ProjectNode)
+	}
+	return got.Snapshot, err
+}
+
 // Act is POST coreapi.PathAct: req run by the engine's Act, and the one
 // line it returned. It is a coreapi.ActionFunc. Cancelling ctx stops the
 // wait, not the action: the core runs it to its end.

@@ -19,6 +19,9 @@ const (
 	// PathSnapshot is GET: the engine's snapshot, a query.Snapshot with
 	// no Commands (those are the console's own keys).
 	PathSnapshot = "/api/snapshot"
+	// QueryNoBox asks PathSnapshot to leave out every Project's Box, which
+	// is nearly all of a snapshot's bytes and only a box view's business.
+	QueryNoBox = "nobox"
 	// PathAct is POST: an ActionRequest, run to its end even when the
 	// client goes away; answered with an ActResult.
 	PathAct = "/api/act"

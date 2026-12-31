@@ -2,6 +2,7 @@ package coreclient
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
+	"github.com/nguyenngocanh94/mate/internal/query"
 )
 
 // The client against the core is tested end to end in internal/core
@@ -115,5 +117,27 @@ func TestACoreGoneAfterDial(t *testing.T) {
 	_, err = c.Snapshot(context.Background())
 	if err == nil || !strings.HasPrefix(err.Error(), "mate core on "+sock+": ") || strings.Contains(err.Error(), "http://core") {
 		t.Fatalf("Snapshot with the core gone = %v", err)
+	}
+}
+
+// The page's snapshot leaves the boxes out, whether or not the core knows to.
+func TestSnapshotNoBox(t *testing.T) {
+	var asked string
+	c, err := Dial(serve(t, func(w http.ResponseWriter, r *http.Request) {
+		asked = r.URL.RequestURI()
+		snap := query.Snapshot{WorkspaceID: "w", Projects: []query.ProjectNode{{ProjectID: "p", Crews: []query.CrewNode{{CrewID: "c"}}}}}
+		snap.Projects[0].Box = query.Field[query.BoxView]{State: query.Known}
+		_ = json.NewEncoder(w).Encode(snap)
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := c.SnapshotNoBox(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asked != "/api/snapshot?nobox=1" || snap.WorkspaceID != "w" || len(snap.Projects) != 1 ||
+		snap.Projects[0].Crews[0].CrewID != "c" || snap.Projects[0].Box.State != "" {
+		t.Errorf("%s gave %+v", asked, snap)
 	}
 }

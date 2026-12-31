@@ -84,6 +84,14 @@ type Server struct {
 func New(ctx context.Context, o Options) (*Server, error) {
 	s := &Server{Options: o, mux: http.NewServeMux(), threads: map[string]kept{}, files: map[string]kept{}, aside: map[string]map[int]time.Time{}, sent: map[string][]sent{}, receipts: map[string]*receipt{}, key: make([]byte, 32), ctx: ctx, live: newLive()}
 	_, _ = rand.Read(s.key)
+	shared := &snapshots{load: o.Snapshot}
+	s.Snapshot = shared.get
+	if o.Act != nil {
+		s.Act = func(ctx context.Context, r coreapi.ActionRequest) (string, error) {
+			defer shared.stale() // what it did shows at once
+			return o.Act(ctx, r)
+		}
+	}
 	if err := json.Unmarshal(configJSON, &s.config); err != nil {
 		return nil, err
 	}
@@ -115,6 +123,33 @@ func New(ctx context.Context, o Options) (*Server, error) {
 		files.ServeHTTP(w, r)
 	})
 	return s, nil
+}
+
+// snapshots has everything that follows something share one snapshot.
+type snapshots struct {
+	load coreapi.LoadFunc
+	mu   sync.Mutex
+	last query.Snapshot
+	at   time.Time
+}
+
+func (c *snapshots) get(ctx context.Context) (query.Snapshot, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if time.Since(c.at) < snapshotFor {
+		return c.last, nil
+	}
+	snap, err := c.load(ctx)
+	if err == nil {
+		c.last, c.at = snap, time.Now()
+	}
+	return snap, err
+}
+
+func (c *snapshots) stale() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.at = time.Time{}
 }
 
 // ServeHTTP answers only a page asked for by this machine's own name: a site
@@ -150,6 +185,9 @@ func (s *Server) session() obj {
 }
 
 const (
+	// snapshotFor is how long one snapshot serves everything that follows
+	// something: making and reading one is the page's dearest work.
+	snapshotFor = 3 * time.Second
 	// poll is how often a stream looks for something new.
 	poll = time.Second
 	// gather is how long a stream lets a Mate's events add up.
