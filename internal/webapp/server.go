@@ -581,19 +581,24 @@ func (s *Server) mateStatus(project string) string {
 	return "completed"
 }
 
-// crewStatus is where a Crew stands: what it last reported, but "running"
-// only while it is on a turn.
+// crewStatus is where a Crew stands: "running" while it is on a turn, else
+// what it last reported, or how the turn went that ended with no report.
 func crewStatus(st query.CrewStatus, b *builder) string {
-	switch st {
-	case query.CrewSpawned, query.CrewWorking:
-		if len(b.runs) > 0 {
-			return b.run()["status"].(string)
-		}
-		return "running"
-	case query.CrewNeedsDecision, query.CrewBlocked:
+	ran := ""
+	if len(b.runs) > 0 {
+		ran = b.run()["status"].(string)
+	}
+	switch {
+	case ran == "running":
+		return ran
+	case st == query.CrewNeedsDecision || st == query.CrewBlocked:
 		return "waiting"
-	case query.CrewFailed:
+	case st == query.CrewFailed:
 		return "failed"
+	case (st == query.CrewSpawned || st == query.CrewWorking) && ran == "":
+		return "running" // still starting, or a Crew with no log to read
+	case st == query.CrewSpawned || st == query.CrewWorking:
+		return ran
 	}
 	return "completed"
 }

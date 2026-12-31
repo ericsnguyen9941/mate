@@ -157,6 +157,14 @@ func TestDirectInterruptsOnlyARunningTurn(t *testing.T) {
 	if got := conn.Interrupt(); len(got) != 1 || !strings.Contains(string(got[0]), `"interrupt"`) {
 		t.Errorf("Interrupt = %s", got)
 	}
+	failed := []byte(`{"type":"result","subtype":"error_during_execution","is_error":true}`)
+	if ends, _ := conn.Read(failed); len(ends) != 1 || !ends[0].Failed || ends[0].Text != harness.DirectInterrupted {
+		t.Errorf("the interrupted turn ended %+v, want %q", ends, harness.DirectInterrupted)
+	}
+	conn.Read([]byte(`{"type":"system","subtype":"init","session_id":"s"}`))
+	if ends, _ := conn.Read(failed); len(ends) != 1 || ends[0].Text != "error_during_execution" {
+		t.Errorf("a turn that failed by itself ended %+v", ends)
+	}
 }
 
 // A stopped agent is said nothing more, and the turn Claude starts with what

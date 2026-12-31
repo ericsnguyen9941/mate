@@ -931,7 +931,7 @@ func TestDirectNeedOf(t *testing.T) {
 		"5-hour usage limit reached":                                       harness.NeedQuota,
 		"Error 403, Message: no permission, Status: PERMISSION_DENIED":     "",
 		"Error 503, Message: The model is overloaded, Status: UNAVAILABLE": "",
-		"the turn was interrupted":                                           "",
+		"the turn was interrupted":                                         "",
 		"":                                                                 "",
 	} {
 		var got harness.DirectNeed

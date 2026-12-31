@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""Make T3 Code's web app mate's page: its own name and mark, and none of the
+controls mate's server does not answer. Run in a clean checkout of the commit
+build.sh pins; an edit that no longer fits stops the build."""
+import os
+import re
+import shutil
+import sys
+
+WEB = "apps/web/"
+SRC = WEB + "src/"
+
+
+def edit(path, *subs):
+    with open(path) as f:
+        text = f.read()
+    for old, new in subs:
+        if text.count(old) != 1:
+            sys.exit(f"patch: {path}: {text.count(old)} places, not one, read: {old[:80]!r}")
+        text = text.replace(old, new)
+    with open(path, "w") as f:
+        f.write(text)
+
+
+def cut(path, start, end, new):
+    with open(path) as f:
+        text = f.read()
+    a = text.index(start)
+    z = text.index(end, a) + len(end)
+    with open(path, "w") as f:
+        f.write(text[:a] + new + text[z:])
+
+
+# mate's star, the first path of docs/readme/logo-dark.svg.
+STAR = ("M13.39 17.55L18.48 20.31L16.45 23.85L11.54 20.80L11.71 26.58L7.64 26.58L7.79 20.80"
+        "L2.88 23.85L0.86 20.31L5.95 17.55L0.86 14.80L2.88 11.27L7.79 14.30L7.64 8.54L11.71 8.54"
+        "L11.54 14.30L16.45 11.27L18.48 14.80L13.39 17.55Z")
+
+edit(SRC + "components/T3Wordmark.tsx",
+     ('import { T3_WORDMARK_PATH } from "./t3WordmarkPath";\n\n', ""),
+     ('viewBox="15.5309 37 94.3941 56.96"', 'viewBox="0.4 7.9 18.6 19.3"'),
+     ("d={T3_WORDMARK_PATH}", f'd="{STAR}"'))
+edit(SRC + "components/ui/standalone-page.tsx",
+     ('tracking-tight">Code</span>', 'tracking-tight">mate</span>'))
+
+# One name, with no release channel after it.
+edit(SRC + "branding.logic.ts",
+     ('if (input.stageLabel.trim().toLowerCase() === "latest") {', 'if (input.stageLabel.trim().toLowerCase() !== "nightly") {'))
+icons = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icons")
+for name in os.listdir(icons):
+    shutil.copy(os.path.join(icons, name), WEB + "public/" + name)
+shutil.copy(os.path.join(icons, "apple-touch-icon.png"), "assets/prod/t3-black-web-apple-touch-180.png")
+
+# The side list: the name, and no pages mate does not serve.
+edit(SRC + "components/sidebar/SidebarChrome.tsx",
+     ('aria-label="T3" className="h-[1cap] w-auto shrink-0"',
+      'aria-hidden className="size-3.5 shrink-0 self-center text-[#e77859]"'),
+     ('{"Code"}', '{"mate"}'),
+     ("function SidebarBrandMark(", "const MATE_SERVES: boolean = false;\n\nfunction SidebarBrandMark("),
+     ('{!hiddenEntries.includes("usage") ? (', '{MATE_SERVES && !hiddenEntries.includes("usage") ? ('),
+     ("""          <SidebarUtilityItem
+            icon={
+              <>
+                <GiftIcon />""", """          {MATE_SERVES ? <SidebarUtilityItem
+            icon={
+              <>
+                <GiftIcon />"""),
+     ("""            onClick={handleWrappedClick}
+          />""", """            onClick={handleWrappedClick}
+          /> : null}"""))
+edit(SRC + "state/environments.ts",
+     ("return useAtomValue(environmentSummaries.pullRequestsSupportedAtom);", "return false;"),
+     ("return useAtomValue(environmentSummaries.issuesSupportedAtom);", "return false;"))
+
+# A Mate opens its Crews itself, and mate keeps which are open: no new thread,
+# no settling, snoozing, pinning or renaming one.
+cut(SRC + "components/sidebar/SidebarThreadHeader.tsx",
+    "        <SidebarHeaderIconButton\n          label={gt`New thread`}",
+    "        </SidebarHeaderIconButton>\n", "")
+edit(SRC + "components/Sidebar.tsx",
+     ("settlementSupported={serverConfigs.has(thread.environmentId)}", "settlementSupported={false}"),
+     ("snoozeSupported={serverConfigs.has(thread.environmentId)}", "snoozeSupported={false}"),
+     ("pinningSupported={serverConfigs.has(thread.environmentId)}", "pinningSupported={false}"),
+     ("onContextMenu={handleThreadContextMenu}", "onContextMenu={() => {}}"))
+edit(SRC + "components/sidebar/SidebarThreadRow.tsx",
+     ("  const handleDoubleClick = (event: ReactMouseEvent) => {\n",
+      "  const handleDoubleClick = (event: ReactMouseEvent) => {\n    if (!props.pinningSupported) return;\n"))
+edit(SRC + "components/ChatView.tsx",
+     ("{...(poppedOut ? {} : { onNewThreadInProject: handleNewThreadInActiveProjectStable })}", ""))
+edit(SRC + "components/chat/ChatHeader.tsx",
+     ("          ) : isServerThread ? (\n            <SharedTooltipTrigger",
+      "          ) : isServerThread && MATE_THREAD_MENU ? (\n            <SharedTooltipTrigger"),
+     ("    if (renamingTitle !== null) return;\n    if (!isServerThread && onOpenProjectSettings",
+      "    if (!MATE_THREAD_MENU || renamingTitle !== null) return;\n    if (!isServerThread && onOpenProjectSettings"))
+with open(SRC + "components/chat/ChatHeader.tsx", "a") as f:
+    f.write("\n// mate has nothing to do to a thread from its menu.\nconst MATE_THREAD_MENU: boolean = false;\n")
+
+# No terminal, details or file panel yet.
+edit(SRC + "components/chat/PanelLayoutControls.tsx",
+     ("{showThreadPanelControl ? threadPanelControl : null}", "{MATE_PANELS && showThreadPanelControl ? threadPanelControl : null}"),
+     ("{showTerminalControl ? (", "{MATE_PANELS && showTerminalControl ? ("),
+     ("{showRightPanelControl ? (", "{MATE_PANELS && showRightPanelControl ? ("))
+with open(SRC + "components/chat/PanelLayoutControls.tsx", "a") as f:
+    f.write("\nconst MATE_PANELS: boolean = false;\n")
+
+# The composer: an agent's model is mate's to set, so it is named, not picked,
+# and nothing completes a "/", "@" or "$".
+edit(SRC + "components/chat/ComposerControlsBar.tsx",
+     ("      {composerModelPicker}\n", """      {MATE_PICKS_MODEL ? (
+        composerModelPicker
+      ) : activeThreadModelSelection && activeThreadModelSelection.model !== "default" ? (
+        <span className="truncate px-2 text-xs text-muted-foreground">
+          {activeThreadModelSelection.model}
+        </span>
+      ) : null}
+"""))
+with open(SRC + "components/chat/ComposerControlsBar.tsx", "a") as f:
+    f.write("\nconst MATE_PICKS_MODEL: boolean = false;\n")
+edit(SRC + "composerPlaceholder.ts", ("Ask anything. @ files, $ skills, / commands", "Nhắn cho agent"))
+edit("packages/shared/src/composerTrigger.ts",
+     ("): ComposerTrigger | null {\n  const cursor = clampCursor(text, cursorInput);\n  const wsCheck = isWhitespaceChar ?? isWhitespace;",
+      "): ComposerTrigger | null {\n  if (!MATE_COMPLETES) return null;\n  const cursor = clampCursor(text, cursorInput);\n  const wsCheck = isWhitespaceChar ?? isWhitespace;"))
+with open("packages/shared/src/composerTrigger.ts", "a") as f:
+    f.write("\nconst MATE_COMPLETES: boolean = false;\n")
+
+# The name, wherever the page says it. Not storage keys or package names,
+# which are written t3code.
+for root, _, names in [step for top in (SRC, "packages/client-runtime/src", "packages/shared/src") for step in os.walk(top)]:
+    for name in names:
+        if re.search(r"\.tsx?$", name) and ".test." not in name:
+            path = os.path.join(root, name)
+            with open(path) as f:
+                text = f.read()
+            if "T3 Code" in text:
+                with open(path, "w") as f:
+                    f.write(text.replace("T3 Code", "mate"))
+for path in (WEB + "index.html", WEB + "public/manifest.webmanifest", WEB + "vite.config.ts"):
+    with open(path) as f:
+        text = f.read()
+    with open(path, "w") as f:
+        f.write(text.replace("T3 Code", "mate"))

@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
+	"github.com/nguyenngocanh94/mate/internal/crewhost"
+	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/matehost"
 	"github.com/nguyenngocanh94/mate/internal/query"
 )
@@ -219,5 +221,49 @@ func TestStoppingACrewStopsItsOwnTurn(t *testing.T) {
 	runs = false
 	if err := s.command(t.Context(), stop); err == nil {
 		t.Fatal("stopping a Crew between turns said it had stopped one")
+	}
+}
+
+func TestACrewRunsWhileItIsOnATurn(t *testing.T) {
+	on := func(status string) *builder {
+		b := &builder{}
+		if status != "" {
+			b.runs = append(b.runs, obj{"status": status})
+		}
+		return b
+	}
+	for _, c := range []struct {
+		reported query.CrewStatus
+		turn     string
+		want     string
+	}{
+		{query.CrewSpawned, "", "running"},
+		{query.CrewWorking, "running", "running"},
+		{query.CrewWorking, "interrupted", "interrupted"},
+		{query.CrewWaitMate, "running", "running"}, // spoken to after its report
+		{query.CrewWaitMate, "completed", "completed"},
+		{query.CrewBlocked, "completed", "waiting"},
+		{query.CrewFailed, "completed", "failed"},
+	} {
+		if got := crewStatus(c.reported, on(c.turn)); got != c.want {
+			t.Errorf("a Crew that said %q with its turn %q shows %q, want %q", c.reported, c.turn, got, c.want)
+		}
+	}
+}
+
+func TestAnInterruptedTurnIsNoFailure(t *testing.T) {
+	for text, want := range map[string]string{harness.DirectInterrupted: "interrupted", "the model is gone": "failed"} {
+		dir := t.TempDir()
+		log := `{"at":"2026-12-31T09:00:00Z","kind":"asked","id":"a","text":"go"}` + "\n" +
+			`{"at":"2026-12-31T09:00:01Z","kind":"turn"}` + "\n" +
+			`{"at":"2026-12-31T09:00:02Z","kind":"turn_end","failed":true,"text":"` + text + `"}` + "\n"
+		if err := os.WriteFile(filepath.Join(dir, crewhost.LogName), []byte(log), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		b := &builder{thread: "crew.p.c"}
+		b.crewThread(dir)
+		if got := b.run()["status"]; got != want {
+			t.Errorf("a turn that ended with %q is %v, want %s", text, got, want)
+		}
 	}
 }

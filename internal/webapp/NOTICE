@@ -1,6 +1,7 @@
 config.json is taken from the answers of T3 Code's server
 (https://github.com/pingdotgg/t3code, commit 1a2d9908), under this licence.
-mate is not affiliated with T3 Tools, Inc.
+The page itself is that project's web app, built by scripts/webui with mate's
+name, mark and changes. mate is not affiliated with T3 Tools, Inc.
 
 MIT License
 
