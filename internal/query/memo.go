@@ -3,6 +3,9 @@ package query
 import (
 	"os"
 	"sync"
+	"time"
+
+	"github.com/nguyenngocanh94/mate/internal/box"
 )
 
 // The core loads the workspace every two seconds while a UI reads it
@@ -17,7 +20,9 @@ import (
 // size and mtime - the identity box's memo (internal/box/memo.go) and the
 // timeline's caches already trust, because every writer of these files
 // appends or replaces the file whole, which moves one of the two. A file
-// whose stamp is what it was is stat'ed and not read.
+// whose stamp is what it was is stat'ed and not read. A second change within
+// a clock tick can move neither, so nothing is kept for a file that has only
+// just changed (box.SettleTime): the next load reads it again.
 //
 // What is kept is exactly what the derivation would return again, and it
 // is shared with every Snapshot that carries it: a reader never writes to a
@@ -34,14 +39,19 @@ import (
 type stamp struct {
 	size, mtime int64
 	ok          bool
+	// fresh is set when the file had not settled (box.Settled): it may
+	// change again and keep this size and mtime. No value is kept at a
+	// fresh stamp, so none is found at one.
+	fresh bool
 }
 
 func statStamp(path string) stamp {
+	asOf := time.Now()
 	fi, err := os.Stat(path)
 	if err != nil {
 		return stamp{}
 	}
-	return stamp{size: fi.Size(), mtime: fi.ModTime().UnixNano(), ok: true}
+	return stamp{size: fi.Size(), mtime: fi.ModTime().UnixNano(), ok: true, fresh: !box.Settled(fi.ModTime(), asOf)}
 }
 
 // memoCell keeps one value per path, with the key it was derived at.
@@ -92,7 +102,8 @@ func (c *memoCell[K, V]) forget(path string) {
 
 // byStamp is derive(path) through cell: the value kept for path when the
 // file's stamp is what it was, else derive's, kept when ok. A file that
-// cannot be stat'ed is derived every time and forgotten.
+// cannot be stat'ed, or has only just changed, is derived every time and
+// forgotten.
 func byStamp[V any](cell *memoCell[stamp, V], path string, derive func() (V, bool)) V {
 	now := statStamp(path)
 	if now.ok {
@@ -101,7 +112,7 @@ func byStamp[V any](cell *memoCell[stamp, V], path string, derive func() (V, boo
 		}
 	}
 	v, ok := derive()
-	if ok && now.ok {
+	if ok && now.ok && !now.fresh {
 		cell.put(path, now, v)
 	} else {
 		cell.forget(path)

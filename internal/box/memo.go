@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/nguyenngocanh94/mate/internal/crewstate"
 	"github.com/nguyenngocanh94/mate/internal/store"
@@ -28,8 +29,10 @@ import (
 // mtime, which is the identity the timeline's transcript cache and its
 // telemetry cursor already trust. Every writer of these files appends under
 // the store's lock or replaces the file whole (store.WriteCrewMeta), so a
-// change always moves the size or the mtime. LoadSince keeps its own cursor
-// and does not use the memo.
+// change moves the size or the mtime - except one that lands within a clock
+// tick of the change before it, so a file that has only just changed is read
+// again by the next Load (SettleTime). LoadSince keeps its own cursor and
+// does not use the memo.
 //
 // It is per process and bounded by the workspace: each Load keeps only the
 // files it read, so a crew whose files are gone is forgotten by the next
@@ -79,19 +82,43 @@ type dirMemo struct {
 // tell a View it has seen from a new one (View.Generation).
 var generation atomic.Uint64
 
+// SettleTime is how long a file must have been left alone before its size
+// and mtime stand for what it holds. A Linux kernel before 6.13 takes an
+// mtime from a clock that moves once a tick (1 to 10 ms, and some ticks late
+// on a virtual machine whose host is busy), so two changes in one tick leave
+// the same mtime, and in a directory the same size: a Load between them
+// would keep the first as the answer for the second. The time is many ticks;
+// all it costs is one more read of a file that was loaded right after it
+// changed.
+const SettleTime = 100 * time.Millisecond
+
+// Settled reports whether a file whose mtime is this one, seen by a stat
+// that began at asOf, has settled: any later change to it gets another
+// mtime. Git asks the same of its index ("racily clean" entries). An mtime
+// in the future never settles until the clock has passed it.
+func Settled(mtime, asOf time.Time) bool { return asOf.Sub(mtime) >= SettleTime }
+
 // stamp is a file's identity for the memo: its size and mtime. A file that
 // is not there has none (ok false).
 type stamp struct {
 	size, mtime int64
+	// fresh is set when the file had not Settled: it may change again and
+	// keep this size and mtime.
+	fresh bool
 }
 
 func statStamp(path string) (stamp, os.FileInfo, bool) {
+	asOf := time.Now()
 	fi, err := os.Stat(path)
 	if err != nil {
 		return stamp{}, nil, false
 	}
-	return stamp{size: fi.Size(), mtime: fi.ModTime().UnixNano()}, fi, true
+	return stamp{size: fi.Size(), mtime: fi.ModTime().UnixNano(), fresh: !Settled(fi.ModTime(), asOf)}, fi, true
 }
+
+// holds reports whether what was read at this stamp is still what the file,
+// now at the other, holds. A fresh stamp holds for nothing.
+func (at stamp) holds(now stamp) bool { return !at.fresh && at == now }
 
 // linesMemo is an append-only file's parsed lines and the offset its last
 // read stopped at.
@@ -105,7 +132,7 @@ type linesMemo[T any] struct {
 // does not hold. readFrom is the store's reader. The returned slice is
 // shared with the memo and must not be written to.
 func (m linesMemo[T]) read(now stamp, readFrom func(int64) ([]T, int64, error)) (linesMemo[T], error) {
-	if m.at == now && m.next > 0 {
+	if m.at.holds(now) && m.next > 0 {
 		return m, nil
 	}
 	from, prior := int64(0), []T(nil)
@@ -172,7 +199,7 @@ func newLoadReader(ws Workspace, project string) *loadReader {
 func (r *loadReader) listCrews() ([]string, error) {
 	dir := r.ws.CrewsDir(r.project)
 	now, _, ok := statStamp(dir)
-	if ok && r.held.crews.ok && r.held.crews.at == now {
+	if ok && r.held.crews.ok && r.held.crews.at.holds(now) {
 		r.next.crews = r.held.crews
 		return r.held.crews.crews, nil
 	}
@@ -203,7 +230,7 @@ func (r *loadReader) crewClosed(i int) bool {
 	if !ok {
 		return false
 	}
-	if held, ok := r.held.closed[path]; ok && held.at == now {
+	if held, ok := r.held.closed[path]; ok && held.at.holds(now) {
 		r.next.closed[path] = held
 		return held.closed
 	}
@@ -228,7 +255,7 @@ func (r *loadReader) status(i int) ([]store.StatusEntry, int64, os.FileInfo, err
 		lines, next, err := r.ws.ReadStatus(r.project, crew, 0)
 		return lines, next, nil, err
 	}
-	if r.held.status[path].at != now {
+	if !r.held.status[path].at.holds(now) {
 		r.moved = true
 	}
 	m, err := r.held.status[path].read(now, func(from int64) ([]store.StatusEntry, int64, error) {
@@ -250,7 +277,7 @@ func (r *loadReader) sent() ([]store.SentEntry, int64, error) {
 		}
 		return r.ws.ReadSent(r.project, 0)
 	}
-	if r.held.sent.at != now {
+	if !r.held.sent.at.holds(now) {
 		r.moved = true
 	}
 	m, err := r.held.sent.read(now, func(from int64) ([]store.SentEntry, int64, error) {
@@ -272,7 +299,7 @@ func (r *loadReader) incidents() ([]store.IncidentEntry, int64, error) {
 		}
 		return r.ws.ReadIncidents(r.project, 0)
 	}
-	if r.held.incidents.at != now {
+	if !r.held.incidents.at.holds(now) {
 		r.moved = true
 	}
 	m, err := r.held.incidents.read(now, func(from int64) ([]store.IncidentEntry, int64, error) {
