@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -147,6 +148,30 @@ func TestAPageWithNoActOnlyLooks(t *testing.T) {
 	next := ask(t, srv, "orchestration.dispatchCommand", `{"type":"message.dispatch","commandId":"k","threadId":"crew.p.c","messageId":"m","text":"x"}`)
 	if exit := next()["exit"].(map[string]any); exit["_tag"] != "Failure" {
 		t.Fatalf("exit = %v, want a refusal", exit)
+	}
+}
+
+func TestACommandAskedTwiceRunsOnce(t *testing.T) {
+	var runs atomic.Int32
+	srv, _ := lab(t, func(context.Context, coreapi.ActionRequest) (string, error) { runs.Add(1); return "", nil }, asked)
+	for range 2 {
+		next := ask(t, srv, "orchestration.dispatchCommand", `{"type":"message.dispatch","commandId":"k","threadId":"crew.p.c","messageId":"m","text":"x","attachments":[]}`)
+		if exit := next()["exit"].(map[string]any); exit["_tag"] != "Success" {
+			t.Fatalf("exit = %v", exit)
+		}
+	}
+	if n := runs.Load(); n != 1 {
+		t.Fatalf("the message was sent %d times, want once", n)
+	}
+}
+
+func TestAMessageWithAFileIsRefusedWhole(t *testing.T) {
+	for _, extra := range []string{`"attachments":[{"type":"image"}]`, `"attachments":[],"context":{"version":1,"records":[{"contextId":"a"}]}`} {
+		srv, _ := lab(t, func(context.Context, coreapi.ActionRequest) (string, error) { t.Error("it was sent"); return "", nil }, asked)
+		next := ask(t, srv, "orchestration.dispatchCommand", `{"type":"message.dispatch","commandId":"k","threadId":"crew.p.c","messageId":"m","text":"x",`+extra+`}`)
+		if exit := next()["exit"].(map[string]any); exit["_tag"] != "Failure" {
+			t.Fatalf("%s: exit = %v, want a refusal", extra, exit)
+		}
 	}
 }
 

@@ -61,10 +61,11 @@ type Server struct {
 	config obj
 	mux    *http.ServeMux
 
-	mu      sync.Mutex
-	threads map[string]kept // by the file each is built from
-	sentMu  sync.Mutex
-	sent    map[string][]sent // by thread
+	mu       sync.Mutex
+	threads  map[string]kept // by the file each is built from
+	sentMu   sync.Mutex
+	sent     map[string][]sent   // by thread
+	receipts map[string]*receipt // by command id
 
 	ctx  context.Context // the server's own, which its listening ends with
 	live *live
@@ -72,7 +73,7 @@ type Server struct {
 
 // New makes a Server, which listens to the Mates until ctx ends.
 func New(ctx context.Context, o Options) (*Server, error) {
-	s := &Server{Options: o, mux: http.NewServeMux(), threads: map[string]kept{}, sent: map[string][]sent{}, ctx: ctx, live: newLive()}
+	s := &Server{Options: o, mux: http.NewServeMux(), threads: map[string]kept{}, sent: map[string][]sent{}, receipts: map[string]*receipt{}, ctx: ctx, live: newLive()}
 	if err := json.Unmarshal(configJSON, &s.config); err != nil {
 		return nil, err
 	}
@@ -278,8 +279,14 @@ func (s *Server) followThread(ctx context.Context, k call, id string) {
 // or a stop of the Mate's turn. It goes through the core, as a press on
 // any other page does.
 func (s *Server) dispatch(ctx context.Context, k call) {
-	var in struct{ Type, CommandID, ThreadID, MessageID, Text string }
-	_ = json.Unmarshal(k.payload, &in)
+	var in struct {
+		Type, CommandID, ThreadID, MessageID, Text string
+		Attachments                                []json.RawMessage
+		Context                                    struct{ Records []json.RawMessage }
+	}
+	if err := json.Unmarshal(k.payload, &in); err != nil {
+		s.Log("command: " + err.Error())
+	}
 	refuse := func(err error) {
 		_ = k.fail(ctx, obj{"_tag": "OrchestrationV2DispatchCommandError", "commandId": in.CommandID,
 			"commandType": in.Type, "message": err.Error()})
@@ -295,6 +302,10 @@ func (s *Server) dispatch(ctx context.Context, k call) {
 		return
 	case s.Act == nil:
 		refuse(fmt.Errorf("this page only looks"))
+		return
+	case len(in.Attachments)+len(in.Context.Records) > 0:
+		// Sent without them, the message would say something else.
+		refuse(fmt.Errorf("mate cannot take files, images or quoted context yet; nothing was sent"))
 		return
 	case in.Type == "message.dispatch" && crew == "":
 		req.Action = coreapi.ActionSay
@@ -312,11 +323,44 @@ func (s *Server) dispatch(ctx context.Context, k call) {
 		s.sent[in.ThreadID] = append(s.sent[in.ThreadID], sent{in.MessageID, in.Text, time.Now()})
 		s.sentMu.Unlock()
 	}
-	if _, err := s.Act(context.WithoutCancel(ctx), req); err != nil {
+	err := s.once(in.CommandID, func() error {
+		_, err := s.Act(context.WithoutCancel(ctx), req)
+		return err
+	})
+	if err != nil {
 		refuse(err)
 		return
 	}
 	_ = k.done(ctx, obj{"sequence": 1})
+}
+
+// receipt is how a command of the page's went.
+type receipt struct {
+	done chan struct{}
+	err  error
+}
+
+// once runs a command the first time its id is seen, and tells a second
+// ask how that went: a page that lost its socket before the answer may ask
+// again, and a message must not reach an agent twice.
+func (s *Server) once(id string, run func() error) error {
+	if id == "" {
+		return run()
+	}
+	s.sentMu.Lock()
+	r, seen := s.receipts[id]
+	if !seen {
+		r = &receipt{done: make(chan struct{})}
+		s.receipts[id] = r
+	}
+	s.sentMu.Unlock()
+	if seen {
+		<-r.done
+		return r.err
+	}
+	defer close(r.done)
+	r.err = run()
+	return r.err
 }
 
 // Thread ids: "mate.<project>" and "crew.<project>.<crew>".
