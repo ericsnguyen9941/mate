@@ -284,6 +284,17 @@ func (c coreControl) restart(ws *store.Workspace, stdout io.Writer) error {
 	return c.start(ws, stdout)
 }
 
+// startCurrent is start for a machine nobody looks at, a hub's node: a core
+// that runs an older build than the one installed is stopped first. It may
+// know nothing of the crew hosts this build starts, and nobody else would
+// restart it.
+func (c coreControl) startCurrent(ws *store.Workspace, stdout io.Writer) error {
+	if h, held, err := ws.CoreRunning(); err == nil && held && h.Owner == core.OwnerCore && binaryChanged(h) {
+		return c.restart(ws, stdout)
+	}
+	return c.start(ws, stdout)
+}
+
 // released waits up to d for pid to let core.lock go: the lock free, or
 // held by another engine that took it between two looks.
 func (c coreControl) released(ws *store.Workspace, pid int, d time.Duration) bool {

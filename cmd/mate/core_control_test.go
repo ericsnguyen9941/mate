@@ -389,6 +389,33 @@ func TestCoreStaleAfterInstallUntilRestart(t *testing.T) {
 	}
 }
 
+// On a node nobody runs `mate core restart`: a start there replaces a core of
+// the build before, and leaves one of this build alone.
+func TestCoreStartCurrentReplacesACoreOfAnOlderBuild(t *testing.T) {
+	t.Parallel()
+	w := coreWorkspace(t)
+	f := newFakeCores(t, "serve")
+	f.binary = w.StateDir() + "/fake-mate"
+	if err := os.WriteFile(f.binary, []byte("build 1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		build string
+		cores int
+	}{{"build 1", 1}, {"build 1", 1}, {"build 2", 2}, {"build 2", 2}} {
+		if err := os.WriteFile(f.binary, []byte(step.build), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.startCurrent(w, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		started := f.started()
+		if h, held, err := w.CoreRunning(); err != nil || !held || len(started) != step.cores || h.PID != started[len(started)-1] {
+			t.Fatalf("%s: core %+v, %v, %v; started %v, want %d", step.build, h, held, err, started, step.cores)
+		}
+	}
+}
+
 // A core.log past 10 MB becomes core.log.1 at start, replacing the one
 // there, and the new core writes a fresh core.log.
 func TestCoreStartRotatesABigLog(t *testing.T) {
