@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nguyenngocanh94/mate/internal/coreclient"
+	"github.com/nguyenngocanh94/mate/internal/crewhost"
 	"github.com/nguyenngocanh94/mate/internal/webapp"
 )
 
@@ -47,6 +48,9 @@ func cmdApp(args []string, stdout, stderr io.Writer) error {
 		UI: os.DirFS(*ui), Log: func(line string) { fmt.Fprintln(stderr, "not answered:", line) }}
 	if *act {
 		opts.Act = core.Act
+		opts.StopTurn = func(ctx context.Context, project, crew string) (bool, error) {
+			return crewhost.Dial(w.CrewDir(project, crew)).Interrupt(ctx)
+		}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

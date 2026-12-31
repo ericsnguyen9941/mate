@@ -36,6 +36,8 @@ type directConn struct {
 	opened     bool
 	turning    bool
 	interrupts int
+	// cut is whether the running turn was asked to end.
+	cut bool
 	// stopped is Stop: nothing more is said, and no turn goes on.
 	stopped    bool
 	background int
@@ -70,6 +72,7 @@ func (c *directConn) Interrupt() [][]byte {
 		return nil
 	}
 	c.interrupts++
+	c.cut = true
 	return directLines(map[string]any{
 		"type":       "control_request",
 		"request_id": fmt.Sprintf("interrupt-%d", c.interrupts),
@@ -179,13 +182,17 @@ func (c *directConn) assistant(ev StreamEvent, l directLine) []harness.DirectEve
 }
 
 func (c *directConn) result(ev StreamEvent, l directLine) []harness.DirectEvent {
-	c.turning = false
+	cut := c.cut
+	c.turning, c.cut = false, false
 	if !ev.IsError {
 		return []harness.DirectEvent{{Kind: harness.DirectTurnEnd}}
 	}
 	why := strings.TrimSpace(ev.Text)
 	if why == "" {
 		why = ev.Subtype
+	}
+	if cut {
+		why = harness.DirectInterrupted
 	}
 	out := c.need(errorNeed("", l.APIStatus), why)
 	return append(out, harness.DirectEvent{Kind: harness.DirectTurnEnd, Failed: true, Text: why})

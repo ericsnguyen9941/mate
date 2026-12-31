@@ -944,7 +944,7 @@ func (c *directConn) promptAnswered(p *directPrompt, failure string, result json
 	switch r.StopReason {
 	case "end_turn":
 	case "cancelled":
-		why = "the turn was cancelled"
+		why = harness.DirectInterrupted
 	default:
 		why = strings.TrimSpace("the turn stopped: " + r.StopReason + " " + why)
 	}
@@ -1019,7 +1019,7 @@ func (c *directConn) rested() []harness.DirectEvent {
 	}
 	why := c.trouble
 	if c.cancelling {
-		why = "the turn was cancelled"
+		why = harness.DirectInterrupted
 	}
 	return append(c.flush(), c.end(why)...)
 }

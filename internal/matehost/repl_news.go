@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -48,9 +47,6 @@ const (
 	// viewWork shows the Mate's work board (repl_work.go).
 	viewWork
 )
-
-// newsRef is a captain message in the chat that answers a news: `#3 …`.
-var newsRef = regexp.MustCompile(`^#(\d+)\s+(?s)(.+)$`)
 
 func (m Model) findNews(id int) (News, bool) { return findNews(m.news, id) }
 
@@ -386,7 +382,7 @@ func (m *Model) giveBackAnswer(id int, text string) {
 
 func (m *Model) choose(n News, i int) {
 	o := n.Options[i]
-	m.answer(n.ID, fmt.Sprintf("[%s] %s", o.Key, o.Text), "Đã chọn "+strings.ToUpper(o.Key))
+	m.answer(n.ID, o.Answer(), "Đã chọn "+strings.ToUpper(o.Key))
 }
 
 // --- keys ---
@@ -545,26 +541,15 @@ func (m Model) typingKey(k tea.KeyMsg) (Model, bool) {
 // chatNewsRef sends a chat message that names a news (`#3 chọn a`) to that
 // news instead, held for the same undo.
 func (m *Model) chatNewsRef(text string) bool {
-	g := newsRef.FindStringSubmatch(text)
-	if g == nil {
-		return false
-	}
-	id, _ := strconv.Atoi(g[1])
-	n, ok := m.findNews(id)
+	n, answer, ok := NewsRef(text, m.news)
 	if !ok {
 		return false
 	}
 	if n.Closed() {
-		m.note = fmt.Sprintf("#%d đã xong nên tin này gửi cho Mate như tin thường", id)
+		m.note = fmt.Sprintf("#%d đã xong nên tin này gửi cho Mate như tin thường", n.ID)
 		return false
 	}
-	answer := strings.TrimSpace(g[2])
-	for _, o := range n.Options {
-		if strings.EqualFold(answer, o.Key) || strings.EqualFold(answer, "chọn "+o.Key) {
-			answer = fmt.Sprintf("[%s] %s", o.Key, o.Text)
-		}
-	}
-	m.answer(id, answer, "Đã ghi từ chat")
+	m.answer(n.ID, answer, "Đã ghi từ chat")
 	return true
 }
 

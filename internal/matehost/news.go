@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -58,6 +60,9 @@ type NewsOption struct {
 	Recommended bool   `json:"recommended,omitempty"`
 }
 
+// Answer is what choosing the option tells the Mate.
+func (o NewsOption) Answer() string { return fmt.Sprintf("[%s] %s", o.Key, o.Text) }
+
 // NewsNote is a line added to a news after it opened: an update from the
 // Mate, or why it closed.
 type NewsNote struct {
@@ -97,6 +102,29 @@ func (n News) Owed() bool { return n.Status == NewsNew || n.Status == NewsWaitin
 
 // Closed reports whether the news is over.
 func (n News) Closed() bool { return n.Status == NewsDone || n.Status == NewsDropped }
+
+// newsRef is a captain message in the chat that answers a news: `#3 …`.
+var newsRef = regexp.MustCompile(`^#(\d+)\s+(?s)(.+)$`)
+
+// NewsRef reads a chat message that names a news of list and answers it:
+// `#3 a`, `#3 chọn a`, or `#3` and the captain's own words.
+func NewsRef(text string, list []News) (n News, answer string, ok bool) {
+	g := newsRef.FindStringSubmatch(text)
+	if g == nil {
+		return News{}, "", false
+	}
+	id, _ := strconv.Atoi(g[1])
+	if n, ok = findNews(list, id); !ok {
+		return News{}, "", false
+	}
+	answer = strings.TrimSpace(g[2])
+	for _, o := range n.Options {
+		if strings.EqualFold(answer, o.Key) || strings.EqualFold(answer, "chọn "+o.Key) {
+			return n, o.Answer(), true
+		}
+	}
+	return n, answer, true
+}
 
 type newsEvent struct {
 	At       time.Time    `json:"at"`

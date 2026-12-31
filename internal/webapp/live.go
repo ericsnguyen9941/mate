@@ -12,16 +12,21 @@ import (
 // (matehost.Client.Subscribe), which a listener does not change.
 type live struct {
 	mu    sync.Mutex
-	mates map[string]*liveMate // by Mate directory
-	news  chan struct{}        // closed at the next event, and replaced
+	mates map[string]*mateNow // by Mate directory
+	news  chan struct{}       // closed at the next event, and replaced
 }
 
-type liveMate struct {
-	turn *matehost.Item // the turn in flight, nil between turns
-	busy bool
+// mateNow is one Mate as its host last told it.
+type mateNow struct {
+	turn  *matehost.Item  // the last turn it started, going or done
+	held  []matehost.Held // what waits out its undo
+	queue []string        // the messages waiting for the turn to end
+	busy  bool
+	seq   int64 // the host's count of the state above
+	n     int   // how many events were heard
 }
 
-func newLive() *live { return &live{mates: map[string]*liveMate{}, news: make(chan struct{})} }
+func newLive() *live { return &live{mates: map[string]*mateNow{}, news: make(chan struct{})} }
 
 // changed is closed when a Mate does something.
 func (l *live) changed() <-chan struct{} {
@@ -30,43 +35,54 @@ func (l *live) changed() <-chan struct{} {
 	return l.news
 }
 
-// mate is the turn a Mate is on, and whether it is on one. The first ask
-// starts listening to its host, until ctx ends.
-func (l *live) mate(ctx context.Context, dir string) (*matehost.Item, bool) {
+// mate is a Mate as it is now. The first ask starts listening to its host,
+// until ctx ends.
+func (l *live) mate(ctx context.Context, dir string) mateNow {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	m := l.mates[dir]
 	if m == nil {
-		m = &liveMate{}
+		m = &mateNow{}
 		l.mates[dir] = m
 		go l.listen(ctx, dir, m)
 	}
-	return m.turn, m.busy
+	return *m
 }
 
-func (l *live) listen(ctx context.Context, dir string, m *liveMate) {
-	set := func(turn *matehost.Item, busy bool) {
+func (l *live) listen(ctx context.Context, dir string, m *mateNow) {
+	hear := func(what func()) {
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		m.turn, m.busy = turn, busy
+		what()
+		m.n++
 		close(l.news)
 		l.news = make(chan struct{})
 	}
 	for ctx.Err() == nil {
 		events, err := matehost.Dial(dir).Subscribe(ctx)
 		if err == nil {
+			hear(func() { m.seq = 0 }) // a new host counts from 1 again
 			for ev := range events {
-				turn := ev.Item
-				if turn != nil && (turn.Done || turn.News != 0) {
-					turn = nil // the history file has it, or it is a news's
-				}
-				set(turn, ev.State.Busy)
+				hear(func() { m.take(ev) })
 			}
-			set(nil, false)
+			hear(func() { *m = mateNow{n: m.n} })
 		}
 		select {
 		case <-ctx.Done():
 		case <-time.After(2 * time.Second): // the host is down, or let go of us
 		}
+	}
+}
+
+func (m *mateNow) take(ev matehost.Event) {
+	if ev.Item != nil {
+		m.turn = ev.Item
+	}
+	if ev.Seq < m.seq {
+		return // told out of order: what came before says more
+	}
+	m.seq, m.held, m.queue, m.busy = ev.Seq, ev.State.Held, ev.Queue, ev.State.Busy
+	if !m.busy && m.turn != nil && !m.turn.Done {
+		m.turn = nil // its host went away with it
 	}
 }

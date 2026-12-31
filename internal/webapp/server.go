@@ -10,9 +10,11 @@
 package webapp
 
 import (
+	"cmp"
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -22,6 +24,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -49,6 +52,8 @@ type Options struct {
 	Snapshot coreapi.LoadFunc
 	// Act nil makes the page read-only.
 	Act coreapi.ActionFunc
+	// StopTurn ends a Crew's running turn, and reports whether one ran.
+	StopTurn func(ctx context.Context, project, crew string) (bool, error)
 	// UI is the page's built files.
 	UI fs.FS
 	// Log is told of every method the page asked for that mate lacks.
@@ -62,7 +67,9 @@ type Server struct {
 	mux    *http.ServeMux
 
 	mu       sync.Mutex
-	threads  map[string]kept // by the file each is built from
+	threads  map[string]kept              // as last built, by thread
+	files    map[string]kept              // as last read, by path
+	aside    map[string]map[int]time.Time // questions put aside, by thread
 	sentMu   sync.Mutex
 	sent     map[string][]sent   // by thread
 	receipts map[string]*receipt // by command id
@@ -73,7 +80,7 @@ type Server struct {
 
 // New makes a Server, which listens to the Mates until ctx ends.
 func New(ctx context.Context, o Options) (*Server, error) {
-	s := &Server{Options: o, mux: http.NewServeMux(), threads: map[string]kept{}, sent: map[string][]sent{}, receipts: map[string]*receipt{}, ctx: ctx, live: newLive()}
+	s := &Server{Options: o, mux: http.NewServeMux(), threads: map[string]kept{}, files: map[string]kept{}, aside: map[string]map[int]time.Time{}, sent: map[string][]sent{}, receipts: map[string]*receipt{}, ctx: ctx, live: newLive()}
 	if err := json.Unmarshal(configJSON, &s.config); err != nil {
 		return nil, err
 	}
@@ -239,6 +246,9 @@ func (s *Server) followShell(ctx context.Context, k call) {
 // followThread sends a conversation, then what changes in it, until the
 // page leaves.
 func (s *Server) followThread(ctx context.Context, k call, id string) {
+	s.mu.Lock()
+	delete(s.aside, id) // opened again, it asks again what was put aside
+	s.mu.Unlock()
 	var was *builder
 	for n := 1; ; {
 		changed := s.live.changed()
@@ -275,63 +285,204 @@ func (s *Server) followThread(ctx context.Context, k call, id string) {
 	}
 }
 
-// dispatch runs a command of the page's: a message to a Mate or a Crew,
-// or a stop of the Mate's turn. It goes through the core, as a press on
-// any other page does.
-func (s *Server) dispatch(ctx context.Context, k call) {
-	var in struct {
-		Type, CommandID, ThreadID, MessageID, Text string
-		Attachments                                []json.RawMessage
-		Context                                    struct{ Records []json.RawMessage }
+// command is one the page sent.
+type command struct {
+	Type, CommandID, ThreadID, MessageID, Text, RunID, RequestID string
+	Answers                                                      map[string]any
+	Attachments                                                  []json.RawMessage
+	AttachmentsByQuestionID                                      map[string][]json.RawMessage
+	Context                                                      struct{ Records []json.RawMessage }
+}
+
+// attached reports whether the command carries more than its words.
+func (c command) attached() bool {
+	for _, files := range c.AttachmentsByQuestionID {
+		if len(files) > 0 {
+			return true
+		}
 	}
+	return len(c.Attachments)+len(c.Context.Records) > 0
+}
+
+// dispatch runs a command of the page's: words for a Mate or a Crew, a stop
+// of its turn, or taking back what waits. It goes through the core, as a
+// press on any other page does.
+func (s *Server) dispatch(ctx context.Context, k call) {
+	var in command
 	if err := json.Unmarshal(k.payload, &in); err != nil {
 		s.Log("command: " + err.Error())
 	}
-	refuse := func(err error) {
+	err := s.once(in.CommandID, func() error { return s.command(context.WithoutCancel(ctx), in) })
+	if err != nil {
 		_ = k.fail(ctx, obj{"_tag": "OrchestrationV2DispatchCommandError", "commandId": in.CommandID,
 			"commandType": in.Type, "message": err.Error()})
-	}
-	project, crew, ok := parseThread(in.ThreadID)
-	req := coreapi.ActionRequest{Target: project, TargetKind: "project", Crew: crew, Input: in.Text}
-	switch {
-	case in.Type == "thread.visit":
-		_ = k.done(ctx, obj{"sequence": 1})
-		return
-	case !ok:
-		refuse(fmt.Errorf("no such thread"))
-		return
-	case s.Act == nil:
-		refuse(fmt.Errorf("this page only looks"))
-		return
-	case len(in.Attachments)+len(in.Context.Records) > 0:
-		// Sent without them, the message would say something else.
-		refuse(fmt.Errorf("mate cannot take files, images or quoted context yet; nothing was sent"))
-		return
-	case in.Type == "message.dispatch" && crew == "":
-		req.Action = coreapi.ActionSay
-	case in.Type == "message.dispatch":
-		req.Action = coreapi.ActionReply
-	case (in.Type == "run.interrupt" || in.Type == "thread.stop") && crew == "":
-		req.Action = coreapi.ActionInterrupt
-	default:
-		s.Log("command " + in.Type)
-		refuse(fmt.Errorf("mate has no %s", in.Type))
-		return
-	}
-	if in.MessageID != "" {
-		s.sentMu.Lock()
-		s.sent[in.ThreadID] = append(s.sent[in.ThreadID], sent{in.MessageID, in.Text, time.Now()})
-		s.sentMu.Unlock()
-	}
-	err := s.once(in.CommandID, func() error {
-		_, err := s.Act(context.WithoutCancel(ctx), req)
-		return err
-	})
-	if err != nil {
-		refuse(err)
 		return
 	}
 	_ = k.done(ctx, obj{"sequence": 1})
+}
+
+func (s *Server) command(ctx context.Context, in command) error {
+	project, crew, ok := parseThread(in.ThreadID)
+	switch {
+	case in.Type == "thread.visit":
+		return nil
+	case !ok:
+		return errors.New("no such thread")
+	case in.Type == "thread.user-input.dismiss":
+		return s.putAside(in)
+	case s.Act == nil:
+		return errors.New("this page only looks")
+	case in.attached():
+		// Sent without them, the message would say something else.
+		return errors.New("mate cannot take files, images or quoted context yet; nothing was sent")
+	}
+	switch in.Type {
+	case "message.dispatch":
+		return s.say(ctx, project, crew, in.ThreadID, in.MessageID, in.Text)
+	case "runtime-request.respond":
+		news, ok := newsOf(in.ThreadID, in.RequestID)
+		answer := answerText(in.Answers[answerID])
+		if !ok || answer == "" {
+			return errors.New("an answer has no words")
+		}
+		return s.answerNews(ctx, project, in.ThreadID, "answer-"+in.CommandID, news, answer)
+	case "queued-run.start":
+		return nil // it goes by itself, once its undo is over
+	case "queued-run.cancel":
+		_, err := s.takeBack(ctx, project, in)
+		return err
+	case "queued-run.edit":
+		message, err := s.takeBack(ctx, project, in)
+		if err != nil {
+			return err
+		}
+		return s.say(ctx, project, crew, in.ThreadID, message, in.Text)
+	case "run.interrupt", "thread.stop":
+		if crew == "" {
+			_, err := s.Act(ctx, coreapi.ActionRequest{Action: coreapi.ActionInterrupt, Target: project, TargetKind: "project"})
+			return err
+		}
+		stopped, err := s.StopTurn(ctx, project, crew)
+		if err == nil && !stopped {
+			err = errors.New("the Crew has no turn to stop")
+		}
+		return err
+	}
+	s.Log("command " + in.Type)
+	return fmt.Errorf("mate has no %s", in.Type)
+}
+
+// say gives a Mate or a Crew the captain's words. One that names a news
+// answers it, as it does in the Mate's REPL.
+func (s *Server) say(ctx context.Context, project, crew, thread, message, text string) error {
+	if crew != "" {
+		return s.send(ctx, thread, message, text, coreapi.ActionRequest{Action: coreapi.ActionReply,
+			Target: project, TargetKind: "project", Crew: crew, Input: text})
+	}
+	if n, answer, ok := matehost.NewsRef(strings.TrimSpace(text), s.news(project)); ok && !n.Closed() {
+		return s.answerNews(ctx, project, thread, message, n.ID, answer)
+	}
+	return s.send(ctx, thread, message, text, coreapi.ActionRequest{Action: coreapi.ActionSay,
+		Target: project, TargetKind: "project", Input: text})
+}
+
+func (s *Server) answerNews(ctx context.Context, project, thread, message string, news int, answer string) error {
+	return s.send(ctx, thread, message, newsText(news, answer), coreapi.ActionRequest{Action: coreapi.ActionAnswer,
+		Target: project, TargetKind: "project", News: news, Input: answer})
+}
+
+// send runs req and remembers the id the page gave its message, which the
+// thread will show as shows.
+func (s *Server) send(ctx context.Context, thread, message, shows string, req coreapi.ActionRequest) error {
+	s.sentMu.Lock()
+	s.sent[thread] = append(s.sent[thread], sent{message, shows, time.Now()})
+	s.sentMu.Unlock()
+	_, err := s.Act(ctx, req)
+	if err != nil {
+		s.forget(thread, message)
+	}
+	return err
+}
+
+func (s *Server) forget(thread, message string) {
+	s.sentMu.Lock()
+	defer s.sentMu.Unlock()
+	s.sent[thread] = slices.DeleteFunc(s.sent[thread], func(m sent) bool { return m.id == message })
+}
+
+// answerText is the captain's answer to a question, picked or typed.
+func answerText(v any) string {
+	switch v := v.(type) {
+	case string:
+		return strings.TrimSpace(v)
+	case []any:
+		all := []string{}
+		for _, x := range v {
+			all = append(all, answerText(x))
+		}
+		return strings.Join(all, ", ")
+	}
+	return ""
+}
+
+// newsOf is the news a request of the thread's asks about.
+func newsOf(thread, request string) (int, bool) {
+	rest, ok := strings.CutPrefix(request, thread+".news")
+	id, err := strconv.Atoi(rest)
+	return id, ok && err == nil
+}
+
+// putAside stops asking a question until the thread is opened again or the
+// Mate comes back to it. The news stays open.
+func (s *Server) putAside(in command) error {
+	news, ok := newsOf(in.ThreadID, in.RequestID)
+	if !ok {
+		return errors.New("no such question")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.aside[in.ThreadID] == nil {
+		s.aside[in.ThreadID] = map[int]time.Time{}
+	}
+	s.aside[in.ThreadID][news] = time.Now()
+	return nil
+}
+
+// takeBack takes back a message the Mate has not started on, and returns
+// the page's id of it.
+func (s *Server) takeBack(ctx context.Context, project string, in command) (string, error) {
+	b, _, err := s.thread(ctx, in.ThreadID)
+	if err != nil {
+		return "", err
+	}
+	i := slices.IndexFunc(b.waiting, func(w waiting) bool { return w.run["id"] == in.RunID })
+	if i < 0 {
+		return "", errors.New("the Mate has it already")
+	}
+	switch w := b.waiting[i]; {
+	case w.held > 0:
+		_, err = s.Act(ctx, coreapi.ActionRequest{Action: coreapi.ActionUndo, Target: project, TargetKind: "project", Input: strconv.Itoa(w.held)})
+	case !w.last:
+		err = errors.New("only the last message in the queue can be taken back")
+	default:
+		host := matehost.Dial(s.MateDir(project))
+		text, ok, takeErr := host.TakeLast(ctx)
+		switch {
+		case takeErr != nil:
+			err = takeErr
+		case !ok:
+			err = errors.New("the Mate has it already")
+		case text != w.text: // another page's, queued since
+			if _, err = host.Submit(ctx, text); err == nil {
+				err = errors.New("only the last message in the queue can be taken back")
+			}
+		}
+	}
+	if err != nil {
+		return "", err
+	}
+	s.forget(in.ThreadID, b.waiting[i].message)
+	return b.waiting[i].message, nil
 }
 
 // receipt is how a command of the page's went.
@@ -407,7 +558,7 @@ func (s *Server) shell(ctx context.Context) (obj, error) {
 		}
 		for _, c := range p.Crews {
 			b := s.crew(p.ProjectID, c)
-			threads = append(threads, b.shell(p.ProjectID, crewTitle(c), c.CreatedAt, crewStatus(c.Status), false))
+			threads = append(threads, b.shell(p.ProjectID, crewTitle(c), c.CreatedAt, crewStatus(c.Status, b), false))
 		}
 	}
 	return obj{"schemaVersion": 2, "snapshotSequence": 0, "threads": threads, "archivedThreads": []any{},
@@ -424,15 +575,20 @@ func crewTitle(c query.CrewNode) string {
 // mateStatus is "running" on a turn; the page's "idle" waits for work of
 // its own in the background, which is not what a Mate between turns does.
 func (s *Server) mateStatus(project string) string {
-	if _, busy := s.live.mate(s.ctx, s.MateDir(project)); busy {
+	if s.live.mate(s.ctx, s.MateDir(project)).busy {
 		return "running"
 	}
 	return "completed"
 }
 
-func crewStatus(st query.CrewStatus) string {
+// crewStatus is where a Crew stands: what it last reported, but "running"
+// only while it is on a turn.
+func crewStatus(st query.CrewStatus, b *builder) string {
 	switch st {
 	case query.CrewSpawned, query.CrewWorking:
+		if len(b.runs) > 0 {
+			return b.run()["status"].(string)
+		}
 		return "running"
 	case query.CrewNeedsDecision, query.CrewBlocked:
 		return "waiting"
@@ -448,15 +604,16 @@ type sent struct {
 	at       time.Time
 }
 
-// sentID is the id of the last message with that text the page sent to the
-// thread before at. The caller may hold mu.
+// sentID finds the ids the page gave its messages, for one reading of the
+// thread from its start: two that say the same are told apart by order.
 func (s *Server) sentID(thread string) func(string, time.Time) string {
 	s.sentMu.Lock()
 	list := slices.Clone(s.sent[thread])
 	s.sentMu.Unlock()
 	return func(text string, at time.Time) string {
-		for _, m := range slices.Backward(list) {
+		for i, m := range list {
 			if strings.TrimSpace(m.text) == strings.TrimSpace(text) && !m.at.After(at.Add(time.Second)) {
+				list = slices.Delete(list, i, i+1)
 				return m.id
 			}
 		}
@@ -464,60 +621,87 @@ func (s *Server) sentID(thread string) func(string, time.Time) string {
 	}
 }
 
-// kept is a thread built from a file, until the file changes.
+// kept is something made from files, until they change: key says of what.
 type kept struct {
-	size  int64
-	mtime time.Time
-	b     *builder
+	key string
+	v   any
 }
 
-// cached returns the thread last built from file, or build's.
-func (s *Server) cached(file string, build func() *builder) *builder {
-	info, err := os.Stat(file)
-	if err != nil {
-		return build()
+// read is load's answer about the file at path, from the last time unless
+// the file has changed, and what tells this reading from another.
+func read[T any](s *Server, path string, load func() T) (T, string) {
+	key := ""
+	if info, err := os.Stat(path); err == nil {
+		key = fmt.Sprint(info.Size(), info.ModTime().UnixNano())
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if k, ok := s.threads[file]; ok && k.size == info.Size() && k.mtime.Equal(info.ModTime()) {
-		return k.b
+	if k, ok := s.files[path]; ok && k.key == key {
+		return k.v.(T), key
 	}
-	b := build()
-	s.threads[file] = kept{info.Size(), info.ModTime(), b}
+	v := load()
+	s.files[path] = kept{key, v}
+	return v, key
+}
+
+// built is a thread as build makes it, again only when key has changed.
+func (s *Server) built(id, key string, build func(*builder)) *builder {
+	s.mu.Lock()
+	k, ok := s.threads[id]
+	s.mu.Unlock()
+	if ok && k.key == key {
+		return k.v.(*builder)
+	}
+	b := &builder{thread: id, sent: s.sentID(id)}
+	build(b)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.threads[id] = kept{key, b}
 	return b
+}
+
+func (s *Server) newsLog(project string) ([]matehost.News, string) {
+	path := matehost.NewsPath(s.MateDir(project))
+	return read(s, path, func() []matehost.News {
+		list, err := matehost.LoadNews(path)
+		if err != nil {
+			s.Log(err.Error())
+		}
+		return list
+	})
+}
+
+func (s *Server) news(project string) []matehost.News {
+	list, _ := s.newsLog(project)
+	return list
 }
 
 func (s *Server) mate(p query.ProjectNode) *builder {
-	dir := s.MateDir(p.ProjectID)
-	turn, _ := s.live.mate(s.ctx, dir)
-	b := s.cached(matehost.HistoryPath(dir), func() *builder { return s.readMate(p) })
-	if turn != nil && turn.At.After(b.last) {
-		now := *b
-		now.sent = s.sentID(b.thread)
-		return now.and(*turn)
-	}
-	return b
+	id, dir := "mate."+p.ProjectID, s.MateDir(p.ProjectID)
+	now := s.live.mate(s.ctx, dir)
+	turns, one := read(s, matehost.HistoryPath(dir), func() []matehost.Item {
+		return matehost.History(matehost.HistoryPath(dir), historyLimit)
+	})
+	news, two := s.newsLog(p.ProjectID)
+	s.mu.Lock()
+	aside := maps.Clone(s.aside[id])
+	s.mu.Unlock()
+	return s.built(id, fmt.Sprint(one, "|", two, "|", now.n, aside), func(b *builder) {
+		b.provider, b.model = s.provider(p.Mate.Designated.Value.HarnessKind), "default"
+		b.mateThread(turns, now, news, aside)
+	})
 }
 
 func (s *Server) crew(project string, c query.CrewNode) *builder {
-	return s.cached(filepath.Join(s.CrewDir(project, c.CrewID), crewhost.LogName), func() *builder { return s.readCrew(project, c) })
-}
-
-func (s *Server) readMate(p query.ProjectNode) *builder {
-	b := &builder{thread: "mate." + p.ProjectID, provider: s.provider(p.Mate.Designated.Value.HarnessKind), model: "default"}
-	b.sent = s.sentID(b.thread)
-	b.mateThread(s.MateDir(p.ProjectID))
-	return b
-}
-
-func (s *Server) readCrew(project string, c query.CrewNode) *builder {
-	b := &builder{thread: "crew." + project + "." + c.CrewID, provider: s.provider(c.HarnessKind), model: c.Model}
-	if b.model == "" {
-		b.model = "default"
+	dir := s.CrewDir(project, c.CrewID)
+	key := ""
+	if info, err := os.Stat(filepath.Join(dir, crewhost.LogName)); err == nil {
+		key = fmt.Sprint(info.Size(), info.ModTime().UnixNano())
 	}
-	b.sent = s.sentID(b.thread)
-	b.crewThread(s.CrewDir(project, c.CrewID))
-	return b
+	return s.built("crew."+project+"."+c.CrewID, key, func(b *builder) {
+		b.provider, b.model = s.provider(c.HarnessKind), cmp.Or(c.Model, "default")
+		b.crewThread(dir)
+	})
 }
 
 // base is what the list's row and the open thread say alike.
@@ -543,7 +727,7 @@ func (b *builder) base(project, title string, created time.Time, pinned bool) ob
 func (b *builder) shell(project, title string, created time.Time, status string, pinned bool) obj {
 	t := b.base(project, title, created, pinned)
 	delete(t, "lastVisitedAt")
-	for k, v := range (obj{"latestRunId": nil, "activeRunId": nil, "status": status, "pendingRuntimeRequest": nil,
+	for k, v := range (obj{"latestRunId": nil, "activeRunId": nil, "status": status, "pendingRuntimeRequest": b.pending(),
 		"latestVisibleMessage": nil, "latestUserMessageAt": nil, "hasActionableProposedPlan": false,
 		"itemCount": len(b.items), "visibleItemCount": len(b.items)}) {
 		t[k] = v
@@ -556,7 +740,7 @@ func (b *builder) shell(project, title string, created time.Time, status string,
 		}
 	}
 	if n := len(b.messages); n > 0 {
-		m := b.messages[n-1].(obj)
+		m := b.messages[n-1]
 		t["latestVisibleMessage"] = obj{"id": m["id"], "role": m["role"], "text": m["text"], "updatedAt": m["updatedAt"]}
 	}
 	return t

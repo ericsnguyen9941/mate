@@ -85,6 +85,10 @@ type DirectConn interface {
 	Read(line []byte) (events []DirectEvent, answer [][]byte)
 }
 
+// DirectInterrupted is the Text of a DirectTurnEnd whose turn Interrupt ended:
+// a person's doing, not a failure of the agent's.
+const DirectInterrupted = "the turn was interrupted"
+
 // DirectEventKind names what a DirectEvent reports.
 type DirectEventKind string
 
