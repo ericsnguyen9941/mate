@@ -112,6 +112,27 @@ func TestAStaleBindingIsRefusedBeforeTheHostIsAsked(t *testing.T) {
 	}
 }
 
+// An absent binding says why there is nothing to show, and what to do about
+// it, such as for a crew an older mate left in a Herdr pane.
+func TestAnAbsentBindingIsRefusedInItsOwnWords(t *testing.T) {
+	const why = "it ran in a Herdr pane, where it runs no more; `mate crew relaunch shop k3` goes on without a terminal"
+	tree := sampleTree()
+	tree.Projects[0].Crews[1].Binding = query.AbsentField[query.BindingValue](why)
+	spy := &stageSpy{}
+	m := toRunningAttempt(t, loaded(t, tree, nil)).WithStage(spy.fn)
+	sheet, _ := send(t, m, key("a"))
+	if e := sheet.actions.entries[0]; e.kind != entryShow || e.enabled || e.about != "Nothing to show: "+why+"." {
+		t.Fatalf("the actions sheet does not say why there is nothing to show: %+v", e)
+	}
+	m, cmd := send(t, m, key("enter"))
+	if cmd != nil || len(spy.calls) != 0 {
+		t.Fatalf("a refused show reached the host: cmd=%v calls=%d", cmd != nil, len(spy.calls))
+	}
+	if m.msg.tone != toneError || !strings.Contains(m.msg.text, why) {
+		t.Fatalf("message = %+v, want the binding's own reason", m.msg)
+	}
+}
+
 // A Mate recorded created or stopped has no session; the snapshot is
 // enough to know it.
 func TestAMateThatIsNotRunningIsRefusedFromTheSnapshotAlone(t *testing.T) {

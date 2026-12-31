@@ -126,7 +126,7 @@ type Model struct {
 	// Console read-only.
 	action coreapi.ActionFunc
 
-	// stage is the host-pane attach (docs/mvp.md M10). Enter and a click on
+	// stage shows an agent in the host pane (docs/mvp.md M10). Enter and a click on
 	// a Mate/Crew row call it and stay on the tree. nil means no host pane.
 	stage StageFunc
 	// commandView is the tool keys of Snapshot.Commands (`e`: a crew's report),
@@ -283,7 +283,7 @@ func (m Model) WithNotice(text string) Model {
 	return m
 }
 
-// WithStage installs the host-pane attach. A nil function means there is
+// WithStage installs what shows an agent in the host pane. A nil function means there is
 // no host pane, and Enter says so rather than showing anything here.
 func (m Model) WithStage(fn StageFunc) Model {
 	m.stage = fn

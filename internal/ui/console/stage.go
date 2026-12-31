@@ -16,7 +16,8 @@ import (
 // StageTarget from the loaded snapshot, refuses what the snapshot already
 // rules out, and hands the rest to the StageFunc cmd/mate injected.
 
-// StageFunc shows the named agent in the host terminal's sibling pane. The
+// StageFunc shows what the named agent does in the host terminal's sibling
+// pane. The
 // Console never talks to WezTerm or Ghostty; cmd/mate builds this closure.
 // A nil StageFunc means the host is not one mate can drive, and Enter says
 // so on the status line.
@@ -39,15 +40,13 @@ const (
 
 // StageTarget identifies the Mate or Crew to show, built from an
 // already-loaded query.Snapshot node: this package never resolves a target
-// itself, and a raw Herdr pane or tab id is never a valid ID here: Herdr owns
-// those ids and a closed one was never proven not to be reused, so they are
-// passing handles, not the identity of an agent mate owns.
+// itself.
 type StageTarget struct {
 	Kind        StageTargetKind
 	ID          string // Mate id or Crew id
 	ProjectID   string
 	HarnessKind query.HarnessKind
-	// AgentName is the Herdr agent name the host pane attaches to.
+	// AgentName is the agent as its record names it.
 	AgentName string
 }
 
@@ -118,10 +117,11 @@ func stageLabel(t StageTarget) string {
 }
 
 // stageRefusal decides, from the snapshot alone, whether Enter can show
-// this row, and says why not. A stale binding means mate could not confirm
-// the agent stopped (a stop it could not verify marks the binding stale
-// instead of releasing it) and `herdr agent attach` would reach nothing
-// mate owns, so the host is never asked. A held but not active (reserved)
+// this row, and says why not. An absent binding says why itself: a stopped
+// agent, a host that is gone, a crew an older mate left in a Herdr pane. A
+// stale binding means mate could not confirm the agent stopped (a stop it
+// could not verify marks the binding stale instead of releasing it), so the
+// host is never asked. A held but not active (reserved)
 // binding is deliberately not a refusal; see the reserved case below.
 //
 // The Mate branch reads MateNode.Binding exactly like the Crew branch reads
@@ -137,17 +137,12 @@ func (m Model) stageRefusal(r row) (string, bool) {
 		case !mate.Designated.IsKnown() || mate.Designated.Value.MateID == "":
 			return "this Project has no Mate", true
 		case !mate.Designated.Value.Status.OccupiesActiveSlot():
-			// created, stopped: there is no session to attach to, and the
+			// created, stopped: there is no session to show, and the
 			// snapshot is enough to know it. OccupiesActiveSlot is the
 			// domain's own predicate for "this Mate holds the Project's one
 			// active slot" (internal/domain/status.go), which is exactly the
 			// set of statuses a session can exist for.
-			// The stopped state is not a failure. It is not reworded to add
-			// "press s to start it" because the 80-column budget this line
-			// is held to (TestEveryAttachMessageFitsAnEightyColumnFrame)
-			// has no room for both that and "no session to attach", and the
-			// key line directly beneath already offers 's Resume mate'.
-			return "Mate recorded " + string(mate.Designated.Value.Status) + ", no session to attach", true
+			return "Mate recorded " + string(mate.Designated.Value.Status) + ", no session to show", true
 		}
 		binding = mate.Binding
 	case rowCrew:
@@ -157,26 +152,22 @@ func (m Model) stageRefusal(r row) (string, bool) {
 		}
 		binding = c.Binding
 	default:
-		return "this row cannot be attached to", true
+		return "this row names no agent", true
 	}
 	switch binding.State {
 	case query.Absent:
-		return "no runtime binding recorded", true
+		if why := oneLine(binding.Reason); why != "" {
+			return why, true
+		}
+		return "nothing is recorded of where the agent runs", true
 	case query.Unknown:
 		return "the binding could not be read; r re-reads", true
 	}
 	switch binding.Value.Status {
 	case query.BindingActive, query.BindingReserved:
-		// reserved is not a refusal. application.ResolveAttachTarget (the
-		// CLI's own resolution, which reads only recorded state) accepts any
-		// held binding that is not stale - reserved included - and a
-		// reserved binding is frequently a live agent: in v1, a SIGKILL
-		// after the agent started but before the spawn recorded it running
-		// left `preparing` + reserved binding + live agent, and nothing
-		// adopted or reaped that on its own. Refusing it here would
-		// refuse an attach the CLI allows, and would hide the one session a
-		// crash recovery most needs to reach. The Agent View is enterable
-		// for the same reason (stageTargetAvailable, session_mode.go).
+		// reserved is not a refusal: a spawn that died between the start of
+		// its agent and the record of it leaves one, and that agent is the
+		// one a recovery most needs to reach.
 		return "", false
 	case query.BindingStale:
 		// Its own sentence, not "not active": stale is the one status that

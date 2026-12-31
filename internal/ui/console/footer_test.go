@@ -70,23 +70,22 @@ func TestFooterMessageExplicitMessageWinsOverWarnings(t *testing.T) {
 	}
 }
 
-// The observer's standing runtime notice is a warn line and outranks the
-// loader's own unknown-field line: while Herdr cannot be reached, the field
-// warnings are describing a picture nobody can refresh, and the reader's
-// first need is to know that. It is absent from the ordinary snapshot, and
-// the field warning comes back the moment it is cleared.
-func TestFooterMessageShowsTheRuntimeNotice(t *testing.T) {
+// The engine's own notice is a warn line and outranks the loader's
+// unknown-field line, which describes a picture made from what the engine
+// could not read. It is absent from the ordinary snapshot, and the field
+// warning comes back the moment it is cleared.
+func TestFooterMessageShowsTheEnginesNotice(t *testing.T) {
 	tree := sampleTree()
 	tree.Warnings = []query.FieldWarning{warning("worktree", "attempt 2", "lookup timed out (2s)")}
-	tree.Runtime = query.RuntimeStatus{Notice: "herdr is not running; start or resume the Mate to bring it back"}
+	tree.Runtime = query.RuntimeStatus{Notice: "the host of crew shop/k3 is gone"}
 	m := newFixture(t, tree, 120, 36, unicodeGlyphs)
 
 	got := m.footerMessage()
-	if got.tone != toneWarn || !strings.Contains(got.text, "herdr is not running") {
-		t.Fatalf("footerMessage = %+v, want the runtime notice as a warning", got)
+	if got.tone != toneWarn || !strings.Contains(got.text, "the host of crew") {
+		t.Fatalf("footerMessage = %+v, want the notice as a warning", got)
 	}
-	if !strings.Contains(renderFrame(t, m), "! herdr is not running") {
-		t.Fatalf("the runtime notice is not on the status line with its ! mark:\n%s", renderFrame(t, m))
+	if !strings.Contains(renderFrame(t, m), "! the host of crew") {
+		t.Fatalf("the notice is not on the status line with its ! mark:\n%s", renderFrame(t, m))
 	}
 
 	// Clearing it in the snapshot brings the field warning back, rather
@@ -214,11 +213,11 @@ func TestKeyLineFollowsFocus(t *testing.T) {
 
 // Recovery's line (M17) is the status line while it runs and after it: the
 // progress is info, a clean summary is green, one that names a failure is a
-// warning. It outranks the runtime notice, which is the thing it is fixing,
+// warning. It outranks the engine's notice, which is the thing it is fixing,
 // and an explicit message still wins over it.
 func TestFooterMessageShowsRecovery(t *testing.T) {
 	tree := sampleTree()
-	tree.Runtime = query.RuntimeStatus{Notice: "herdr is not running; start or resume the Mate to bring it back"}
+	tree.Runtime = query.RuntimeStatus{Notice: "the host of crew shop/k3 is gone"}
 	cases := []struct {
 		name string
 		r    query.RecoveryStatus

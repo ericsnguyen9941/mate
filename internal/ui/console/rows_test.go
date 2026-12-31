@@ -56,11 +56,10 @@ func TestAStaleBindingIsDrawnApartFromALiveOne(t *testing.T) {
 	}
 }
 
-// The observer's reading of a crew's pane is detail's "pane" field, in the
-// words that fit, naming Jev when its answer is in the reading; an agent
-// Herdr no longer has is unmistakable, and no observation draws no field at
-// all.
-func TestTheObserversHealthIsTheCrewsPaneField(t *testing.T) {
+// The observer's reading of a crew is detail's "health" field, in the few
+// words that fit; an agent that is gone is unmistakable, and no observation
+// draws no field at all.
+func TestTheObserversHealthIsTheCrewsHealthField(t *testing.T) {
 	base := sampleTree().Projects[0].Crews[1]
 	cases := []struct {
 		name   string
@@ -71,26 +70,21 @@ func TestTheObserversHealthIsTheCrewsPaneField(t *testing.T) {
 		{"busy", query.KnownField(query.CrewHealth{AgentPresent: true, Composer: query.ComposerBusy, ComposerFor: 12 * time.Second}), "busy 12s"},
 		{"idle", query.KnownField(query.CrewHealth{AgentPresent: true, Composer: query.ComposerEmpty, QuietFor: 4 * time.Minute}), "idle 4m"},
 		{"unclear", query.KnownField(query.CrewHealth{AgentPresent: true, Composer: query.ComposerUnknown}), "unclear"},
-		{"read by jev", query.KnownField(query.CrewHealth{AgentPresent: true, Composer: query.ComposerBusy, ComposerFor: 12 * time.Second,
-			Source: "jev"}), "busy 12s · via jev"},
 		{"none", query.AbsentField[query.CrewHealth]("the observer has not seen this crew"), ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			c := base
 			c.Health = tc.health
-			line := mdlLine(renderFrame(t, mdlCrewFrame(t, c)), "  pane ")
+			line := mdlLine(renderFrame(t, mdlCrewFrame(t, c)), "  health ")
 			if tc.want == "" {
 				if line != "" {
-					t.Fatalf("no observation drew a pane field: %q", line)
+					t.Fatalf("no observation drew a health field: %q", line)
 				}
 				return
 			}
 			if !strings.Contains(line, tc.want) {
-				t.Fatalf("pane field = %q, want %q", line, tc.want)
-			}
-			if tc.health.Value.Source != "jev" && strings.Contains(line, "via") {
-				t.Fatalf("pane field = %q names the fixture's reading", line)
+				t.Fatalf("health field = %q, want %q", line, tc.want)
 			}
 		})
 	}
