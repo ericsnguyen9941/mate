@@ -81,9 +81,9 @@ func (p *pass) locateMate() (Located, string) {
 // locateCrew finds one crew's transcript.
 //
 // A Codex crew is the interesting case and the one docs/mvp.md M5 names: its
-// rollout id may be in no file mate writes yet, so its harness asks the crew's
-// host through the request's RuntimeSession, with adoption over cwd and launch
-// time as the fallback for a crew whose agent is gone.
+// rollout id may be in no file mate writes. A direct crew has it in its meta, or
+// its host says it. A crew an older mate ran in a Herdr pane may have neither:
+// its harness adopts the rollout that fits its cwd and launch time.
 func (p *pass) locateCrew(ctx context.Context, crew crewRecord) (Located, string) {
 	kind := harness.Kind(strings.TrimSpace(crew.harness()))
 	loc := Located{ActorID: crew.ActorID, Kind: kind, SessionID: strings.TrimSpace(crew.Meta[MetaSessionID])}
