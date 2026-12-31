@@ -208,3 +208,25 @@ func TestAnotherHostNameIsRefused(t *testing.T) {
 		t.Fatalf("status = %d, want 403", res.StatusCode)
 	}
 }
+
+// The page puts the newest Crew first, which it knows by createdAt.
+func TestCrewIsAsOldAsItsOpening(t *testing.T) {
+	dir, at := t.TempDir(), time.Date(2026, 12, 22, 2, 23, 17, 0, time.UTC)
+	s, err := New(t.Context(), Options{Root: dir, Log: func(string) {}, UI: fstest.MapFS{},
+		MateDir:  func(string) string { return dir },
+		CrewDir:  func(string, string) string { return dir },
+		OpenedAt: func(project, crew string) time.Time { return at },
+		Snapshot: func(context.Context) (query.Snapshot, error) {
+			return query.Snapshot{Projects: []query.ProjectNode{{ProjectID: "p", Crews: []query.CrewNode{{ProjectID: "p", CrewID: "c"}}}}}, nil
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.shell(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := list["threads"].([]any)[0].(obj)["createdAt"]; got != stamp(at) {
+		t.Fatalf("createdAt = %v, want %v", got, stamp(at))
+	}
+}

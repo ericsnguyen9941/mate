@@ -69,6 +69,11 @@ func cmdApp(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		meta, _ := w.ReadCrewMeta(project, crew)
 		return crewstate.LandsByPR(meta)
 	}
+	opts.OpenedAt = func(project, crew string) time.Time {
+		meta, _ := w.ReadCrewMeta(project, crew)
+		at, _ := time.Parse(time.RFC3339, meta["started_at"])
+		return at
+	}
 	if *act {
 		opts.Act = core.Act
 		opts.StopTurn = func(ctx context.Context, project, crew string) (bool, error) {

@@ -77,14 +77,6 @@ edit(SRC + "state/environments.ts",
 cut(SRC + "components/sidebar/SidebarThreadHeader.tsx",
     "        <SidebarHeaderIconButton\n          label={gt`New thread`}",
     "        </SidebarHeaderIconButton>\n", "")
-edit(SRC + "components/Sidebar.tsx",
-     ("settlementSupported={serverConfigs.has(thread.environmentId)}", "settlementSupported={false}"),
-     ("snoozeSupported={serverConfigs.has(thread.environmentId)}", "snoozeSupported={false}"),
-     ("pinningSupported={serverConfigs.has(thread.environmentId)}", "pinningSupported={false}"),
-     ("onContextMenu={handleThreadContextMenu}", "onContextMenu={() => {}}"))
-edit(SRC + "components/sidebar/SidebarThreadRow.tsx",
-     ("  const handleDoubleClick = (event: ReactMouseEvent) => {\n",
-      "  const handleDoubleClick = (event: ReactMouseEvent) => {\n    if (!props.pinningSupported) return;\n"))
 edit(SRC + "components/ChatView.tsx",
      ("{...(poppedOut ? {} : { onNewThreadInProject: handleNewThreadInActiveProjectStable })}", ""))
 edit(SRC + "components/chat/ChatHeader.tsx",
@@ -98,8 +90,28 @@ edit(SRC + "components/chat/TimelineAssistantRows.tsx",
      ("  if (!threadRef || !onReplyToResponse ||", "  if (!MATE_ANSWERS || !threadRef || !onReplyToResponse ||"))
 with open(SRC + "components/chat/TimelineAssistantRows.tsx", "a") as f:
     f.write("\nconst MATE_ANSWERS: boolean = false;\n")
-# The first page is a Mate, not a new thread.
 own = os.path.dirname(os.path.abspath(__file__))
+# The side list is mate's: the Projects on top, the open Crews below.
+shutil.copy(os.path.join(own, "MateSidebar.tsx"), SRC + "components/sidebar/MateSidebar.tsx")
+edit(SRC + "components/Sidebar.tsx",
+     ('import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";\n',
+      'import { MateCrews, MateProjects } from "./sidebar/MateSidebar";\nimport { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";\n'),
+     ("export default function Sidebar({", "const MATE_LISTS: boolean = true;\n\nexport default function Sidebar({"),
+     ("hasProjects={projects.length > 0 || excludedIds.length > 0}", "hasProjects={!MATE_LISTS}"),
+     ("        fixedHeader={\n          <SidebarGroup\n", "        fixedHeader={\n          <>\n          <SidebarGroup\n"),
+     ("""          </SidebarGroup>
+        }
+      >
+""", """          </SidebarGroup>
+          {showThreadList ? <MateProjects openKey={routeRowThreadKey} onOpen={navigateToThread} /> : null}
+          </>
+        }
+      >
+"""),
+     ("          {showEmptyState ? (\n", "          {showEmptyState && !MATE_LISTS ? (\n"),
+     ("          {showThreadList ? (\n            <DndContext\n",
+      "          {showThreadList && MATE_LISTS ? (\n            <MateCrews openKey={routeRowThreadKey} onOpen={navigateToThread} />\n          ) : showThreadList ? (\n            <DndContext\n"))
+# The first page is a Mate, not a new thread.
 shutil.copy(os.path.join(own, "MateHome.tsx"), SRC + "components/MateHome.tsx")
 edit(SRC + "routes/_chat.index.tsx",
      ("import { NoProjectsHero } from \"../components/NoProjectsHero\";\n",

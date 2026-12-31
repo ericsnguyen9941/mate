@@ -57,6 +57,8 @@ type Options struct {
 	StopTurn func(ctx context.Context, project, crew string) (bool, error)
 	// LandsByPR reports whether merging a Crew merges its pull request.
 	LandsByPR func(project, crew string) bool
+	// OpenedAt is when a Crew was opened, zero if that is not known.
+	OpenedAt func(project, crew string) time.Time
 	// UI is the page's built files.
 	UI fs.FS
 	// Log is told of every method the page asked for that mate lacks.
@@ -651,11 +653,18 @@ func (s *Server) shell(ctx context.Context) (obj, error) {
 		}
 		for _, c := range p.Crews {
 			b := s.crew(p.ProjectID, c)
-			threads = append(threads, b.shell(p.ProjectID, crewTitle(c), c.CreatedAt, crewStatus(c.Status, b), false, c.Worktree.Value.Branch, s.worktree(c)))
+			threads = append(threads, b.shell(p.ProjectID, crewTitle(c), s.openedAt(c), crewStatus(c.Status, b), false, c.Worktree.Value.Branch, s.worktree(c)))
 		}
 	}
 	return obj{"schemaVersion": 2, "snapshotSequence": 0, "threads": threads, "archivedThreads": []any{},
 		"projects": projects, "eventLogId": "mate"}, nil
+}
+
+func (s *Server) openedAt(c query.CrewNode) time.Time {
+	if s.OpenedAt == nil {
+		return c.CreatedAt
+	}
+	return s.OpenedAt(c.ProjectID, c.CrewID)
 }
 
 func crewTitle(c query.CrewNode) string {
@@ -868,7 +877,7 @@ func (s *Server) thread(ctx context.Context, id string) (*builder, obj, error) {
 		for _, c := range p.Crews {
 			if c.CrewID == crew {
 				b := s.crew(project, c)
-				return b, b.base(project, crewTitle(c), c.CreatedAt, false, c.Worktree.Value.Branch, s.worktree(c)), nil
+				return b, b.base(project, crewTitle(c), s.openedAt(c), false, c.Worktree.Value.Branch, s.worktree(c)), nil
 			}
 		}
 	}
