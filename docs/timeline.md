@@ -85,7 +85,7 @@ A parent the harness names is never replaced.
 Steps and skills.
 A prompt's `overview.steps` are its model calls in order, consecutive calls of one work type folded into one step with their tokens, tool calls and elapsed time.
 A step's kind is the kind its calls are charged to in `categories`, so steps add up to the prompt and the two readings cannot disagree; a mixed step lists what it mixed in `parts`.
-`performance.skills` lists every recorded skill load by name: Claude Code's `Skill` tool call, or a `SKILL.md` read by a file tool or a shell command (Codex, pi), named by the directory that holds it.
+`performance.skills` lists every recorded skill load by name: Claude Code's `Skill` tool call, or a `SKILL.md` read by a file tool or a shell command (Codex), named by the directory that holds it.
 A load is not evidence that the skill was followed.
 A search over a skills directory, an edit of a `SKILL.md` and a file written to one are not loads.
 
@@ -194,7 +194,7 @@ For Claude that is one assistant message group (one `message.id`), which is the 
 {"cache_read_tokens":57690,"cache_write_tokens":739,"context_tokens_after":58461,"harness_turn":"e6114c69-5e7a-4d34-b35d-ef6c74677ed2","input_tokens":32,"model":"claude-fable-5-1","outcome":"tool_use","output_tokens":911,"thinking_tokens":73,"tool_count":1}
 ```
 
-`turn.ended` carries the same payload plus `duration_ms`. Schema v5 (CON-75) adds `effort` to the payload and to `turn`: the harness's telemetry state when it records one (Codex, pi), else the actor's launch profile (`effort=` in `.meta`, which is a Claude turn's only source); `model` takes the same fallback when the transcript names none.
+`turn.ended` carries the same payload plus `duration_ms`. Schema v5 (CON-75) adds `effort` to the payload and to `turn`: the harness's telemetry state when it records one (Codex), else the actor's launch profile (`effort=` in `.meta`, which is a Claude turn's only source); `model` takes the same fallback when the transcript names none.
 
 `context_tokens_after` is what the context held when the call returned.
 For Claude it is the message's `input_tokens + cache_read_input_tokens + cache_creation_input_tokens`.
@@ -357,6 +357,10 @@ The scene machine has the edge for it (`mate.reviews`) and, until something emit
 
 The reasons are `no_session_id`, `transcript_not_found`, `rollout_not_adopted`, `unknown_harness`, `transcript_unobservable` and `no_worktree_recorded`.
 
+`unknown_harness` is also what a harness mate has removed gives (pi and grok, 2026-12-31): nothing reads its transcripts any more.
+The turns, tokens and prices the database already holds of such a crew stay and still show; a pass that meets the crew again adds this one event and goes on.
+`mate reindex` is the exception: it empties those tables, and that crew's turns cannot be read back into them.
+
 ## 5. Causality rules
 
 `event.cause_event_id` is filled by these rules and by no others.
@@ -443,7 +447,7 @@ Anything else is read whole: a file whose first 4 KiB changed, one that shrank, 
 The estimate this section used to give, "a few hundred kilobytes" per live transcript, was wrong by two orders of magnitude: Claude crews reach 12-25 MB, and a Mate session 37 MB.
 Re-read whole, a growing pass over a 25 MB Claude transcript took about 250 ms and one over 37 MB about 355 ms (2026-10-14, Apple Silicon, one growing pass every five seconds); tailed, they take about 45 ms and 60 ms, against about 20 ms for a pass over an unchanged file.
 What a growing pass still spends is the timeline's own walk over the whole batch - usage turns, actions and their targets are derived again for every call and only then filtered to what lies past the cursor - not parsing.
-Telemetry follows the same cursor: Claude's and pi's normalised facts are emitted only from the telemetry cursor on, so a pass no longer decodes every prompt of the session again, and pi's model and thinking-level facts come from the batch its read already parsed rather than from a second parse of the file.
+Telemetry follows the same cursor: Claude's normalised facts are emitted only from the telemetry cursor on, so a pass no longer decodes every prompt of the session again.
 
 A crew closed more than an hour ago is left unread when the timeline holds its transcript at its size and mtime on disk and its status file has no undated line; a finalized Mate session is left unread on the same check, without the hour. Git is not asked about a crew closed over an hour ago whose merge is decided: recorded, or never coming because it did not close `finished` (CON-140). The hour is the window in which a pass whose git did not answer still re-asks about the commits a transcript shows.
 Before that, a console start decoded every transcript a project ever had and asked git about every closed crew: measured 2026-10-30, mihuv2's closed crews alone were 421 MB of transcript, and a cold pass over the workspace took about 16 s against about 4 s after.

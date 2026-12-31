@@ -12,7 +12,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Go-1.25-00ADD8?logo=go&logoColor=white" alt="Go 1.25">
   <img src="https://img.shields.io/badge/n%E1%BB%81n%20t%E1%BA%A3ng-macOS%20%C2%B7%20Linux%2FWSL2%20th%E1%BB%AD%20nghi%E1%BB%87m-555" alt="Nền tảng: macOS · Linux/WSL2 thử nghiệm">
-  <img src="https://img.shields.io/badge/harness-Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20pi%20%C2%B7%20grok-ea7756" alt="Harness: Claude Code · Codex · pi · grok">
+  <img src="https://img.shields.io/badge/harness-Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20Antigravity-ea7756" alt="Harness: Claude Code · Codex · Antigravity">
 </p>
 
 <p align="center">
@@ -70,7 +70,7 @@ flowchart LR
   host của Mate và bật lại khi host chết.
 - 🏢 **Xem trực tiếp.** Mate Office và Agent City vẽ cả workspace trong trình duyệt,
   ai đang làm, ai đang chờ bạn.
-- 🔌 **Đa harness cho Crew.** Crew chạy Codex, Claude Code, pi hoặc grok.
+- 🔌 **Đa harness cho Crew.** Crew chạy Codex, Claude Code hoặc Antigravity (`agy`).
 
 ## Nền tảng hỗ trợ
 
@@ -90,7 +90,7 @@ flowchart LR
 | [Herdr](https://herdr.dev) | Chạy Crew trong pane (agent multiplexer, giống tmux) | Có |
 | `claude` (Claude Code), đã đăng nhập | Mate chỉ chạy trên Claude Code | Có |
 | `codex`, đã đăng nhập | Harness mặc định cho Crew | Có, trừ khi đổi `crew_harness` |
-| `pi`, `grok`, đã đăng nhập | Harness khác cho Crew | Không |
+| `agy` (Antigravity), đã đăng nhập | Harness khác cho Crew | Không |
 | `gh`, đã `gh auth login` | Crew giao bằng PR | Khi dùng PR |
 | [WezTerm](https://wezterm.org), hoặc [Ghostty](https://ghostty.org) 1.3+ trên macOS | Console mở pane của agent bên cạnh | Nên có |
 
@@ -255,7 +255,7 @@ Worktree của Crew nằm ở `<workspace>/.worktrees/<p>-<crew>`, ngoài `.mate
 <summary><b>Harness và Herdr</b></summary>
 
 Mate chỉ chạy Claude Code: chỉ harness có lượt headless mới chạy được Mate. Crew
-chạy `codex` (mặc định), `claude`, `pi` hoặc `grok`. Mỗi harness là một package trong
+chạy `codex` (mặc định), `claude` hoặc `agy`. Mỗi harness là một package trong
 `internal/harness/<tên>`, đăng ký ở `internal/harness/catalog`.
 
 Herdr chỉ là lớp pane, như tmux: nó chạy TUI của Crew (và của Mate ở `mate.mode:

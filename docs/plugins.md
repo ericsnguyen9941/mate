@@ -86,7 +86,7 @@ mate mate-agent stop <project> && mate mate-agent start <project>  # repeat for 
 Then, in the Mate's pane, run `/mcp` and log in to `tracker-work` (only when
 the package has an MCP server), and ask the Mate for one read through its
 tools. That read, not `doctor`, is the proof the tools work.
-Measured so far: a stdio server through `claude -p`, and Linear's http server in an interactive Mate pane: one `/mcp` OAuth login serves every Mate and survives stop/start and resume ([evidence/linear-pilot-2026-10-12.md](evidence/linear-pilot-2026-10-12.md)). A Codex, pi or grok Mate is refused at start while an enabled plugin brings an MCP server.
+Measured so far: a stdio server through `claude -p`, and Linear's http server in an interactive Mate pane: one `/mcp` OAuth login serves every Mate and survives stop/start and resume ([evidence/linear-pilot-2026-10-12.md](evidence/linear-pilot-2026-10-12.md)). A Mate on a harness without a verified `MCPConfig` capability is refused at start while an enabled plugin brings an MCP server.
 
 - `add` is the captain's (a Mate or Crew is refused). It writes one explicit
   workspace installation. `--set` is its opaque config; every key the package's
@@ -116,12 +116,11 @@ without that flag replaces its legacy bindings with one workspace configuration.
 OAuth remains owned by each harness. Workspace configuration does not promise
 a single shared login across agents or harnesses.
 
-## Codex and pi
+## Codex
 
-Codex 0.162.1 and pi 1.0.4 are the measured versions for the additional
-adapters ([implementation evidence](evidence/codex-pi-mcp-2026-10-13.md)).
-Both accept HTTP and stdio plugins on a Mate, fresh and resumed. pi now runs
-Mate through a generated hook extension and explicitly loads Mate/plugin skills.
+Codex 0.162.1 is the measured version of the additional adapter
+([implementation evidence](evidence/codex-pi-mcp-2026-10-13.md)). It accepts
+HTTP and stdio plugins on a Mate, fresh and resumed.
 Crews receive no workspace plugins. Restart Mate after changing plugins.
 
 Codex receives a whole `mcp_servers` table through `-c`; a Mate uses only the
@@ -140,25 +139,7 @@ codex -c 'mcp_servers={"linear-work"={url="https://mcp.linear.app/mcp"}}' mcp lo
 Use your package's actual URL and instance name. The same override with
 `mcp get <instance>` inspects configuration; it does not prove auth or a tool read.
 
-pi receives servers through its native `registerMcpServer` API and initializes
-`createMcpExtension` from the installed pi runtime with an empty file-config
-loader. Only workspace servers are registered; global/project `mcp.json` is
-ignored whether or not the workspace has plugins. Use `/mcp` in the Mate pane
-to sign in to an HTTP server. pi owns its OAuth cache in the selected pi agent home. The adapter does
-not edit global MCP configuration or switch the operator's auth home. A global
-server sharing a workspace name cannot replace the registered instance.
-
 Offline doctor/preflight validate resolved config and harness compatibility;
 they do not contact the server. Live fixture proofs and external Linear OAuth
 pilot results are reported separately in the evidence; do not infer a Linear
 login from a successful fixture read.
-
-pi recall enters model context at `before_agent_start`, before the first model
-turn rather than when the composer opens. The launch records its UUID, but pi
-intentionally creates no session file before a user or assistant message.
-Stopping before the first prompt therefore starts fresh on the next launch,
-with an explicit missing-session note. A recorded conversation resumes normally.
-Transcript metadata is populated by the first recall hook. The recall hook
-waits at most 30 seconds, like Codex's SessionStart hook; prompt and answer
-receipts block the composer and wait at most five. Every hook surfaces stderr
-diagnostics even when Mate intentionally returns exit status zero.
