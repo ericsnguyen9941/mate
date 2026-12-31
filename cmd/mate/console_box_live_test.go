@@ -48,7 +48,7 @@ func TestLiveConsoleBoxRoundTrip(t *testing.T) {
 	requireConsoleLive(t)
 	session, configHome := consoleLiveLab(t)
 
-	root := t.TempDir()
+	root := liveWorkspaceRoot(t)
 	w, err := store.Init(root, workspaceDefaults())
 	if err != nil {
 		t.Fatalf("store.Init: %v", err)

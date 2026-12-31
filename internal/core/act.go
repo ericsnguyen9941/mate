@@ -15,6 +15,7 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
 	"github.com/nguyenngocanh94/mate/internal/matehost"
 	"github.com/nguyenngocanh94/mate/internal/observability"
+	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
 // Act runs one action a UI asks for and returns the one line that UI shows
@@ -288,17 +289,13 @@ func (a *actionRuns) close() []*actionRun {
 	return runs
 }
 
-// The two refusals of a chat to a Mate it cannot reach, in the words the
-// pages show on a disabled chat (dashboard's mateMore).
-var (
-	errMateNotRunning  = errors.New("the Mate is not running · start it first")
-	errMateNotHeadless = errors.New("this Mate is not headless · type in its pane")
-)
+// errMateNotRunning is the refusal of a chat to a Mate it cannot reach, in the
+// words the pages show on a disabled chat (dashboard's mateMore).
+var errMateNotRunning = errors.New("the Mate is not running · start it first")
 
-// talk runs a chat action on the headless Mate's host, the way its REPL
-// runs it. Whether the Mate runs is its record's word (mate.meta names an
-// agent), not Herdr's: the host is the Mate's own process, so a host that
-// is gone says so in its own error. The host holds a say and an answer
+// talk runs a chat action on the Mate's host, the way its REPL runs it.
+// Whether the Mate runs is its record's word (mate.meta names a host): a host
+// that is gone says so in its own error. The host holds a say and an answer
 // for their undo (CON-222), and an undo takes one back.
 func (e *Engine) talk(ctx context.Context, req coreapi.ActionRequest) (string, error) {
 	c, err := e.mateHost(req.Target)
@@ -367,7 +364,7 @@ func (e *Engine) talk(ctx context.Context, req coreapi.ActionRequest) (string, e
 	return "", fmt.Errorf("%s is not a chat action", req.Action)
 }
 
-// mateHost is the host of project's Mate, when the Mate runs headless.
+// mateHost is the host of project's Mate, when mate.meta records one.
 func (e *Engine) mateHost(project string) (matehost.Client, error) {
 	ws := e.o.Workspace
 	if ws == nil {
@@ -382,11 +379,8 @@ func (e *Engine) mateHost(project string) (matehost.Client, error) {
 	if err != nil {
 		return matehost.Client{}, err
 	}
-	if strings.TrimSpace(meta["agent"]) == "" {
+	if !store.MateHosted(meta) {
 		return matehost.Client{}, errMateNotRunning
-	}
-	if !ws.MateHeadless(project) {
-		return matehost.Client{}, errMateNotHeadless
 	}
 	return matehost.Dial(ws.MateDir(project)), nil
 }

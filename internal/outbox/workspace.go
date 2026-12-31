@@ -21,7 +21,7 @@ type Workspace interface {
 	Auto(project string) bool
 	LoadConfig() error
 	MateDir(project string) string
-	MateHeadless(project string) bool
+	MateMeta(project string) string
 	Projects() []store.ProjectRef
 	ReadIncidents(project string, from int64) ([]store.IncidentEntry, int64, error)
 	ReadMateMeta(project string) (map[string]string, error)

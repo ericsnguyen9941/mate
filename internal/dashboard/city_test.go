@@ -31,7 +31,17 @@ func citySnapshot() query.Snapshot {
 
 func cityServer(t *testing.T, f *fixture, rec *actRecorder, notice bool) *httptest.Server {
 	t.Helper()
-	snap := citySnapshot()
+	return snapshotServer(t, f, rec, notice, citySnapshot())
+}
+
+// stoppedMate is snap with a Mate that does not run.
+func stoppedMate(snap query.Snapshot) query.Snapshot {
+	snap.Projects[0].Mate.Actions = []query.ActionAvailability{{Action: "resume", Available: true}, {Action: "stop", Reason: "the Mate is not running"}}
+	return snap
+}
+
+func snapshotServer(t *testing.T, f *fixture, rec *actRecorder, notice bool, snap query.Snapshot) *httptest.Server {
+	t.Helper()
 	server, err := New(Options{Workspace: f.ws, DB: f.read, Deps: Deps{
 		Now:      func() time.Time { return fixtureNow },
 		Snapshot: func(context.Context) (query.Snapshot, error) { return snap, nil },
@@ -64,8 +74,8 @@ func TestCityButtonsBesideTheSheet(t *testing.T) {
 	if ok := got.MateMore[2]; ok.Action != "okay" || !ok.Available {
 		t.Errorf("okay = %+v, want offered without a Mate: it writes the board's log", ok)
 	}
-	if say := got.MateMore[0]; say.Action != "say" || say.Available || !strings.Contains(say.Reason, "not headless") {
-		t.Errorf("say = %+v, want refused: the fixture Mate is not headless", say)
+	if say := got.MateMore[0]; say.Action != "say" || !say.Available {
+		t.Errorf("say = %+v, want offered on a running Mate", say)
 	}
 	if rm := got.MateMore[1]; rm.Action != "remove_project" || !rm.Available || !strings.Contains(rm.Confirm, "1 running crew") {
 		t.Errorf("remove = %+v", rm)
@@ -115,16 +125,22 @@ func TestCityPressesGoToTheConsole(t *testing.T) {
 		t.Errorf("unknown entry = %d, want 400", status)
 	}
 
-	// The chat's actions share say's availability: refused, nothing sent.
+	// The chat's actions share say's availability: with a Mate that does not
+	// run each is refused, nothing sent.
+	stopped := &actRecorder{}
+	quiet := snapshotServer(t, f, stopped, true, stoppedMate(citySnapshot()))
 	long := strings.Repeat("x", 9000)
 	for _, body := range []string{
 		`{"action":"say","project":"` + fixtureProject + `","text":"` + long + `"}`,
 		`{"action":"answer","project":"` + fixtureProject + `","news":1,"text":"[a]"}`,
 		`{"action":"fork","project":"` + fixtureProject + `","news":1,"text":"why?"}`,
 	} {
-		if status, e, _ := post(t, ts, body, nil); status != 409 || !strings.Contains(e.Error, "not headless") {
+		if status, e, _ := post(t, quiet, body, nil); status != 409 || !strings.Contains(e.Error, "the Mate is not running") {
 			t.Errorf("%.40s = %d %+v", body, status, e)
 		}
+	}
+	if len(stopped.got) != 0 {
+		t.Errorf("a refused chat reached the console: %+v", stopped.got)
 	}
 
 	// Adding a project names one that is not there yet.

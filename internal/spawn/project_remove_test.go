@@ -3,12 +3,14 @@ package spawn_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/nguyenngocanh94/mate/internal/brief/brieftest"
+	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
@@ -17,9 +19,13 @@ import (
 // runningProject is a project with a live Mate and two live crews.
 func runningProject(t *testing.T) (*store.Workspace, *runtime.Fake, spawn.Deps) {
 	t.Helper()
-	w := crewWorkspace(t, "shop")
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv(claude.ClaudeConfigDirEnv, "")
+	w := shortWorkspace(t, "shop")
+	commitRepo(t, w.RepoDir("shop/shop"))
 	rt := runtime.NewFake()
 	deps := fakeDeps(t, rt)
+	playHost(t, w, &deps, "shop")
 	if _, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"}); err != nil {
 		t.Fatalf("StartMate: %v", err)
 	}
@@ -38,7 +44,7 @@ func TestRemoveProjectStopsEveryAgentBeforeUnregistering(t *testing.T) {
 	var events []string
 	res, err := spawn.RemoveProject(context.Background(), w, deps, "shop", spawn.RemoveProjectOptions{
 		Stow: func(_ context.Context, project string) error {
-			events = append(events, "stow "+project+" with "+itoa(rt.LiveAgentCount())+" agents up")
+			events = append(events, "stow "+project+" with "+itoa(rt.LiveAgentCount())+" crews up, the Mate answering: "+fmt.Sprint(spawn.HostLiveness(context.Background(), w)[project]))
 			return nil
 		},
 	})
@@ -51,10 +57,10 @@ func TestRemoveProjectStopsEveryAgentBeforeUnregistering(t *testing.T) {
 	if res.Stopped[2].Crew != "" {
 		t.Fatalf("stopped = %+v, want the Mate last", res.Stopped)
 	}
-	if n := rt.LiveAgentCount(); n != 0 {
-		t.Fatalf("%d agents still running after the project was removed", n)
+	if n := rt.LiveAgentCount(); n != 0 || spawn.HostLiveness(context.Background(), w)["shop"] || w.MateHeadless("shop") {
+		t.Fatalf("%d crews or the Mate still running after the project was removed", n)
 	}
-	if len(events) != 1 || !strings.Contains(events[0], "with 1 agents up") {
+	if len(events) != 1 || !strings.Contains(events[0], "with 0 crews up, the Mate answering: true") {
 		t.Fatalf("events = %v, want the stow after the crews and before the Mate stopped", events)
 	}
 	if _, ok := w.Project("shop"); ok {
@@ -81,8 +87,8 @@ func TestRemoveProjectKeepsTheProjectWhenACrewCannotStop(t *testing.T) {
 	if _, ok := w.Project("shop"); !ok {
 		t.Fatal("project was unregistered while crew k2 still runs")
 	}
-	if n := rt.LiveAgentCount(); n != 1 {
-		t.Fatalf("%d agents running, want only the one that refused", n)
+	if n := rt.LiveAgentCount(); n != 1 || w.MateHeadless("shop") {
+		t.Fatalf("%d crews running, Mate recorded %v; want only the crew that refused", n, w.MateHeadless("shop"))
 	}
 }
 
@@ -94,8 +100,8 @@ func TestRemoveProjectMateStopFailureKeepsTheProject(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "mate: stow timed out") {
 		t.Fatalf("err = %v, want it to name the Mate", err)
 	}
-	if _, ok := w.Project("shop"); !ok || rt.LiveAgentCount() != 1 {
-		t.Fatal("the project must stay registered with its Mate")
+	if _, ok := w.Project("shop"); !ok || rt.LiveAgentCount() != 0 || !spawn.HostLiveness(context.Background(), w)["shop"] {
+		t.Fatal("the project must stay registered with its Mate, which still runs")
 	}
 }
 

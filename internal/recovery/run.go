@@ -23,8 +23,8 @@ type Item struct {
 	// Note says why it did not when it was asked to.
 	Resumed bool
 	Note    string
-	// Warning is what else is to be known of a direct crew that came back,
-	// said of the crew.
+	// Warning is what else is to be known of an agent that came back, said of
+	// the agent.
 	Warning string
 	// Err is why the agent did not come back. It stays on the agent's row.
 	Err error
@@ -116,8 +116,9 @@ func oneLine(err error) string {
 	return strings.TrimSpace(msg)
 }
 
-// Run recovers the workspace: the machine-bound links, then the Herdr server,
-// then every Mate and Crew whose meta records a pane that Herdr does not list.
+// Run recovers the workspace: the machine-bound links, then every Mate and
+// Crew that its meta records and that is gone, with the Herdr server first
+// when a Crew's pane needs it.
 // It holds `.mate/recover.lock` throughout, so a second console opened at the
 // same moment waits and then finds nothing left to do. A failure of one item
 // never stops the next; progress, when non-nil, hears of each step.
@@ -164,9 +165,8 @@ func Run(ctx context.Context, ws *store.Workspace, deps spawn.Deps, progress fun
 	live := query.ReadLiveness(ctx, deps.Runtime, spec)
 	live.Hosts, live.CrewHosts = spawn.HostLiveness(ctx, ws), spawn.CrewHostLiveness(ctx, ws)
 	if !live.Asked {
-		// A headless Mate's host of its own (CON-225) and a direct Crew's
-		// are still recovered: they answered, not Herdr. lost leaves every
-		// pane out.
+		// A Mate's host (CON-225) and a direct Crew's are still recovered:
+		// they answered, not Herdr. lost leaves every pane out.
 		res.Err = fmt.Errorf("herdr could not be asked which agents are running")
 	}
 	todo := lost(ws, live)
@@ -175,8 +175,8 @@ func Run(ctx context.Context, ws *store.Workspace, deps spawn.Deps, progress fun
 	}
 	say(Progress{Total: len(todo)})
 
-	// 3. The Herdr server, when a pane needs it, then the agents. A host
-	// of its own needs none.
+	// 3. The Herdr server, when a Crew's pane needs it, then the agents. A
+	// host needs none.
 	if needsHerdr(ws, todo) {
 		if _, err := deps.Runtime.EnsureSession(ctx, spec); err != nil {
 			res.Err = fmt.Errorf("herdr session %s could not be started: %w", spec.Name, err)
@@ -196,11 +196,12 @@ func Run(ctx context.Context, ws *store.Workspace, deps spawn.Deps, progress fun
 	return res
 }
 
-// lost lists the Mates and Crews to restart: the meta records a pane, Herdr
-// does not list the agent, and the crew is not over; or it records a host of
-// its own that is dead, a headless Mate's (CON-225) or a direct Crew's. A
-// meta with neither is a stop somebody asked for and is left alone. When
-// Herdr could not be asked, no pane is listed.
+// lost lists the Mates and Crews to restart: the meta records a host that is
+// dead, a Mate's (CON-225) or a direct Crew's; or a Crew's pane whose agent
+// Herdr does not list; and the crew is not over. A Mate that an older mate
+// ran in a pane is one of them (query.Liveness.MateGone). A meta with neither
+// is a stop somebody asked for and is left alone. When Herdr could not be
+// asked, no Crew's pane is listed.
 func lost(ws *store.Workspace, live query.Liveness) []Item {
 	var out []Item
 	for _, ref := range ws.Projects() {
@@ -220,16 +221,14 @@ func lost(ws *store.Workspace, live query.Liveness) []Item {
 	return out
 }
 
-// needsHerdr reports whether restarting todo needs the Herdr server: an
-// agent that does not run in a host of its own.
+// needsHerdr reports whether restarting todo needs the Herdr server: a Crew
+// that does not run in a host.
 func needsHerdr(ws *store.Workspace, todo []Item) bool {
 	for _, it := range todo {
-		read, hosted := ws.ReadMateMeta, store.MateHostDetached
-		if it.Crew != "" {
-			read = func(project string) (map[string]string, error) { return ws.ReadCrewMeta(project, it.Crew) }
-			hosted = store.CrewDirect
+		if it.Crew == "" {
+			continue
 		}
-		if meta, err := read(it.Project); err != nil || !hosted(meta) {
+		if meta, err := ws.ReadCrewMeta(it.Project, it.Crew); err != nil || !store.CrewDirect(meta) {
 			return true
 		}
 	}
@@ -262,9 +261,7 @@ func restart(ctx context.Context, ws *store.Workspace, deps spawn.Deps, it Item)
 		it.Resumed, it.Note, it.Warning, it.Err = res.Resumed, res.ResumeNote, res.RunnerNote, err
 		return it, true
 	}
-	// A host brought back opens its shell pane (CON-227) only where Herdr
-	// already runs: recovery never starts a Herdr server for it.
-	req := spawn.StartRequest{Project: it.Project, Resume: true, NoHerdrServer: true}
+	req := spawn.StartRequest{Project: it.Project, Resume: true}
 	if meta, err := ws.ReadMateMeta(it.Project); err == nil && strings.TrimSpace(meta[spawn.MetaHarness]) != "" {
 		// A restart keeps the harness the Mate was running (task 38).
 		kind, err := deps.Harnesses.Parse(meta[spawn.MetaHarness])
@@ -275,14 +272,14 @@ func restart(ctx context.Context, ws *store.Workspace, deps spawn.Deps, it Item)
 		req.Harness = harness.Kind(kind)
 	}
 	res, err := spawn.StartMate(ctx, ws, deps, req)
-	it.Resumed, it.Note, it.Err = res.Resumed, res.ResumeNote, err
+	it.Resumed, it.Note, it.Warning, it.Err = res.Resumed, res.ResumeNote, res.ModeNote, err
 	return it, true
 }
 
-// RestartHost brings back the headless Mate of project whose host of its
-// own died while an engine ran (CON-226: the core watches each host). It is
-// Run's restart of that one Mate: it holds `.mate/recover.lock`, so it
-// never runs beside a recovery pass, and asks again under it. Only when
+// RestartHost brings back the Mate of project whose host died while an engine
+// ran (CON-226: the core watches each host). It is Run's restart of that one
+// Mate: it holds `.mate/recover.lock`, so it never runs beside a recovery
+// pass, and asks again under it. Only when
 // mate.meta still records the host the caller found dead - same pid - and
 // that host still does not answer does it start the Mate again, resumed on
 // its session (restart), holding what hold takes - the caller's own lock on
@@ -293,7 +290,7 @@ func restart(ctx context.Context, ws *store.Workspace, deps spawn.Deps, it Item)
 func RestartHost(ctx context.Context, ws *store.Workspace, deps spawn.Deps, project, pid string, hold func() (release func(), ok bool)) (it Item, acted bool) {
 	return restartHeld(ctx, ws, deps, Item{Project: project}, hold, func() bool {
 		meta, err := ws.ReadMateMeta(project)
-		if err != nil || !store.MateHostDetached(meta) || meta[store.MetaMatePID] != pid {
+		if err != nil || !store.MateHosted(meta) || meta[store.MetaMatePID] != pid {
 			return false
 		}
 		alive, asked := spawn.HostAlive(ctx, ws, project)

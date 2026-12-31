@@ -77,8 +77,8 @@ const (
 	// do not do every day.
 	//
 	// ActionRestartMate stops the Mate and starts it again through the same
-	// seams the action menu uses. ActionClearComposer presses Ctrl+U in the
-	// Mate's pane - it types nothing and sends nothing, so it can never
+	// seams the action menu uses. ActionClearComposer drops the captain's
+	// unsent text in the Mate's composer - it sends nothing, so it can never
 	// become a message the Mate answers.
 	ActionRestartMate   Action = "restart_mate"
 	ActionClearComposer Action = "clear_composer"
@@ -116,7 +116,7 @@ const (
 	// back. It is dangerous only in that it stops agents, so the confirmation
 	// is a plain `y`, not a typed name.
 	ActionRemoveProject Action = "remove_project"
-	// ActionOpenNews asks a Project's headless Mate REPL to open one news
+	// ActionOpenNews asks a Project's Mate REPL to open one news
 	// (Input is its id): Enter on a news in the box. It writes only the
 	// request the REPL reads, so it has no confirmation.
 	ActionOpenNews Action = "open_news"
@@ -127,12 +127,12 @@ const (
 	// answers, the tick is final (matehost.OkayWork), and it asks nothing:
 	// a done row leaving the board is the whole of its effect.
 	ActionOkayWork Action = "okay_work"
-	// ActionOpenWork asks a Project's headless Mate REPL to show its work
+	// ActionOpenWork asks a Project's Mate REPL to show its work
 	// board as a page (CON-198): `w` on a Mate or Project row. A Mate with
 	// no REPL refuses with ErrNoMateREPL, and the console shows its own
 	// sheet instead.
 	ActionOpenWork Action = "open_work"
-	// The chat's actions (CON-142): what the captain says to a headless
+	// The chat's actions (CON-142): what the captain says to a
 	// Mate, and to the private session of one of its news (CON-104), from a
 	// page. Input is what the captain typed, as a reply's line is, and News
 	// the news; a say has no news, and an interrupt or a fork_close no
@@ -200,13 +200,6 @@ type ActionRequest struct {
 	// harness the new Mate is created with. Empty everywhere else - an
 	// existing Mate keeps its recorded harness.
 	Harness query.HarnessKind `json:"harness,omitempty"`
-	// HeadlessOnly says the UI that sent the request cannot show a pane
-	// Mate: the console in a terminal it cannot split, or a dashboard page
-	// (CON-205). A start, resume, onboard or restart_mate it asks for then
-	// runs the Mate headless when its harness can. The console's Model
-	// never sets it: cmd/mate does for the console's TUI, and the dashboard
-	// for every press on a page.
-	HeadlessOnly bool `json:"headless_only,omitempty"`
 }
 
 // ActionFunc is the application-service seam: it runs one action and

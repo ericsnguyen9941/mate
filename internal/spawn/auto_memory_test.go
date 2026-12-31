@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 )
 
@@ -27,9 +26,7 @@ func settingsKeys(t *testing.T, data []byte) map[string]json.RawMessage {
 // directory made before task 35: its settings file predates the key, and the
 // start must add it without rewriting the hooks someone may have edited.
 func TestStartMateTurnsAutoMemoryOffInAnExistingSettingsFile(t *testing.T) {
-	w := newWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	w, deps, _ := mateFixture(t)
 	path := claude.ClaudeSettingsPath(w.MateDir("shop"))
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)

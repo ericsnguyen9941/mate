@@ -11,10 +11,9 @@ type MateConfig struct {
 	Effort string `yaml:"effort,omitempty"`
 	// RefreshContext defaults to 150000; -1 disables automatic refresh.
 	RefreshContext int64 `yaml:"refresh_context,omitempty"`
-	// Mode is the Mate's mode when a start names none: `headless` (CON-78,
-	// the default for a harness with headless turns) or `pane`, the
-	// harness's own TUI. It wins over the mode the last run recorded
-	// (CON-220) and takes effect at the next start or restart.
+	// Mode is `headless` (CON-78), the only way a Mate runs, or `pane`, which
+	// an older mate offered: a start reads it, says in one line that no Mate
+	// runs in a pane any more, and runs headless (CON-220).
 	Mode string `yaml:"mode,omitempty"`
 	// Headless is the first spelling of Mode: headless.
 	Headless bool `yaml:"headless,omitempty"`

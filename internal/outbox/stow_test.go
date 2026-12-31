@@ -12,24 +12,21 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 	"github.com/nguyenngocanh94/mate/internal/harness/codex"
-	"github.com/nguyenngocanh94/mate/internal/harness/harnesstest"
+	"github.com/nguyenngocanh94/mate/internal/matehost"
 	"github.com/nguyenngocanh94/mate/internal/memory"
 	"github.com/nguyenngocanh94/mate/internal/outbox"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/screen"
-	screenfixture "github.com/nguyenngocanh94/mate/internal/screen/fixture"
 	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
-// The stow before a restart (docs/mvp.md task 37, B7), against fake panes:
-// the line goes through the outbox, the wait ends on the Mate's own
-// turn-end signal, and a line that never got in is withdrawn so the next
-// Mate never sees it.
+// The stow before a restart (docs/mvp.md task 37, B7), against a host whose
+// state the test sets: the line goes through the outbox, the wait ends on the
+// Mate's own turn-end signal, and a line that never got in is withdrawn so
+// the next Mate never sees it.
 
 // tickSleeper advances the fake clock by each sleep and runs onSleep with
-// the number of sleeps so far, the way the pane would move on while the
-// stow waits.
+// the number of sleeps so far, the way the Mate would move on while
+// the stow waits.
 type tickSleeper struct {
 	clock   *fakeClock
 	n       int
@@ -45,16 +42,10 @@ func (s *tickSleeper) Sleep(ctx context.Context, d time.Duration) error {
 	return ctx.Err()
 }
 
-func (f *fixture) stowSender(kind harness.Kind, sleeper *tickSleeper) *outbox.Sender {
+func (f *fixture) stowSender(sleeper *tickSleeper) *outbox.Sender {
 	f.t.Helper()
 	d := f.deps()
 	d.Sleeper = sleeper
-	d.Handle = func(context.Context, string) (runtime.AgentHandle, harness.Kind, error) {
-		if f.handleErr != nil {
-			return runtime.AgentHandle{}, "", f.handleErr
-		}
-		return f.handle, kind, nil
-	}
 	ws, err := store.Open(f.ws.Root())
 	if err != nil {
 		f.t.Fatal(err)
@@ -75,24 +66,24 @@ func (f *fixture) outboxItems() []store.OutboxItem {
 // busy, and its Stop hook writes its answer to sent.log; the stow is done.
 func TestStowEndsOnTheStopHookAnswer(t *testing.T) {
 	f := newFixture(t)
-	f.rt.OnSendText = func(h runtime.AgentHandle, _ string) { f.rt.SetReadOutput(h, claudeBusyScreen()) }
+	f.host.OnDeliver(func(string) { f.busy() })
 	sleeper := &tickSleeper{clock: f.clock, onSleep: func(n int) {
 		if n == 3 {
 			if err := f.ws.AppendSent(project, store.SentEntry{Source: store.SourceMate, Target: store.SourceUser, Text: "stowed: 2 lessons"}); err != nil {
 				t.Fatal(err)
 			}
-			f.rt.SetReadOutput(f.handle, claudeScreen(""))
+			f.idle()
 		}
 	}}
-	res, err := f.stowSender(claude.KindClaude, sleeper).Stow(context.Background(), project, outbox.StowOptions{})
+	res, err := f.stowSender(sleeper).Stow(context.Background(), project, outbox.StowOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !res.Stowed || res.Outcome() != "stowed" {
 		t.Fatalf("result = %+v", res)
 	}
-	if len(f.rt.SentText) != 1 || f.rt.SentText[0].Text != send.Marker+memory.StowLine {
-		t.Fatalf("typed %+v, want the marked stow line once", f.rt.SentText)
+	if lines := f.delivered(); len(lines) != 1 || lines[0] != send.Marker+memory.StowLine {
+		t.Fatalf("delivered %+v, want the marked stow line once", lines)
 	}
 	items := f.outboxItems()
 	if len(items) != 1 || items[0].Source != store.OutboxSourceStow || items[0].State != store.OutboxSent {
@@ -100,81 +91,53 @@ func TestStowEndsOnTheStopHookAnswer(t *testing.T) {
 	}
 }
 
-// TestStowEndsOnACodexComposerBackToEmpty: Codex has no Stop hook; busy
-// after the line, then empty twice, is the end of its turn.
-//
-// Codex's screens are read through ReadVisible here, the source Codex does
-// not use, so a read that spells recent-unwrapped instead of asking the
-// profile fails the check at the end.
-func TestStowEndsOnACodexComposerBackToEmpty(t *testing.T) {
+// endsInTranscript is Claude declaring the turn-end evidence of a harness that
+// records a turn's end in its transcript, which here is the word "ended".
+type endsInTranscript struct{ claude.Claude }
+
+func (c endsInTranscript) Capabilities() harness.Capabilities {
+	caps := c.Claude.Capabilities()
+	caps.TurnEnd = harness.Cap[harness.TurnEndEvidence]{Status: harness.CapVerified, Impl: transcriptEnd{}}
+	return caps
+}
+
+type transcriptEnd struct{}
+
+func (transcriptEnd) LogsAnswers() bool      { return false }
+func (transcriptEnd) EndsInTranscript() bool { return true }
+func (transcriptEnd) TranscriptTurnEnded(data []byte, _ time.Time) bool {
+	return strings.Contains(string(data), "ended")
+}
+
+// TestStowWaitsForTheTranscriptToFinishTheTurn: once mate.meta names the
+// transcript of a Mate whose harness records a turn's end there, the stow
+// ends only on that record - measured 2026-09-24 (task 38): a stow that went
+// by the idle composer was cut off mid-turn by the restart it said was safe.
+func TestStowWaitsForTheTranscriptToFinishTheTurn(t *testing.T) {
 	f := newFixture(t)
-	f.harnesses = harnesstest.ReadingVisible(f.harnesses)
-	const codexEmpty = "› Ask Codex to do anything\n\n  gpt-5.6 · /m\n"
-	const codexBusy = "• Working (3s • esc to interrupt)\n\n› Ask Codex to do anything\n\n  gpt-5.6 · /m\n"
-	f.rt.SetReadOutput(f.handle, codexEmpty)
-	f.rt.OnSendText = func(h runtime.AgentHandle, _ string) { f.rt.SetReadOutput(h, codexBusy) }
-	sleeper := &tickSleeper{clock: f.clock, onSleep: func(n int) {
-		if n == 4 {
-			f.rt.SetReadOutput(f.handle, codexEmpty)
-		}
-	}}
-	res, err := f.stowSender(codex.KindCodex, sleeper).Stow(context.Background(), project, outbox.StowOptions{})
+	reg, err := harness.NewRegistry(nil, endsInTranscript{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !res.Stowed {
-		t.Fatalf("result = %+v", res)
-	}
-	if sleeper.n < 5 {
-		t.Fatalf("the stow ended after %d sleeps, before the composer had been empty twice", sleeper.n)
-	}
-	if len(f.rt.ReadSources) == 0 {
-		t.Fatal("the stow never read the pane")
-	}
-	for i, src := range f.rt.ReadSources {
-		if src != harness.ReadVisible {
-			t.Fatalf("read %d went through %q, want the profile's %q", i, src, harness.ReadVisible)
-		}
-	}
-}
-
-// TestStowWaitsForTheCodexRolloutToFinishTheTurn: a Codex composer reads
-// empty between tool calls, so once mate.meta names the Mate's rollout the
-// stow ends only on a task_complete stamped after the stow line - measured
-// 2026-09-24 (task 38): an empty-composer stow was cut off mid-turn by the
-// restart it said was safe.
-func TestStowWaitsForTheCodexRolloutToFinishTheTurn(t *testing.T) {
-	f := newFixture(t)
-	const codexEmpty = "› Ask Codex to do anything\n\n  gpt-5.6 · /m\n"
-	const codexBusy = "• Working (3s • esc to interrupt)\n\n› Ask Codex to do anything\n\n  gpt-5.6 · /m\n"
-	rollout := filepath.Join(t.TempDir(), "rollout.jsonl")
-	old := fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"task_complete","turn_id":"t0","last_agent_message":"earlier"}}`+"\n",
-		f.clock.Now().Add(-time.Minute).Format(time.RFC3339Nano))
-	if err := os.WriteFile(rollout, []byte(old), 0o644); err != nil {
+	f.harnesses = reg
+	transcript := filepath.Join(t.TempDir(), "transcript.jsonl")
+	if err := os.WriteFile(transcript, []byte("started\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.ws.WriteMateMeta(project, map[string]string{"harness": "codex", "transcript": rollout}); err != nil {
-		t.Fatal(err)
-	}
-	f.rt.SetReadOutput(f.handle, codexEmpty)
-	f.rt.OnSendText = func(h runtime.AgentHandle, _ string) { f.rt.SetReadOutput(h, codexBusy) }
+	f.mate("claude", transcript)
+	f.host.OnDeliver(func(string) { f.busy() })
 	sleeper := &tickSleeper{clock: f.clock, onSleep: func(n int) {
-		switch {
-		case n == 2:
-			// Between two tool calls: empty, and it stays empty.
-			f.rt.SetReadOutput(f.handle, codexEmpty)
-		case n == 12:
-			line := fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"task_complete","turn_id":"t1","last_agent_message":"stow receipt"}}`+"\n",
-				f.clock.Now().Format(time.RFC3339Nano))
-			fh, err := os.OpenFile(rollout, os.O_APPEND|os.O_WRONLY, 0)
-			if err != nil {
+		switch n {
+		case 2:
+			// Idle, and it stays idle, before the transcript says so.
+			f.idle()
+		case 12:
+			if err := os.WriteFile(transcript, []byte("started\nended\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			fh.WriteString(line)
-			fh.Close()
 		}
 	}}
-	res, err := f.stowSender(codex.KindCodex, sleeper).Stow(context.Background(), project, outbox.StowOptions{})
+	res, err := f.stowSender(sleeper).Stow(context.Background(), project, outbox.StowOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,59 +145,50 @@ func TestStowWaitsForTheCodexRolloutToFinishTheTurn(t *testing.T) {
 		t.Fatalf("result = %+v", res)
 	}
 	if sleeper.n < 12 {
-		t.Fatalf("the stow ended after %d sleeps, on the empty composer, before the rollout recorded the turn's end", sleeper.n)
+		t.Fatalf("the stow ended after %d sleeps, on the idle host, before the transcript recorded the turn's end", sleeper.n)
 	}
 }
 
-// codexWithoutTurnEnd is Codex declaring no turn-end evidence.
-type codexWithoutTurnEnd struct{ codex.Codex }
+// withoutTurnEnd is Claude declaring no turn-end evidence.
+type withoutTurnEnd struct{ claude.Claude }
 
-func (c codexWithoutTurnEnd) Capabilities() harness.Capabilities {
-	caps := c.Codex.Capabilities()
+func (c withoutTurnEnd) Capabilities() harness.Capabilities {
+	caps := c.Claude.Capabilities()
 	caps.TurnEnd = harness.Cap[harness.TurnEndEvidence]{Status: harness.CapUnknown, Reason: "a test harness that never measured it"}
 	return caps
 }
 
-// TestStowFallsBackToTheComposerWithoutTurnEndEvidence: the stow asks the
-// harness for its evidence, not the kind. The same Codex Mate with its
-// rollout named, registered without turn-end evidence, is judged by the
-// composer alone (plan section 3.7): busy, then empty twice.
-func TestStowFallsBackToTheComposerWithoutTurnEndEvidence(t *testing.T) {
+// TestStowFallsBackToTheHostWithoutTurnEndEvidence: the stow asks the harness
+// for its evidence, not the kind. A Mate registered without it, its
+// transcript named, is judged by its host alone (plan section 3.7): busy,
+// then idle on two looks in a row.
+func TestStowFallsBackToTheHostWithoutTurnEndEvidence(t *testing.T) {
 	f := newFixture(t)
-	const codexEmpty = "› Ask Codex to do anything\n\n  gpt-5.6 · /m\n"
-	const codexBusy = "• Working (3s • esc to interrupt)\n\n› Ask Codex to do anything\n\n  gpt-5.6 · /m\n"
-	rollout := filepath.Join(t.TempDir(), "rollout.jsonl")
-	if err := os.WriteFile(rollout, nil, 0o644); err != nil {
+	reg, err := harness.NewRegistry(nil, withoutTurnEnd{})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.ws.WriteMateMeta(project, map[string]string{"harness": "codex", "transcript": rollout}); err != nil {
+	f.harnesses = reg
+	transcript := filepath.Join(t.TempDir(), "transcript.jsonl")
+	if err := os.WriteFile(transcript, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	f.rt.SetReadOutput(f.handle, codexEmpty)
-	f.rt.OnSendText = func(h runtime.AgentHandle, _ string) { f.rt.SetReadOutput(h, codexBusy) }
+	f.mate("claude", transcript)
+	f.host.OnDeliver(func(string) { f.busy() })
 	sleeper := &tickSleeper{clock: f.clock, onSleep: func(n int) {
 		if n == 4 {
-			f.rt.SetReadOutput(f.handle, codexEmpty)
+			f.idle()
 		}
 	}}
-	reg, err := harness.NewRegistry(nil, codexWithoutTurnEnd{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	d := f.deps()
-	d.Harnesses, d.Sleeper, d.Handle = reg, sleeper, func(context.Context, string) (runtime.AgentHandle, harness.Kind, error) {
-		return f.handle, codex.KindCodex, nil
-	}
-	ws, err := store.Open(f.ws.Root())
-	if err != nil {
-		t.Fatal(err)
-	}
-	res, err := outbox.New(ws, d).Stow(context.Background(), project, outbox.StowOptions{Ceiling: time.Minute})
+	res, err := f.stowSender(sleeper).Stow(context.Background(), project, outbox.StowOptions{Ceiling: time.Minute})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !res.Stowed {
-		t.Fatalf("result = %+v: with no turn-end evidence the composer decides", res)
+		t.Fatalf("result = %+v: with no turn-end evidence the host decides", res)
+	}
+	if sleeper.n < 5 {
+		t.Fatalf("the stow ended after %d sleeps, before the host had been idle twice", sleeper.n)
 	}
 }
 
@@ -265,8 +219,8 @@ func TestCodexTurnCompletedAfter(t *testing.T) {
 // rather than left queued for the Mate the restart starts.
 func TestStowWithdrawsALineThatNeverGotIn(t *testing.T) {
 	f := newFixture(t)
-	f.rt.SetReadOutput(f.handle, claudeBusyScreen())
-	res, err := f.stowSender(claude.KindClaude, &tickSleeper{clock: f.clock}).Stow(context.Background(), project, outbox.StowOptions{Ceiling: time.Minute})
+	f.busy()
+	res, err := f.stowSender(&tickSleeper{clock: f.clock}).Stow(context.Background(), project, outbox.StowOptions{Ceiling: time.Minute})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,8 +231,8 @@ func TestStowWithdrawsALineThatNeverGotIn(t *testing.T) {
 	if len(items) != 1 || items[0].State != store.OutboxDropped {
 		t.Fatalf("outbox = %+v, want the stow line dropped", items)
 	}
-	if len(f.rt.SentText) != 0 {
-		t.Fatalf("typed %+v into a busy Mate", f.rt.SentText)
+	if len(f.delivered()) != 0 {
+		t.Fatalf("delivered %+v to a busy Mate", f.delivered())
 	}
 	// A later sender finds nothing to type.
 	if a, err := f.sender().Attempt(context.Background(), project); err != nil || a.Tried() {
@@ -286,24 +240,24 @@ func TestStowWithdrawsALineThatNeverGotIn(t *testing.T) {
 	}
 }
 
-// TestStowNeverTypesOverUnsentText, and a stop that wants the Mate gone
+// A stow never goes over the captain's unsent text, and a stop that wants the Mate gone
 // now does not wait on a busy one.
 func TestStowRefusalsQueueNothing(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		screen string
-		opts   outbox.StowOptions
-		held   bool
-		want   string
+		name  string
+		state matehost.State
+		opts  outbox.StowOptions
+		held  bool
+		want  string
 	}{
-		{"pending", claudeScreen("half a thought"), outbox.StowOptions{}, true, "not stowed: the composer holds unsent text"},
-		{"busy, empty required", claudeBusyScreen(), outbox.StowOptions{RequireEmpty: true}, false, "not stowed: the Mate is mid-turn"},
-		{"no composer", "a dialog nobody measured\n", outbox.StowOptions{}, false, "not stowed: its pane shows no composer to type into"},
+		{"pending", matehost.State{Draft: "half a thought"}, outbox.StowOptions{}, true, "not stowed: the composer holds unsent text"},
+		{"busy, empty required", matehost.State{Busy: true}, outbox.StowOptions{RequireEmpty: true}, false, "not stowed: the Mate is mid-turn"},
+		{"a message waits, empty required", matehost.State{Queued: 1}, outbox.StowOptions{RequireEmpty: true}, false, "not stowed: the Mate is mid-turn"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
-			f.rt.SetReadOutput(f.handle, tc.screen)
-			res, err := f.stowSender(claude.KindClaude, &tickSleeper{clock: f.clock}).Stow(context.Background(), project, tc.opts)
+			f.host.Set(tc.state)
+			res, err := f.stowSender(&tickSleeper{clock: f.clock}).Stow(context.Background(), project, tc.opts)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -313,22 +267,22 @@ func TestStowRefusalsQueueNothing(t *testing.T) {
 			if tc.held && !strings.Contains(res.Pending, "half a thought") {
 				t.Fatalf("pending = %q", res.Pending)
 			}
-			if len(f.outboxItems()) != 0 || len(f.rt.SentText) != 0 {
-				t.Fatal("a refused stow queued or typed something")
+			if len(f.outboxItems()) != 0 || len(f.delivered()) != 0 {
+				t.Fatal("a refused stow queued or delivered something")
 			}
 		})
 	}
 }
 
-func TestStrictStowRejectsEmptyComposerWithoutTurnEnd(t *testing.T) {
+func TestStrictStowRejectsAnIdleMateWithoutTurnEnd(t *testing.T) {
 	f := newFixture(t)
 	sleeper := &tickSleeper{clock: f.clock}
-	res, err := f.stowSender(claude.KindClaude, sleeper).Stow(context.Background(), project, outbox.StowOptions{RequireCompletion: true, Ceiling: 20 * time.Second})
+	res, err := f.stowSender(sleeper).Stow(context.Background(), project, outbox.StowOptions{RequireCompletion: true, Ceiling: 20 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if res.Stowed {
-		t.Fatal("empty composer alone must not authorize a context refresh")
+		t.Fatal("an idle Mate alone must not authorize a context refresh")
 	}
 }
 
@@ -339,7 +293,7 @@ func TestStrictStowIgnoresMateMessagesToCrews(t *testing.T) {
 			_ = f.ws.AppendSent(project, store.SentEntry{Source: store.SourceMate, Target: "crew-x", Text: "continue"})
 		}
 	}}
-	res, err := f.stowSender(claude.KindClaude, sleeper).Stow(context.Background(), project, outbox.StowOptions{RequireCompletion: true, Ceiling: 20 * time.Second})
+	res, err := f.stowSender(sleeper).Stow(context.Background(), project, outbox.StowOptions{RequireCompletion: true, Ceiling: 20 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,144 +302,39 @@ func TestStrictStowIgnoresMateMessagesToCrews(t *testing.T) {
 	}
 }
 
-// The stow's own read of the Mate's composer goes through Deps.Observer: an
-// observer that says busy refuses a stow that needs an empty composer, on a
-// pane that shows one.
-func TestStowReadsThePaneThroughTheObserver(t *testing.T) {
-	f := newFixture(t)
-	observer := &seesBusy{}
-	d := f.deps()
-	d.Observer = observer
-	s := outbox.New(f.ws, d)
-	res, err := s.Stow(context.Background(), project, outbox.StowOptions{RequireEmpty: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.Outcome() != "not stowed: the Mate is mid-turn" || observer.calls != 1 {
-		t.Fatalf("result %q after %d observations, want the observer's busy", res.Outcome(), observer.calls)
-	}
-	if len(f.outboxItems()) != 0 || len(f.rt.SentText) != 0 {
-		t.Fatal("a refused stow queued or typed something")
-	}
-}
-
-// countingObserver reads every pane as the fixture observer does, and
-// counts the screens it was asked about.
-type countingObserver struct{ screens []string }
-
-func (o *countingObserver) Observe(ctx context.Context, profile harness.ScreenProfile, pane string) (screen.Observation, error) {
-	o.screens = append(o.screens, pane)
-	return screenfixture.New().Observe(ctx, profile, pane)
-}
-
-// The stow's wait asks the observer only about a screen it has not read:
-// a Mate busy on one unchanged screen for twenty polls costs one
-// observation, and its composer back to empty one more, however many looks
-// the wait takes.
-func TestStowObservesOnlyWhenTheScreenChanges(t *testing.T) {
-	f := newFixture(t)
-	const codexEmpty = "› Ask Codex to do anything\n\n  gpt-5.6 · /m\n"
-	const codexBusy = "• Working (3s • esc to interrupt)\n\n› Ask Codex to do anything\n\n  gpt-5.6 · /m\n"
-	f.rt.SetReadOutput(f.handle, codexEmpty)
-	f.rt.OnSendText = func(h runtime.AgentHandle, _ string) { f.rt.SetReadOutput(h, codexBusy) }
-	sleeper := &tickSleeper{clock: f.clock, onSleep: func(n int) {
-		if n == 20 {
-			f.rt.SetReadOutput(f.handle, codexEmpty)
-		}
-	}}
-	observer := &countingObserver{}
-	d := f.deps()
-	d.Sleeper = sleeper
-	d.Observer = observer
-	d.Handle = func(context.Context, string) (runtime.AgentHandle, harness.Kind, error) {
-		return f.handle, codex.KindCodex, nil
-	}
-	res, err := outbox.New(f.ws, d).Stow(context.Background(), project, outbox.StowOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !res.Stowed || sleeper.n < 21 {
-		t.Fatalf("result %+v after %d sleeps, want stowed once the composer was empty again", res, sleeper.n)
-	}
-	// The stow's first look (empty), the send's own look before typing
-	// (empty), then the busy screen once and the empty screen once.
-	want := []string{codexEmpty, codexEmpty, codexBusy, codexEmpty}
-	if fmt.Sprint(observer.screens) != fmt.Sprint(want) {
-		t.Fatalf("observed %d screens %q, want %d: %q", len(observer.screens), observer.screens, len(want), want)
-	}
-}
-
-// overrides reads every pane as the fixture observer does, except the
-// screens it names, which it reads as it is told.
-type overrides struct {
-	says  map[string]screen.Observation
-	asked map[string]int
-}
-
-func (o *overrides) Observe(ctx context.Context, profile harness.ScreenProfile, pane string) (screen.Observation, error) {
-	if o.asked == nil {
-		o.asked = map[string]int{}
-	}
-	o.asked[pane]++
-	if obs, ok := o.says[pane]; ok {
-		return obs, nil
-	}
-	return screenfixture.New().Observe(ctx, profile, pane)
-}
-
-// The stow's receipt is the fixture's: an observer that calls empty a
-// screen the fixture cannot read, look after look, never ends the wait.
-func TestStowCountsOnlyTheFixturesEmpty(t *testing.T) {
-	f := newFixture(t)
-	const codexEmpty = "› Ask Codex to do anything\n\n  gpt-5.6 · /m\n"
-	const unnamed = "a screen nobody measured\n"
-	f.rt.SetReadOutput(f.handle, codexEmpty)
-	// Once the line is in, the pane shows a screen the fixture cannot name.
-	sleeper := &tickSleeper{clock: f.clock, onSleep: func(int) {
-		if items := f.outboxItems(); len(items) == 1 && items[0].State == store.OutboxSent {
-			f.rt.SetReadOutput(f.handle, unnamed)
-		}
-	}}
-	observer := &overrides{says: map[string]screen.Observation{unnamed: {Composer: screen.ComposerEmpty,
-		Deterministic: screen.ComposerUnknown, Dialog: screen.DialogNone, Highlight: -1, Confidence: 0.99, Source: "jev"}}}
-	d := f.deps()
-	d.Sleeper = sleeper
-	d.Observer = observer
-	d.Handle = func(context.Context, string) (runtime.AgentHandle, harness.Kind, error) {
-		return f.handle, codex.KindCodex, nil
-	}
-	res, err := outbox.New(f.ws, d).Stow(context.Background(), project, outbox.StowOptions{Ceiling: 30 * time.Second})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.Stowed || !strings.HasPrefix(res.Outcome(), "not stowed: the Mate had not finished its stow turn") {
-		t.Fatalf("result %+v (%q), want the wait to run out: only the fixture's empty counts", res, res.Outcome())
-	}
-	if observer.asked[unnamed] != 1 || sleeper.n < 3 {
-		t.Fatalf("asked %v after %d sleeps, want the unnamed screen read once and looked at more than twice", observer.asked, sleeper.n)
-	}
-}
-
-// A draft the fixture reads is held for the captain whatever the observer
-// adds: Jev calling the pane busy over it does not let the stow type.
-func TestStowHoldsTheFixturesDraftWhatever(t *testing.T) {
-	f := newFixture(t)
-	draft := claudeScreen("half a thought")
-	f.rt.SetReadOutput(f.handle, draft)
-	observer := &overrides{says: map[string]screen.Observation{draft: {Composer: screen.ComposerBusy,
-		Deterministic: screen.ComposerDraft, Draft: "half a thought", Dialog: screen.DialogNone, Highlight: -1,
-		Confidence: 0.99, Source: "jev"}}}
-	d := f.deps()
-	d.Sleeper = &tickSleeper{clock: f.clock}
-	d.Observer = observer
-	res, err := outbox.New(f.ws, d).Stow(context.Background(), project, outbox.StowOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !res.Held || res.Pending != "half a thought" || res.Outcome() != "not stowed: the composer holds unsent text" {
-		t.Fatalf("result %+v, want the fixture's draft held", res)
-	}
-	if len(f.outboxItems()) != 0 || len(f.rt.SentText) != 0 {
-		t.Fatal("a held stow queued or typed something")
+// A Mate that is not running, or whose host does not answer, is not stowed,
+// and nothing is queued for the next one.
+func TestStowOfAMateNothingReaches(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		lose func(f *fixture)
+		want string
+	}{
+		{"not started", func(f *fixture) {
+			if err := f.ws.WriteMateMeta(project, map[string]string{"harness": "claude"}); err != nil {
+				t.Fatal(err)
+			}
+		}, "not stowed: the Mate was not running"},
+		{"in a pane", func(f *fixture) {
+			if err := f.ws.WriteMateMeta(project, map[string]string{"harness": "claude", "agent": "mate-" + project, "pane": "w1:p1"}); err != nil {
+				t.Fatal(err)
+			}
+		}, "not stowed: the Mate was not running"},
+		{"host gone", func(f *fixture) { f.host.Close() }, "not stowed: its host did not answer"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			tc.lose(f)
+			res, err := f.stowSender(&tickSleeper{clock: f.clock}).Stow(context.Background(), project, outbox.StowOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Stowed || !strings.HasPrefix(res.Outcome(), tc.want) {
+				t.Fatalf("result = %+v (%q), want %q", res, res.Outcome(), tc.want)
+			}
+			if len(f.outboxItems()) != 0 || len(f.delivered()) != 0 {
+				t.Fatal("a stow of a Mate nothing reaches queued or delivered something")
+			}
+		})
 	}
 }

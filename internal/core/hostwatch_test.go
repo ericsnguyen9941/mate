@@ -148,8 +148,8 @@ func TestHostWatchLeavesAStoppedMateAlone(t *testing.T) {
 		t.Fatalf("restarts = %v, watched = %v; want a stopped Mate left alone", f.restarts, h.mates)
 	}
 
-	// A Mate in a Herdr pane is Herdr's to report.
-	if err := w.WriteMateMeta("shop", map[string]string{spawn.MetaHarness: "claude", spawn.MetaAgent: "mate-shop", spawn.MetaPane: "w1:p1", spawn.MetaMode: spawn.ModeHeadless}); err != nil {
+	// A Mate an older mate ran in a pane has no host to watch.
+	if err := w.WriteMateMeta("shop", map[string]string{spawn.MetaHarness: "claude", spawn.MetaAgent: "mate-shop", spawn.MetaPane: "w1:p1"}); err != nil {
 		t.Fatal(err)
 	}
 	h.check(ctx)

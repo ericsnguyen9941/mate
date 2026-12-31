@@ -14,12 +14,10 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
 	"github.com/nguyenngocanh94/mate/internal/harness"
-	"github.com/nguyenngocanh94/mate/internal/outbox"
 	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/screen"
 	"github.com/nguyenngocanh94/mate/internal/screen/chain"
 	"github.com/nguyenngocanh94/mate/internal/send"
-	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
@@ -180,22 +178,6 @@ func TestCallSitesReadThroughTheDepsObserver(t *testing.T) {
 			t.Fatalf("err %v after %d observations, want busy from the observer", err, observer.calls)
 		}
 	})
-	t.Run("console outbox", func(t *testing.T) {
-		f := newBoxFixture(t)
-		observer := &seesBusy{}
-		f.deps.Observer = observer
-		typedBefore := len(f.rt.SentText)
-		s := spawn.MateOutbox(f.ws, f.deps)
-		if _, err := s.Enqueue("shop", outbox.Request{Source: store.OutboxSourceAssign, Key: "crews/k3.status@0", Text: "resolve: A"}); err != nil {
-			t.Fatal(err)
-		}
-		if err := s.Drain(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-		if len(f.rt.SentText) != typedBefore || observer.calls != 1 {
-			t.Fatalf("typed %v after %d observations, want the observer's busy to hold the line", f.rt.SentText[typedBefore:], observer.calls)
-		}
-	})
 	t.Run("console watcher", func(t *testing.T) {
 		w, deps := consoleFixture(t, "shop")
 		res := spawnFakeCrew(t, w, deps, "shop", "k3")
@@ -268,23 +250,24 @@ func callersOf(t *testing.T) map[string]map[string]bool {
 	return out
 }
 
-// Every command that reads a pane builds its deps with liveDeps, so it
-// observes through what `.mate/.env` configures. baseDeps (spawn.LiveDeps
+// Every command that reads a Crew's pane builds its deps with liveDeps, so
+// it observes through what `.mate/.env` configures. baseDeps (spawn.LiveDeps
 // plus this binary's tools, no observer) is left only where no pane is
-// read (status, stop, peek, merge and the mergeReviewed it shares with
+// read (the Mate's start, stop, status and refresh, the pull request watch,
+// whose lines go to a Mate's host, merge and the mergeReviewed it shares with
 // land, migrate, events, reindex, and the console, whose stage only finds
 // the session), and in the core (`mate`, `mate core run`), which sets the
 // observer itself. spawn.LiveDeps is called by baseDeps alone.
 func TestCommandsThatReadAPaneUseTheConfiguredObserver(t *testing.T) {
 	t.Parallel()
 	calls := callersOf(t)
-	for _, fn := range []string{"cmdSend", "cmdBriefAppend", "cmdMateStart", "cmdMateRefresh", "cmdMateStop", "cmdProjectRemove",
-		"cmdCrewSpawn", "cmdCrewRelaunch", "cmdReview", "cmdState", "cmdPeek", "runPRWatch"} {
+	for _, fn := range []string{"cmdSend", "cmdBriefAppend", "cmdProjectRemove",
+		"cmdCrewSpawn", "cmdCrewRelaunch", "cmdReview", "cmdState", "cmdPeek"} {
 		if !calls[fn]["liveDeps"] {
 			t.Errorf("%s does not build its deps with liveDeps", fn)
 		}
 	}
-	readsNoPane := map[string]bool{"liveDeps": true, "runConsole": true, "runCoreForeground": true, "cmdMateStatus": true, "cmdCrewStop": true,
+	readsNoPane := map[string]bool{"liveDeps": true, "runConsole": true, "runCoreForeground": true, "cmdMateStart": true, "cmdMateStop": true, "cmdMateStatus": true, "cmdMateRefresh": true, "runPRWatch": true, "cmdCrewStop": true,
 		"cmdMerge": true, "mergeReviewed": true, "cmdMigrate": true, "cmdEvents": true, "cmdReindex": true}
 	for fn, c := range calls {
 		if c["spawn.LiveDeps"] && fn != "baseDeps" {

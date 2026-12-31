@@ -19,11 +19,10 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
-// cmdMateTUI implements `mate mate-agent tui <project>` (CON-227): the headless
-// Mate's session in the harness's own TUI, in this terminal, until the
-// captain closes it. The `tui` script in the Mate's directory runs it, and
-// the shell pane `mate mate-agent start` opens beside a headless Mate starts
-// there. It needs no core: the flag and the turn lock are files.
+// cmdMateTUI implements `mate mate-agent tui <project>` (CON-227): the Mate's
+// session in the harness's own TUI, in this terminal, until the captain
+// closes it. The `tui` script in the Mate's directory runs it. It needs no
+// core: the flag and the turn lock are files.
 func cmdMateTUI(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("mate-agent tui", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -66,7 +65,7 @@ func tuiRun(w *store.Workspace, project string) (matehost.TUIRun, error) {
 		return matehost.TUIRun{}, err
 	}
 	if meta[spawn.MetaMode] != spawn.ModeHeadless {
-		return matehost.TUIRun{}, fmt.Errorf("mate mate-agent tui: the Mate of %s is not headless; its TUI is its own pane", project)
+		return matehost.TUIRun{}, fmt.Errorf("mate mate-agent tui: the Mate of %s has no headless session to open; start it with `mate mate-agent start %s`", project, project)
 	}
 	mateDir := w.MateDir(project)
 	launch, err := matehost.ReadLaunch(mateDir)

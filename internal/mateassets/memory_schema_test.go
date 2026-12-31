@@ -127,19 +127,15 @@ func TestManualSection2RoutesEveryKindToOneOwner(t *testing.T) {
 // captain is a news, a news is only a question, it closes only on its own
 // answer, and a promise is a Queued line, never a Held one.
 func TestManualSection13AsksOnlyThroughNews(t *testing.T) {
-	for _, headless := range []bool{false, true} {
-		p := fixedParams()
-		p.Headless = headless
-		sec := part(t, manualWith(t, p), "## Talking to the captain")
-		for _, want := range []string{"is a news, and a news is only ever a question", "never opened as a news", "news open",
-			"Close a news only when its own question is answered", "`## " + memory.BacklogQueued + "`", "put their words verbatim into the task first"} {
-			if !strings.Contains(sec, want) {
-				t.Errorf("headless=%v: section 13 does not say %q", headless, want)
-			}
+	sec := part(t, manualWith(t, fixedParams()), "## Talking to the captain")
+	for _, want := range []string{"is a news, and a news is only ever a question", "never opened as a news", "news open",
+		"Close a news only when its own question is answered", "`## " + memory.BacklogQueued + "`", "put their words verbatim into the task first"} {
+		if !strings.Contains(sec, want) {
+			t.Errorf("section 13 does not say %q", want)
 		}
-		if strings.Contains(sec, memory.BacklogHeld) {
-			t.Errorf("headless=%v: section 13 still records into ## %s", headless, memory.BacklogHeld)
-		}
+	}
+	if strings.Contains(sec, memory.BacklogHeld) {
+		t.Errorf("section 13 still records into ## %s", memory.BacklogHeld)
 	}
 }
 

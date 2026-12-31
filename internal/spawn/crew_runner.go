@@ -358,7 +358,7 @@ func (r herdrRunner) stop(ctx context.Context, project, crew string, meta map[st
 		return crewStopped{}, err
 	}
 	if out.live {
-		if out.forced, err = stopLiveAgent(ctx, deps, handle, false, ""); err != nil {
+		if out.forced, err = stopLiveAgent(ctx, deps, handle); err != nil {
 			return crewStopped{}, err
 		}
 	}

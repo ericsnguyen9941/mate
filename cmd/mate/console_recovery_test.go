@@ -2,21 +2,24 @@ package main
 
 import (
 	"context"
+	"maps"
+	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
+	"github.com/nguyenngocanh94/mate/internal/db"
+	"github.com/nguyenngocanh94/mate/internal/matehost"
 	"github.com/nguyenngocanh94/mate/internal/memory"
 	"github.com/nguyenngocanh94/mate/internal/query"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
 // The two recovery actions the Mate row's Actions menu offers as
-// restart_mate and clear_composer (internal/ui/console/actions.go), over the
-// fake Herdr adapter. They exist because a Mate shares its composer with the
+// restart_mate and clear_composer (internal/ui/console/actions.go), over a
+// played Mate host. They exist because a Mate shares its composer with the
 // reader: a stray key sequence leaves junk in it, and an agent can stop
 // answering altogether. What is under test is the bridge - which spawn seams
 // each one drives, and what it does *not* touch.
@@ -29,6 +32,7 @@ func TestConsoleRestartMateStopsThenStartsTheSameProject(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadMateMeta: %v", err)
 	}
+	old := f.host()
 
 	out, err := f.action(context.Background(), coreapi.ActionRequest{
 		Action: coreapi.ActionRestartMate, Target: "shop", TargetKind: "project",
@@ -59,15 +63,17 @@ func TestConsoleRestartMateStopsThenStartsTheSameProject(t *testing.T) {
 		t.Fatalf("setup: the fixture Mate was not running before the restart: %+v", before)
 	}
 
-	// The one line a restart types (task 37, B7) is the stow line, into
+	// The one line a restart sends (task 37, B7) is the stow line, to
 	// the Mate that is about to go, through the outbox; nothing else.
 	lines := sentLines(t, f.ws)
 	if len(lines) != 1 || lines[0].Source != store.SourceApp || lines[0].Target != store.TargetMate || lines[0].Text != memory.StowLine {
 		t.Fatalf("sent.log after the restart = %+v, want exactly the stow line to the Mate", lines)
 	}
-	typed := f.rt.SentText
-	if len(typed) != 1 || typed[0].Handle.Name != before[spawn.MetaAgent] || typed[0].Text != send.Marker+memory.StowLine {
-		t.Fatalf("typed into panes = %+v, want the marked stow line into the old Mate only", typed)
+	if got := old.Lines(); len(got) != 1 || got[0] != send.Marker+memory.StowLine {
+		t.Fatalf("delivered to the old host = %q, want the marked stow line only", got)
+	}
+	if f.host() == old || len(f.host().Lines()) != 0 {
+		t.Fatalf("delivered to the new host = %q, want a second host and nothing sent to it", f.host().Lines())
 	}
 }
 
@@ -108,47 +114,37 @@ func TestConsoleRestartMateStartsAMateThatWasAlreadyGone(t *testing.T) {
 // the project had, on the same harness. StartMate alone launches the
 // workspace default, and a Codex Mate restarted from the console came back
 // as a fresh Claude Mate, with neither its conversation nor its harness
-// (found 2026-09-24 writing task 38's acceptance).
+// (found 2026-09-24 writing task 38's acceptance). Codex runs no Mate any
+// more, so the restart of one an older mate left is refused by name.
 func TestConsoleRestartMateKeepsItsHarness(t *testing.T) {
 	t.Parallel()
 	ws, deps := consoleFixture(t, "shop")
-	action := engineAction(t, ws, deps)
-	if _, err := action(context.Background(), coreapi.ActionRequest{
-		Action: coreapi.ActionStart, Target: "shop", TargetKind: "mate", Harness: query.HarnessKind("codex"),
-	}); err != nil {
-		t.Fatalf("start a Codex Mate: %v", err)
+	left := map[string]string{spawn.MetaHarness: "codex", spawn.MetaSessionID: "11111111-2222-3333-4444-555555555555", spawn.MetaStoppedAt: "2026-09-17T10:00:00Z"}
+	if err := ws.WriteMateMeta("shop", left); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := action(context.Background(), coreapi.ActionRequest{
-		Action: coreapi.ActionStop, Target: "shop", TargetKind: "mate",
-	}); err != nil {
-		t.Fatalf("stop it: %v", err)
-	}
-	out, err := action(context.Background(), coreapi.ActionRequest{
+	out, err := engineAction(t, ws, deps)(context.Background(), coreapi.ActionRequest{
 		Action: coreapi.ActionRestartMate, Target: "shop", TargetKind: "project",
 	})
-	if err != nil {
-		t.Fatalf("restart: %v", err)
-	}
-	if !strings.Contains(out, "is running on codex") {
-		t.Fatalf("restart line = %q, want the Mate back on codex", out)
+	if err == nil || !strings.Contains(err.Error(), "codex") {
+		t.Fatalf("restart = %q, %v; want the harness it had refused by name", out, err)
 	}
 	meta, err := ws.ReadMateMeta("shop")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if meta[spawn.MetaHarness] != "codex" {
-		t.Fatalf("mate.meta harness after the restart = %q, want codex", meta[spawn.MetaHarness])
+	if !maps.Equal(meta, left) {
+		t.Fatalf("mate.meta after the refused restart = %v, want it as it was", meta)
 	}
 }
 
-// TestConsoleClearComposerPressesCtrlUAndSendsNothing: the point of this
-// action is that the composer is in a state nobody can classify, so it types
-// nothing, submits nothing and records nothing - it only presses the key
-// that removes what is there.
-func TestConsoleClearComposerPressesCtrlUAndSendsNothing(t *testing.T) {
+// TestConsoleClearComposerDropsTheDraftAndSendsNothing: the point of this
+// action is to be rid of what is in the composer, so it sends nothing,
+// submits nothing and records nothing - it only drops the draft.
+func TestConsoleClearComposerDropsTheDraftAndSendsNothing(t *testing.T) {
 	t.Parallel()
 	f := newBoxFixture(t)
-	f.rt.SetReadOutput(f.mate, claudePendingScreen)
+	f.host().Set(matehost.State{Draft: "half typed"})
 
 	out, err := f.action(context.Background(), coreapi.ActionRequest{
 		Action: coreapi.ActionClearComposer, Target: "shop", TargetKind: "project",
@@ -157,27 +153,24 @@ func TestConsoleClearComposerPressesCtrlUAndSendsNothing(t *testing.T) {
 		t.Fatalf("clear composer action: %v", err)
 	}
 	t.Logf("clear composer action: %s", out)
-	if !strings.Contains(out, "ctrl+u") || !strings.Contains(out, "nothing was sent") {
-		t.Fatalf("clear line = %q, want it to name the key and say nothing was sent", out)
+	if !strings.Contains(out, "nothing was sent") {
+		t.Fatalf("clear line = %q, want it to say nothing was sent", out)
 	}
 
-	keys := f.rt.SentKeys
-	if len(keys) != 1 || len(keys[0].Keys) != 1 || keys[0].Keys[0] != "ctrl+u" {
-		t.Fatalf("SendKeys calls = %+v, want exactly one %q", keys, "ctrl+u")
+	state, err := matehost.Dial(f.ws.MateDir("shop")).State(context.Background())
+	if err != nil || state.Draft != "" {
+		t.Fatalf("draft after the clear = %q, %v; want none", state.Draft, err)
 	}
-	if keys[0].Handle.Name != f.mate.Name {
-		t.Fatalf("SendKeys went to %q, want the Mate %q", keys[0].Handle.Name, f.mate.Name)
-	}
-	if len(f.rt.SentText) != 0 {
-		t.Fatalf("the composer clear typed text: %+v", f.rt.SentText)
+	if lines := f.host().Lines(); len(lines) != 0 {
+		t.Fatalf("the composer clear sent %q", lines)
 	}
 	if lines := sentLines(t, f.ws); len(lines) != 0 {
 		t.Fatalf("the composer clear wrote to sent.log: %+v", lines)
 	}
 }
 
-// TestConsoleClearComposerRefusesAProjectWithNoMate: there is no pane to
-// press a key in, and the refusal says so rather than reporting a success it
+// TestConsoleClearComposerRefusesAProjectWithNoMate: there is no host to
+// drop a draft in, and the refusal says so rather than reporting a success it
 // did not establish.
 func TestConsoleClearComposerRefusesAProjectWithNoMate(t *testing.T) {
 	t.Parallel()
@@ -192,9 +185,6 @@ func TestConsoleClearComposerRefusesAProjectWithNoMate(t *testing.T) {
 	}); err == nil {
 		t.Fatal("clearing the composer of a stopped Mate returned no error")
 	}
-	if len(f.rt.SentKeys) != 0 {
-		t.Fatalf("a refused clear still pressed keys: %+v", f.rt.SentKeys)
-	}
 }
 
 // TestConsoleRestartHeldByUnsentTextAsksFirst is B7's one refusal: the
@@ -204,11 +194,12 @@ func TestConsoleClearComposerRefusesAProjectWithNoMate(t *testing.T) {
 func TestConsoleRestartHeldByUnsentTextAsksFirst(t *testing.T) {
 	t.Parallel()
 	f := newBoxFixture(t)
-	f.rt.SetReadOutput(f.mate, claudePendingScreen)
+	f.host().Set(matehost.State{Draft: "half typed"})
 	before, err := f.ws.ReadMateMeta("shop")
 	if err != nil {
 		t.Fatal(err)
 	}
+	old := f.host()
 	restart := coreapi.ActionRequest{Action: coreapi.ActionRestartMate, Target: "shop", TargetKind: "project"}
 
 	out, err := f.action(context.Background(), restart)
@@ -219,8 +210,8 @@ func TestConsoleRestartHeldByUnsentTextAsksFirst(t *testing.T) {
 	if !strings.HasPrefix(out, "held: ") || !strings.Contains(out, `"half typed"`) || !strings.Contains(out, "Restart again") {
 		t.Fatalf("first press = %q, want it held, quoting the unsent text and asking for a second press", out)
 	}
-	if len(f.rt.SentText) != 0 || len(sentLines(t, f.ws)) != 0 {
-		t.Fatalf("a held restart typed or recorded something: %+v", f.rt.SentText)
+	if len(old.Lines()) != 0 || len(sentLines(t, f.ws)) != 0 {
+		t.Fatalf("a held restart sent or recorded something: %q", old.Lines())
 	}
 	if meta, _ := f.ws.ReadMateMeta("shop"); meta[spawn.MetaAgent] != before[spawn.MetaAgent] || meta[spawn.MetaStartedAt] != before[spawn.MetaStartedAt] {
 		t.Fatalf("a held restart restarted the Mate: %+v", meta)
@@ -234,8 +225,95 @@ func TestConsoleRestartHeldByUnsentTextAsksFirst(t *testing.T) {
 	if !strings.HasPrefix(out, "not stowed: the composer held unsent text; restarted on your confirmation; stopped ") || !strings.Contains(out, "is running") {
 		t.Fatalf("second press = %q, want a restart that says it did not stow and why", out)
 	}
-	if len(f.rt.SentText) != 0 {
-		t.Fatalf("the confirmed restart typed over the captain's text: %+v", f.rt.SentText)
+	if len(old.Lines()) != 0 {
+		t.Fatalf("the confirmed restart sent a line over the captain's text: %q", old.Lines())
+	}
+}
+
+// The hold is the engine's, not a UI's (CON-231): a restart that the console
+// or a page of Office held is confirmed by the other's press.
+func TestARestartHeldInOneUIIsConfirmedInTheOther(t *testing.T) {
+	t.Parallel()
+	for _, first := range []string{"console", "page"} {
+		t.Run(first+" first", func(t *testing.T) {
+			f := newBoxFixture(t)
+			f.host().Set(matehost.State{Draft: "half typed"})
+			old := f.host()
+			handle, err := db.Open(f.ws)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := handle.Close(); err != nil {
+				t.Fatal(err)
+			}
+			snap, err := query.Load(context.Background(), f.ws, consoleHarnesses(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			base := pageServer(t, f.ws, consoleDashboard(f.ws, "", false), f.action, snap)
+			presses := map[string]func() string{
+				"console": func() string {
+					out, err := f.action(context.Background(), coreapi.ActionRequest{Action: coreapi.ActionRestartMate, Target: "shop", TargetKind: "project"})
+					if err != nil {
+						t.Fatalf("the console's press: %v", err)
+					}
+					return out
+				},
+				"page": func() string {
+					status, out := pagePress(t, base, `{"action":"restart_mate","project":"shop"}`)
+					if status != http.StatusOK {
+						t.Fatalf("the page's press = %d %q", status, out)
+					}
+					return out
+				},
+			}
+			second := "page"
+			if first == "page" {
+				second = "console"
+			}
+			if out := presses[first](); !strings.HasPrefix(out, "held: ") {
+				t.Fatalf("the %s's press = %q, want it held for the unsent text", first, out)
+			}
+			if out := presses[second](); !strings.HasPrefix(out, "not stowed: the composer held unsent text; restarted on your confirmation; stopped ") {
+				t.Fatalf("the %s's press = %q, want the %s's hold taken as the confirmation", second, out, first)
+			}
+			if len(old.Lines()) != 0 {
+				t.Fatalf("the confirmed restart sent a line over the captain's text: %q", old.Lines())
+			}
+		})
+	}
+}
+
+// project.yaml's `mate.mode: pane` starts no pane, and what the console's
+// status line and a page show of a start or a restart says so.
+func TestConsoleSaysAConfiguredPaneRunsHeadless(t *testing.T) {
+	t.Parallel()
+	f := newBoxFixture(t)
+	cfg, err := f.ws.LoadProject("shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Mate.Mode = spawn.ModePane
+	if err := f.ws.SaveProject("shop", cfg); err != nil {
+		t.Fatal(err)
+	}
+	// The host is gone, so nothing holds the restart up.
+	f.host().Close()
+	for _, req := range []coreapi.ActionRequest{
+		{Action: coreapi.ActionRestartMate, Target: "shop", TargetKind: "project"},
+		{Action: coreapi.ActionStop, Target: "shop", TargetKind: "mate"},
+		{Action: coreapi.ActionStart, Target: "shop", TargetKind: "mate"},
+	} {
+		out, err := f.action(context.Background(), req)
+		if err != nil {
+			t.Fatalf("%s: %v", req.Action, err)
+		}
+		if req.Action == coreapi.ActionStop {
+			continue
+		}
+		if !strings.Contains(out, "project.yaml's mate.mode is pane") || !strings.Contains(out, "headless, host pid") {
+			t.Errorf("%s = %q, want the Mate headless and the note about project.yaml", req.Action, out)
+		}
 	}
 }
 
@@ -245,10 +323,9 @@ func TestConsoleRestartHeldByUnsentTextAsksFirst(t *testing.T) {
 func TestConsoleRestartAfterTheCeilingSaysSoAndRestarts(t *testing.T) {
 	t.Parallel()
 	f := newBoxFixture(t)
-	f.rt.OnSendText = func(h runtime.AgentHandle, _ string) {
-		// The stow line went in; the Mate is busy from here on.
-		f.rt.SetReadOutput(h, claudeBusyBoxScreen)
-	}
+	old := f.host()
+	// The stow line went in; the Mate is busy from here on.
+	old.OnDeliver(func(string) { old.Set(matehost.State{Busy: true}) })
 	out, err := f.action(context.Background(), coreapi.ActionRequest{Action: coreapi.ActionRestartMate, Target: "shop", TargetKind: "project"})
 	if err != nil {
 		t.Fatalf("restart: %v", err)
@@ -257,8 +334,8 @@ func TestConsoleRestartAfterTheCeilingSaysSoAndRestarts(t *testing.T) {
 	if !strings.HasPrefix(out, "not stowed: the Mate had not finished its stow turn after 3 minutes; stopped ") || !strings.Contains(out, "is running") {
 		t.Fatalf("restart line = %q, want the ceiling named and the restart done", out)
 	}
-	if len(f.rt.SentText) != 1 {
-		t.Fatalf("typed %+v, want the stow line once", f.rt.SentText)
+	if lines := old.Lines(); len(lines) != 1 {
+		t.Fatalf("delivered %q, want the stow line once", lines)
 	}
 }
 
@@ -285,7 +362,3 @@ func TestConsoleRestartOfAGoneMateSaysItDidNotStow(t *testing.T) {
 		t.Fatalf("a restart of a gone Mate queued %+v", items)
 	}
 }
-
-// claudeBusyBoxScreen is Claude mid-turn: its own spinner at column 0 above
-// the composer.
-const claudeBusyBoxScreen = "✶ Pollinating… (3s · esc to interrupt)\n" + claudeEmptyScreen

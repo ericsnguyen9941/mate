@@ -2,12 +2,12 @@ package recovery
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 	"github.com/nguyenngocanh94/mate/internal/matehost"
+	"github.com/nguyenngocanh94/mate/internal/matehost/matehosttest"
 	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
@@ -19,19 +19,8 @@ import (
 func TestRunRestartsADeadHostWithoutHerdr(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv(claude.ClaudeConfigDirEnv, "")
-	// The host's socket lives in the Mate directory: a short root.
-	root, err := os.MkdirTemp("/tmp", "rh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(root) })
-	w := crewWorkspace(t, filepath.Join(root, "ws"))
-	if err := w.WriteMateMeta("shop", map[string]string{
-		spawn.MetaHarness: "claude", spawn.MetaAgent: "mate-shop", spawn.MetaMode: spawn.ModeHeadless,
-		spawn.MetaPID: "4242", spawn.MetaSocket: matehost.SocketPath(w.MateDir("shop")), spawn.MetaSessionID: sessionA,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	w := crewWorkspace(t, filepath.Join(matehosttest.Dir(t), "ws"))
+	lostMate(t, w)
 	fake := runtime.NewFake()
 	fake.SessionLookupErr = context.DeadlineExceeded
 	rt := &herdrDown{Fake: fake}
@@ -64,7 +53,7 @@ func TestRunRestartsADeadHostWithoutHerdr(t *testing.T) {
 		t.Fatalf("calls = %v, want no Herdr server started for a host of its own", rt.order)
 	}
 	meta, _ := w.ReadMateMeta("shop")
-	if !store.MateHostDetached(meta) || meta[spawn.MetaPID] != "4343" || meta[spawn.MetaSessionID] != sessionA {
+	if !store.MateHosted(meta) || meta[spawn.MetaPID] != "4343" || meta[spawn.MetaSessionID] != sessionA {
 		t.Fatalf("meta = %v", meta)
 	}
 }
@@ -75,18 +64,8 @@ func TestRunRestartsADeadHostWithoutHerdr(t *testing.T) {
 func TestRestartHostStartsOnlyTheHostFoundDead(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv(claude.ClaudeConfigDirEnv, "")
-	root, err := os.MkdirTemp("/tmp", "rh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(root) })
-	w := crewWorkspace(t, filepath.Join(root, "ws"))
-	if err := w.WriteMateMeta("shop", map[string]string{
-		spawn.MetaHarness: "claude", spawn.MetaAgent: "mate-shop", spawn.MetaMode: spawn.ModeHeadless,
-		spawn.MetaPID: "4242", spawn.MetaSocket: matehost.SocketPath(w.MateDir("shop")), spawn.MetaSessionID: sessionA,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	w := crewWorkspace(t, filepath.Join(matehosttest.Dir(t), "ws"))
+	lostMate(t, w)
 	fake := runtime.NewFake()
 	d := deps(t, fake, fake.Names)
 	ctx, cancel := context.WithCancel(context.Background())

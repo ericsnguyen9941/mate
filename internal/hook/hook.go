@@ -16,8 +16,8 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
-// PromptMarker is the sentinel the app prefixes onto every line it types
-// into Mate's own pane (docs/mvp.md section 4), so Mate - and this hook -
+// PromptMarker is the sentinel the app prefixes onto every line it gives
+// Mate (docs/mvp.md section 4), so Mate - and this hook -
 // can tell an app-injected line apart from the user's own typing. It must
 // stay equal to send.Marker; internal/send cannot be imported here (it pulls
 // in the runtime/harness stack this pure hook package must not depend on),

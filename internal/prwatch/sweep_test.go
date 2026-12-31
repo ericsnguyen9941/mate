@@ -66,7 +66,7 @@ func TestSweepWakesTheMateForAPullRequestOnlyTheStatusNames(t *testing.T) {
 	if err := prwatch.Watch(context.Background(), e.deps(), project, crew, prURL); err != nil {
 		t.Fatalf("Watch: %v", err)
 	}
-	typed := e.typed()
+	typed := e.delivered()
 	if len(typed) != 1 || !strings.Contains(typed[0], "pr-merged: k3 "+prURL) {
 		t.Fatalf("typed %q, want the one pr-merged line", typed)
 	}

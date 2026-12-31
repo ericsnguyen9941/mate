@@ -16,8 +16,8 @@ type RemoveProjectOptions struct {
 	// Stow asks a running Mate to record what exists only in its
 	// conversation, just before the Mate is stopped. RemoveProjectStow
 	// passes the same stow `mate mate-agent stop` runs; nil stops the Mate at
-	// once. It is called only for a Mate Herdr lists (or whose liveness
-	// could not be asked), and an error from it fails the Mate's stop.
+	// once. It is called only for a Mate whose host is alive (or could not
+	// be asked), and an error from it fails the Mate's stop.
 	Stow func(ctx context.Context, project string) error
 	// Progress, when set, is told each step as it begins, in words fit for
 	// a status line.
@@ -75,13 +75,13 @@ type RemoveProjectResult struct {
 // `projects/<p>/`, the repos, and whatever the stops kept stay on disk, so
 // `mate project add` under the same name brings the history back.
 //
-// "Running" is Herdr's answer (query.ReadLiveness) where it can be had: an
-// agent whose meta records a pane that Herdr does not list is already gone,
-// and only its run meta is cleared. A headless Mate whose host runs as a
-// process of its own (CON-225) is its socket's to answer for, and so is a
-// direct crew's. Closed crews and agents not recorded are skipped. Herdr closes a workspace with its
-// last tab, so once the agents' tabs are closed the project's workspace is
-// gone with them.
+// Whether an agent runs is its host's to answer, over its socket; for a Crew
+// in a pane it is Herdr's (query.ReadLiveness), and one that Herdr does not
+// list is already gone, so only its run meta is cleared. A Mate that an older
+// mate ran in a pane is never stowed, and StopMate says whether it ended.
+// Closed crews and agents not recorded are skipped. Herdr closes a workspace
+// with its last tab, so once the agents' tabs are closed the project's
+// workspace is gone with them.
 func RemoveProject(ctx context.Context, w *store.Workspace, deps Deps, project string, opts RemoveProjectOptions) (RemoveProjectResult, error) {
 	out := RemoveProjectResult{Project: project}
 	if w == nil {

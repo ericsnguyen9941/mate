@@ -12,6 +12,7 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/gitx"
 	"github.com/nguyenngocanh94/mate/internal/harness/catalog"
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
+	"github.com/nguyenngocanh94/mate/internal/matehost/matehosttest"
 	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
@@ -72,7 +73,7 @@ func crewWorkspace(t *testing.T, root string) *store.Workspace {
 func moved(t *testing.T, from *store.Workspace) (*store.Workspace, string) {
 	t.Helper()
 	oldRoot := from.Root()
-	next := filepath.Join(t.TempDir(), "elsewhere")
+	next := filepath.Join(matehosttest.Dir(t), "elsewhere")
 	if err := os.Rename(oldRoot, next); err != nil {
 		t.Fatal(err)
 	}

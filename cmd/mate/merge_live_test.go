@@ -31,7 +31,7 @@ import (
 // branch can be taken from it.
 func mergeLiveWorkspace(t *testing.T, session string) *store.Workspace {
 	t.Helper()
-	root := t.TempDir()
+	root := liveWorkspaceRoot(t)
 	w, err := store.Init(root, workspaceDefaults())
 	if err != nil {
 		t.Fatalf("store.Init: %v", err)
@@ -271,7 +271,7 @@ func TestLiveMateMergesReviewedWork(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartMate: %v", err)
 	}
-	t.Logf("Mate %s is running on %s in pane %s", mateRes.Agent, mateRes.Harness, mateRes.Pane)
+	t.Logf("Mate %s is running on %s %s", mateRes.Agent, mateRes.Harness, mateRes.Place())
 
 	// The manual the Mate just read must let it land reviewed work itself.
 	manual, err := os.ReadFile(filepath.Join(w.MateDir("shop"), "AGENTS.md"))
@@ -314,29 +314,18 @@ func TestLiveMateMergesReviewedWork(t *testing.T) {
 	// The Mate acts on it. Nothing else in this process can land the
 	// branch, so waiting for the crew's meta to read `finished` is waiting
 	// for the Mate to have run `mate merge`.
-	mateHandle := runtime.AgentHandle{
-		Session: runtime.SessionHandle{Name: session, ConfigHome: configHome},
-		Name:    mateRes.Agent, RawID: "shop", Kind: claude.KindClaude,
-	}
-	mateTail := func() string {
-		screen, readErr := rt.ReadAgent(ctx, mateHandle, harness.ReadRecentUnwrapped, 60)
-		if readErr != nil {
-			return "(mate pane not readable: " + readErr.Error() + ")"
-		}
-		return screen
-	}
-	waitForCrewState(t, ctx, w, "shop", "k3", spawn.CrewStateFinished, 10*time.Minute, mateTail)
+	mate := mateOf(t, w, "shop")
+	waitForCrewState(t, ctx, w, "shop", "k3", spawn.CrewStateFinished, 10*time.Minute, mate.turns)
 
 	assertMergedAndFinished(t, w, "shop", "k3", crewRes.Branch, crewRes.Worktree)
 
-	// The trace: the Mate's own pane shows the command it ran and the one
-	// line it printed. `mate merge` writes nothing to sent.log - sent.log
-	// records lines typed into panes, and a merge types into none - so the
-	// pane is where the evidence is.
-	pane := mateTail()
-	t.Logf("mate pane:\n%s", pane)
-	if !strings.Contains(pane, "merge") {
-		t.Fatalf("the Mate's pane shows no trace of a merge:\n%s", pane)
+	// The trace: the Mate's own turns name the command it ran. `mate merge`
+	// writes nothing to sent.log - sent.log records lines given to agents, and
+	// a merge gives none - so its turns are where the evidence is.
+	turns := mate.turns()
+	t.Logf("mate turns:\n%s", turns)
+	if !strings.Contains(turns, "merge") {
+		t.Fatalf("the Mate's turns show no trace of a merge:\n%s", turns)
 	}
 
 	if _, err := spawn.StopMate(ctx, w, deps, "shop"); err != nil {

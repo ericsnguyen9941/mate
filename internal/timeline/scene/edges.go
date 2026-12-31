@@ -385,7 +385,7 @@ func toThisActor(v view) bool { return v.ev.SubjectID == v.m.actor.ID }
 // byThisActor matches an event the machine's own actor did.
 func byThisActor(v view) bool { return v.ev.ActorID == v.m.actor.ID }
 
-// captainsOwnLine is a line the captain typed into the Mate's pane. It is
+// captainsOwnLine is a line the captain wrote to the Mate. It is
 // neither a digest nor an `[assign]` - those are mate's own, and have their
 // own kinds - and it is not the hook's echo, whose channel is `hook`.
 func captainsOwnLine(v view) bool {
@@ -395,7 +395,7 @@ func captainsOwnLine(v view) bool {
 }
 
 // theHooksEcho is the Mate's own UserPromptSubmit hook writing back the line
-// mate typed into its pane, which is the one fact in `sent.log` that proves
+// mate sent it, which is the one fact in `sent.log` that proves
 // the model read it (docs/timeline.md section 4, `"confirms": true`).
 func theHooksEcho(v view) bool {
 	return v.ev.field("confirms") == "true" && v.ev.SubjectID == v.m.actor.ID

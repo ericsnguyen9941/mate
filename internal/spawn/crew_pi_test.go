@@ -2,7 +2,6 @@ package spawn_test
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -68,20 +67,5 @@ func TestSpawnCrewOnPi(t *testing.T) {
 	}
 	if len(rt.ExitClearKeys) != 1 || !slices.Equal(rt.ExitClearKeys[0], []string{"ctrl+u"}) || !slices.Equal(rt.ExitPrompts, []string{"/quit"}) {
 		t.Fatalf("stop pressed %q then typed %q, want ctrl+u then /quit", rt.ExitClearKeys, rt.ExitPrompts)
-	}
-}
-
-func TestStartMateOnPiInstallsItsExtension(t *testing.T) {
-	w := newWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	res, err := spawn.StartMate(context.Background(), w, fakeDeps(t, rt), spawn.StartRequest{Project: "shop", Harness: pi.KindPi})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(rt.StartLaunches) != 1 {
-		t.Fatal("Mate not launched")
-	}
-	if _, err := os.Stat(filepath.Join(res.MateDir, ".pi", "mate-extension.mjs")); err != nil {
-		t.Fatal(err)
 	}
 }

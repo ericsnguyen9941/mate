@@ -159,7 +159,7 @@ func engineDelivery(dir string, deps spawn.Deps, consolePresent func() bool, sta
 	if err != nil {
 		return nil, err
 	}
-	od := spawn.MateOutboxDeps(senderWS, deps)
+	od := spawn.MateOutboxDeps(deps)
 	od.ConsolePresent = consolePresent
 	od.Pass = stats.Loop(core.LoopOutbox)
 	return &consoleDelivery{
@@ -172,7 +172,7 @@ func engineDelivery(dir string, deps spawn.Deps, consolePresent func() bool, sta
 // the sender loop and the daemon share with it (CON-270): neither reads
 // workspace.yaml each pass, the engine keeps it current.
 func sharedDelivery(ws *store.Workspace, deps spawn.Deps, consolePresent func() bool, stats *loopstat.Recorder) *consoleDelivery {
-	od := spawn.MateOutboxDeps(ws, deps)
+	od := spawn.MateOutboxDeps(deps)
 	od.ConsolePresent = consolePresent
 	od.Pass = stats.Loop(core.LoopOutbox)
 	od.SharedConfig = true

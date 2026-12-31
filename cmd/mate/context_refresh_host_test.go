@@ -16,33 +16,12 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
-// A headless Mate is refreshed in the host it runs in (CON-133): stopping
-// and starting it once closed its pane and ended every attach on it, and
-// today would end every REPL connected to its host. Its host runs outside
-// Herdr (CON-225), and the refresh does not ask Herdr for anything either.
-// Not parallel: it sets HOME, CLAUDE_CONFIG_DIR in the process environment.
-func TestContextRefreshKeepsTheHeadlessMatesHost(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv(claude.ClaudeConfigDirEnv, "")
+// A Mate is refreshed in the host it runs in (CON-133): stopping and starting
+// it would end every REPL connected to its host. Its host runs outside Herdr
+// (CON-225), and neither the start nor the refresh asks Herdr for anything.
+func TestContextRefreshKeepsTheMatesHost(t *testing.T) {
+	t.Parallel()
 	w, deps := consoleFixture(t, "shop")
-	// The host's socket lives in the Mate directory, and a t.TempDir path
-	// on macOS is longer than a unix socket path may be.
-	root, err := os.MkdirTemp("/tmp", "rf")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(root) })
-	if w, err = store.Init(root, workspaceDefaults()); err != nil {
-		t.Fatal(err)
-	}
-	repo := filepath.Join(w.ProjectHome("shop"), "shop")
-	if err := os.MkdirAll(repo, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	initGitRepo(t, repo)
-	if err := w.AddProject("shop", store.ProjectConfig{Repos: []store.RepoConfig{{Path: repo, DefaultBranch: "main"}}}); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.WriteFile(w.ProjectDoc("shop"), []byte("# Shop\nFixture project\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +51,7 @@ func TestContextRefreshKeepsTheHeadlessMatesHost(t *testing.T) {
 		})
 		return host
 	})
-	before, err := spawn.StartMate(ctx, w, deps, spawn.StartRequest{Project: "shop", Mode: spawn.ModeHeadless})
+	before, err := spawn.StartMate(ctx, w, deps, spawn.StartRequest{Project: "shop"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,16 +82,13 @@ func TestContextRefreshKeepsTheHeadlessMatesHost(t *testing.T) {
 			return nil
 		}
 	}
-	calls := len(rt.Calls)
 
 	changed, err := contextRefresh(ctx, w, deps, "shop", false)
 	if err != nil || !changed {
 		t.Fatalf("refresh: %v %v", changed, err)
 	}
-	for _, c := range rt.Calls[calls:] {
-		if c == "RemoveTab" || c == "CreateAgentTab" || c == "RunInPane" || strings.HasPrefix(c, "StopAgent") || c == "InspectAgent" {
-			t.Fatalf("the refresh called %s, want Herdr left alone: %q", c, rt.Calls[calls:])
-		}
+	if len(rt.Calls) != 0 {
+		t.Fatalf("Herdr was asked %q, want it left alone", rt.Calls)
 	}
 	meta, err := w.ReadMateMeta("shop")
 	if err != nil {

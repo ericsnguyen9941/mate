@@ -141,17 +141,16 @@ func TestLiveM7EmptyRepoDoesNotGuess(t *testing.T) {
 		t.Fatalf("start the shop Mate: %v", err)
 	}
 	t.Logf("shop: %s", out)
-	shopMate, shopKind := mateHandleOrFatal(t, ctx, w, deps, "shop")
-	shopPane := paneReader(rt, shopMate)
+	shopMate := mateOf(t, w, "shop")
 	t.Cleanup(func() {
-		t.Logf("final shop Mate pane:\n%s", shopPane())
+		t.Logf("final shop Mate turns:\n%s", shopMate.turns())
 		dumpProject(t, w, "shop")
 		logBriefs(t, w, "shop")
 	})
 
 	// The captain types the request, once, as they did.
 	before := len(sentEntries(t, w, "shop"))
-	typeCaptainLine(t, ctx, deps, action, "shop", shopMate, shopKind, emptyRepoRequest, 4*time.Minute, shopPane)
+	shopMate.say(t, ctx, emptyRepoRequest)
 
 	// The Mate's words to the captain are written by its Stop hook when the
 	// turn that took the request ends. In manual mode a Mate that dispatched

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,19 +11,16 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
 	"github.com/nguyenngocanh94/mate/internal/db"
-	"github.com/nguyenngocanh94/mate/internal/harness"
-	"github.com/nguyenngocanh94/mate/internal/harness/catalog"
 	"github.com/nguyenngocanh94/mate/internal/process"
 	"github.com/nguyenngocanh94/mate/internal/query"
 	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/runtime/herdr"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/timeline"
 )
 
-// The captain's three lines. Each is what a human types into a Mate's pane:
+// The captain's three lines. Each is what a human types to a Mate:
 // no sentinel, no crew id, no command. Everything after them is the Mate's
 // own reading of the rendered manual.
 const (
@@ -55,8 +51,8 @@ const (
 // request, and every step after it is asserted from the files rather than
 // from a pane: the Mate spawns a Crew, the Crew works and then asks, the
 // captain hands the question to the Mate with `[assign]`, the Mate escalates
-// it (the checkout page is the captain's choice), the captain answers in the
-// Mate's pane, the Mate relays it to the Crew, the Crew hands back, the Mate reports the branch ready and does
+// it (the checkout page is the captain's choice), the captain answers the
+// Mate, the Mate relays it to the Crew, the Crew hands back, the Mate reports the branch ready and does
 // not land it - the captain's standing word in its memory is that they merge
 // shop's work themselves - and the captain merges from the Console. Then a scout task,
 // which ends in a report the Mate summarises and the captain tells it to
@@ -199,17 +195,12 @@ func TestLiveAcceptanceTwoProjects(t *testing.T) {
 		}
 		t.Logf("%s: %s", project, out)
 	}
-	shopMate, shopKind := mateHandleOrFatal(t, ctx, w, deps, "shop")
-	blogMate, blogKind := mateHandleOrFatal(t, ctx, w, deps, "blog")
-	shopPane := paneReader(rt, shopMate)
-	blogPane := paneReader(rt, blogMate)
+	shopMate, blogMate := mateOf(t, w, "shop"), mateOf(t, w, "blog")
 	t.Cleanup(func() {
-		t.Logf("final shop Mate pane:\n%s", shopPane())
-		t.Logf("final blog Mate pane:\n%s", blogPane())
-		// What the daemon last saw of the blog Mate's composer, and why it
-		// last did not deliver: a digest that never arrives is otherwise
-		// indistinguishable from one that was never due.
-		logComposerReading(t, rt, blogMate, blogKind, "blog")
+		t.Logf("final shop Mate turns:\n%s", shopMate.turns())
+		t.Logf("final blog Mate turns:\n%s", blogMate.turns())
+		// Why the daemon last did not deliver: a digest that never arrives is
+		// otherwise indistinguishable from one that was never due.
 		for project, status := range pilot.Snapshot() {
 			t.Logf("daemon %s: auto=%v sends=%d last=%s notice=%q at %s", project, w.Auto(project),
 				status.Sends, status.LastSentAt.UTC().Format("15:04:05"), status.Notice, status.NoticeAt.UTC().Format("15:04:05"))
@@ -229,7 +220,7 @@ func TestLiveAcceptanceTwoProjects(t *testing.T) {
 	// setting the flag between those two moments has it deleted a second
 	// later by the captain's own request. The hook's `Source: user` line in
 	// sent.log is the event to wait for, because the same hook writes it.
-	typeCaptainLine(t, ctx, deps, action, "blog", blogMate, blogKind, twoProjectsShipBlog, 4*time.Minute, blogPane)
+	blogMate.say(t, ctx, twoProjectsShipBlog)
 	waitForSent(t, ctx, w, "blog", 3*time.Minute, func(e store.SentEntry) bool {
 		return e.Source == store.SourceUser && e.Text == twoProjectsShipBlog
 	})
@@ -244,9 +235,9 @@ func TestLiveAcceptanceTwoProjects(t *testing.T) {
 
 	// ---------- shop: manual mode, the ship task ----------
 
-	typeCaptainLine(t, ctx, deps, action, "shop", shopMate, shopKind, twoProjectsShipShop, 4*time.Minute, shopPane)
+	shopMate.say(t, ctx, twoProjectsShipShop)
 
-	ship := waitForCrewRecord(t, ctx, w, "shop", 4*time.Minute, shopPane)
+	ship := waitForCrewRecord(t, ctx, w, "shop", 4*time.Minute, shopMate.turns)
 	t.Logf("shop: the Mate spawned crew %q for the ship task", ship)
 	shipMeta, err := w.ReadCrewMeta("shop", ship)
 	if err != nil {
@@ -279,7 +270,7 @@ func TestLiveAcceptanceTwoProjects(t *testing.T) {
 	// Mate no longer refuses it: the console queues it in `mate/.outbox`
 	// and the sender loop consolePilot started delivers it when the
 	// composer clears (task 30).
-	resolveOut := assignAndAwaitDelivery(t, ctx, w, action, "shop", inbox, 6*time.Minute, shopPane)
+	resolveOut := assignAndAwaitDelivery(t, ctx, w, action, "shop", inbox, 6*time.Minute, shopMate.turns)
 	t.Logf("shop [assign]: %s", resolveOut)
 	t.Logf("shop resolve line: %s", inbox.Resolve)
 	afterAssign := len(sentEntries(t, w, "shop"))
@@ -298,13 +289,13 @@ func TestLiveAcceptanceTwoProjects(t *testing.T) {
 	t.Logf("shop Mate → captain (escalation): %s", escalation.Text)
 	assertNoChoiceSentToCrew(t, w, "shop", ship, afterAssign)
 
-	// The captain answers in the Mate's pane, unmarked, as a person does;
+	// The captain answers the Mate, unmarked, as a person does;
 	// shop is in manual mode, so there is no `.auto` for the hook to clear.
 	beforeAnswer := len(sentEntries(t, w, "shop"))
-	typeCaptainLine(t, ctx, deps, action, "shop", shopMate, shopKind, twoProjectsShopChoice, 4*time.Minute, shopPane)
+	shopMate.say(t, ctx, twoProjectsShopChoice)
 
 	// The Mate relays it: `Source: mate` is written only by a `mate send`
-	// run from inside the Mate's own pane.
+	// run by the Mate itself.
 	answered := waitForSentAfter(t, ctx, w, "shop", beforeAnswer, 5*time.Minute, func(e store.SentEntry) bool {
 		return e.Source == store.SourceMate && e.Target == store.CrewTarget(ship)
 	})
@@ -349,7 +340,7 @@ func TestLiveAcceptanceTwoProjects(t *testing.T) {
 	mergeLine, err := action(ctx, coreapi.ActionRequest{
 		Action: coreapi.ActionMerge, Target: "shop", TargetKind: "crew", Crew: ship})
 	if err != nil {
-		t.Fatalf("console merge action: %v\nmate pane:\n%s", err, shopPane())
+		t.Fatalf("console merge action: %v\nmate pane:\n%s", err, shopMate.turns())
 	}
 	t.Logf("shop merge: %s", mergeLine)
 	for _, want := range []string{"shop/" + ship + ": merged", "into main", "crew finished"} {
@@ -375,9 +366,9 @@ func TestLiveAcceptanceTwoProjects(t *testing.T) {
 
 	// ---------- shop: the scout task ----------
 
-	typeCaptainLine(t, ctx, deps, action, "shop", shopMate, shopKind, twoProjectsScoutShop, 4*time.Minute, shopPane)
+	shopMate.say(t, ctx, twoProjectsScoutShop)
 
-	scout := waitForAnotherCrewRecord(t, ctx, w, "shop", ship, 4*time.Minute, shopPane)
+	scout := waitForAnotherCrewRecord(t, ctx, w, "shop", ship, 4*time.Minute, shopMate.turns)
 	t.Logf("shop: the Mate spawned crew %q for the scout task", scout)
 	scoutPane := crewPaneTail(ctx, rt, session, configHome, agentOf(t, w, "shop", scout), scout)
 	scoutDone := waitForBoxEntry(t, ctx, w, "shop", 6*time.Minute, scoutPane, func(e query.BoxEntry) bool {
@@ -401,8 +392,8 @@ func TestLiveAcceptanceTwoProjects(t *testing.T) {
 	t.Logf("shop Mate → captain: %s", summary.Text)
 
 	// The captain is satisfied and says so; closing is the captain's word.
-	typeCaptainLine(t, ctx, deps, action, "shop", shopMate, shopKind, "close it", 4*time.Minute, shopPane)
-	waitForCrewState(t, ctx, w, "shop", scout, spawn.CrewStateFinished, 5*time.Minute, shopPane)
+	shopMate.say(t, ctx, "close it")
+	waitForCrewState(t, ctx, w, "shop", scout, spawn.CrewStateFinished, 5*time.Minute, shopMate.turns)
 	t.Logf("shop/%s is finished", scout)
 	if _, statErr := os.Stat(reportPath); statErr != nil {
 		t.Fatalf("the report did not survive the crew being closed: %v", statErr)
@@ -413,9 +404,9 @@ func TestLiveAcceptanceTwoProjects(t *testing.T) {
 
 	// ---------- blog: what the daemon and the Mate did unattended ----------
 
-	blogCrew := waitForCrewRecord(t, ctx, w, "blog", 6*time.Minute, blogPane)
+	blogCrew := waitForCrewRecord(t, ctx, w, "blog", 6*time.Minute, blogMate.turns)
 	t.Logf("blog: the Mate spawned crew %q", blogCrew)
-	waitForCrewState(t, ctx, w, "blog", blogCrew, spawn.CrewStateFinished, 8*time.Minute, blogPane)
+	waitForCrewState(t, ctx, w, "blog", blogCrew, spawn.CrewStateFinished, 8*time.Minute, blogMate.turns)
 	blogAfter := strings.TrimSpace(gitOut(t, blog, "rev-parse", "main"))
 	if blogAfter == blogBefore {
 		t.Fatalf("blog's main is still %s; nothing was landed by the Mate", blogBefore)
@@ -429,7 +420,7 @@ func TestLiveAcceptanceTwoProjects(t *testing.T) {
 
 	// The Mate yielded its turn after spawning, and the daemon's digest is
 	// what woke it to land the branch (task 31).
-	assertTheMateYieldedToTheDigest(t, ctx, w, timelineDB, "blog", blogCrew, 3*time.Minute, blogPane)
+	assertTheMateYieldedToTheDigest(t, ctx, w, timelineDB, "blog", blogCrew, 3*time.Minute, blogMate.turns)
 
 	// The captain typed once and then nothing: every other line in blog's
 	// log came from the app, the Mate or the Crew.
@@ -446,7 +437,7 @@ func TestLiveAcceptanceTwoProjects(t *testing.T) {
 
 	// ---------- an unmarked prompt ends auto mode ----------
 
-	typeCaptainLine(t, ctx, deps, action, "blog", blogMate, blogKind, twoProjectsEndsAuto, 4*time.Minute, blogPane)
+	blogMate.say(t, ctx, twoProjectsEndsAuto)
 	waitForAutoOff(t, ctx, w, "blog", 3*time.Minute)
 }
 
@@ -696,53 +687,6 @@ func waitForSentAfter(t *testing.T, ctx context.Context, w *store.Workspace, pro
 	return store.SentEntry{}
 }
 
-// typeCaptainLine types one of the captain's own lines into a Mate's pane
-// and keeps at it until it lands, answering each refusal the way the reader
-// sitting at that console would.
-//
-// A Mate mid-turn is waited out. A composer holding unsubmitted text is
-// cleared with the Console's own `[clear composer]` action and typed into
-// again - which is legitimate here and nowhere else, because in this test
-// the captain is the only human at the keyboard and knows they typed
-// nothing: the text is the harness's, not theirs. Measured 2026-09-19: a
-// Claude Code Mate that has finished a turn sometimes leaves a suggestion
-// in its own composer, which internal/send correctly refuses to type over
-// and which no amount of waiting clears.
-func typeCaptainLine(t *testing.T, ctx context.Context, deps spawn.Deps, action coreapi.ActionFunc,
-	project string, handle runtime.AgentHandle, kind harness.Kind, text string,
-	within time.Duration, evidence func() string) {
-	t.Helper()
-	deadline := time.Now().Add(within)
-	var last error
-	for time.Now().Before(deadline) {
-		_, err := send.Send(ctx, send.Deps{Harnesses: harnesses, Runtime: deps.Runtime}, handle, kind, text, send.Options{})
-		if err == nil {
-			t.Logf("captain → %s Mate: %s", project, text)
-			return
-		}
-		if !boxSendRefusal(err) {
-			t.Fatalf("typing the captain's line into %s: %v\nmate pane:\n%s", project, err, evidence())
-		}
-		last = err
-		t.Logf("the captain's line was refused (%v)", err)
-		if errors.Is(err, send.ErrComposerPending) {
-			out, clearErr := action(ctx, coreapi.ActionRequest{
-				Action: coreapi.ActionClearComposer, Target: project, TargetKind: "mate"})
-			if clearErr != nil {
-				t.Fatalf("[clear composer] on %s: %v", project, clearErr)
-			}
-			t.Logf("%s [clear composer]: %s", project, out)
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatalf("context ended typing the captain's line into %s: %v\nmate pane:\n%s", project, last, evidence())
-		case <-time.After(8 * time.Second):
-		}
-	}
-	t.Fatalf("the captain's line never reached the %s Mate within %s: %v\nmate pane:\n%s",
-		project, within, last, evidence())
-}
-
 // assignAndAwaitDelivery presses `[assign]` once and waits for the line to
 // reach the Mate. Since task 30 a busy Mate does not refuse it: the console
 // answers "queued for the Mate" and its outbox sender delivers the line when
@@ -761,28 +705,6 @@ func assignAndAwaitDelivery(t *testing.T, ctx context.Context, w *store.Workspac
 		return e.Source == store.SourceApp && e.Target == store.TargetMate && e.Text == item.Resolve
 	})
 	return out
-}
-
-// logComposerReading classifies a Mate's composer from the styled screen,
-// the reading internal/send takes before every verified send.
-func logComposerReading(t *testing.T, rt runtime.Adapter, handle runtime.AgentHandle, kind harness.Kind, project string) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	profile, err := catalog.Default().Lookup(kind)
-	if err != nil {
-		t.Logf("%s Mate composer: %v", project, err)
-		return
-	}
-	screens := profile.Screen()
-	screen, err := rt.ReadAgentStyled(ctx, handle, screens.ReadSource(), send.DefaultLines)
-	if err != nil {
-		t.Logf("%s Mate composer: not readable: %v", project, err)
-		return
-	}
-	cls := send.ClassifyComposer(screens, screen)
-	t.Logf("%s Mate composer: state=%s evidence=%q\nstyled tail:\n%q", project, cls.State, cls.Evidence,
-		lastLines(screen, 8))
 }
 
 func lastLines(s string, n int) string {
@@ -814,37 +736,6 @@ func writeRepo(t *testing.T, dir string, files map[string]string) {
 	}
 	runGitOrFatal(t, dir, "add", "-A")
 	runGitOrFatal(t, dir, "commit", "-m", "seed the repository")
-}
-
-// mateHandleOrFatal resolves one project's Mate pane.
-func mateHandleOrFatal(t *testing.T, ctx context.Context, w *store.Workspace, deps spawn.Deps,
-	project string) (runtime.AgentHandle, harness.Kind) {
-	t.Helper()
-	handle, kind, err := spawn.MateHandle(ctx, w, deps, project)
-	if err != nil {
-		t.Fatalf("MateHandle %s: %v", project, err)
-	}
-	return handle, kind
-}
-
-// paneReader returns the evidence function a timeout prints: one agent's own
-// screen, which is where a Mate doing something the manual did not prepare
-// it for is visible.
-//
-// It takes no context from the caller. The reads that matter most are the
-// ones a cleanup makes after the test's own deadline has passed, and a
-// reader closed over that deadline answers "context canceled" exactly when
-// the screen is wanted.
-func paneReader(rt runtime.Adapter, handle runtime.AgentHandle) func() string {
-	return func() string {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		screen, err := rt.ReadAgent(ctx, handle, harness.ReadRecentUnwrapped, 60)
-		if err != nil {
-			return "(pane not readable: " + err.Error() + ")"
-		}
-		return screen
-	}
 }
 
 // agentOf is the agent name a crew's record carries, for reading its pane.

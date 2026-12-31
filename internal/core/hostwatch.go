@@ -19,11 +19,11 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
-// The core watches the host of every headless Mate that runs as a process
-// of its own (CON-226): no Herdr is there to say it died (CON-225). A host
-// found dead is started again on its session through recovery, a few times
-// at most; then the captain is told and the core leaves it. The host of every
-// direct Crew is watched the same way, by a loop of its own (newCrewHostWatch).
+// The core watches the host of every Mate (CON-226): nothing else is there to
+// say it died (CON-225). A host found dead is started again on its session
+// through recovery, a few times at most; then the captain is told and the core
+// leaves it. The host of every direct Crew is watched the same way, by a loop
+// of its own (newCrewHostWatch).
 
 // HostWatchEvery is how often the core asks each host whether it is alive.
 const HostWatchEvery = 5 * time.Second
@@ -52,13 +52,13 @@ var mateHostLimits = []hostLimit{{hostRestartLimit, hostRestartWindow}}
 
 // hostWatch is the engine's loop over the hosts. What tells a death from a
 // stop is mate.meta: a stop drops the host's `agent`, `pid` and `socket`
-// (spawn.StopMate), and a Mate whose meta no longer records a host of its
-// own (store.MateHostDetached) is not watched. A stop's own window - its
+// (spawn.StopMate), and a Mate whose meta no longer records a host
+// (store.MateHosted) is not watched. A stop's own window - its
 // host gone, its meta not yet rewritten - is why a host must be found dead
 // twice in a row, under the same pid, before anything is started.
 type hostWatch struct {
 	ws *store.Workspace
-	// of is whose hosts they are; nil is the headless Mates', by project.
+	// of is whose hosts they are; nil is the Mates', by project.
 	of hostOwners
 	// limits, shortest first, each end the restarts on their own; none is
 	// mateHostLimits.
@@ -107,7 +107,7 @@ type hostOwners interface {
 	name(owner string) string
 }
 
-// mateHosts are the headless Mates whose host is a process of its own.
+// mateHosts are the Mates whose meta records a host.
 type mateHosts struct{ ws *store.Workspace }
 
 func (m mateHosts) owners() []string {
@@ -120,7 +120,7 @@ func (m mateHosts) owners() []string {
 
 func (m mateHosts) pid(project string) (string, bool, error) {
 	meta, err := m.ws.ReadMateMeta(project)
-	return meta[store.MetaMatePID], store.MateHostDetached(meta), err
+	return meta[store.MetaMatePID], store.MateHosted(meta), err
 }
 
 func (mateHosts) name(project string) string { return "Mate " + project }

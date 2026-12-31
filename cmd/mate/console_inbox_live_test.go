@@ -49,7 +49,7 @@ func TestLiveConsoleInboxResolve(t *testing.T) {
 	requireConsoleLive(t)
 	session, configHome := consoleLiveLab(t)
 
-	root := t.TempDir()
+	root := liveWorkspaceRoot(t)
 	w, err := store.Init(root, workspaceDefaults())
 	if err != nil {
 		t.Fatalf("store.Init: %v", err)
@@ -173,7 +173,7 @@ func TestLiveConsoleInboxResolve(t *testing.T) {
 	assertSentLine(t, w, "shop", store.SourceApp, store.TargetMate, ask.Resolve)
 
 	// 5. The Mate answers the crew itself. `mate send` records Source:
-	// mate because the Mate's pane carries MATE_AGENT_ROLE=mate
+	// mate because the Mate's turns carry MATE_AGENT_ROLE=mate
 	// (internal/spawn/start.go), so this line is proof the Mate - not the
 	// test, not the console - decided and replied.
 	mate := waitForSent(t, ctx, w, "shop", 300*time.Second, func(e store.SentEntry) bool {

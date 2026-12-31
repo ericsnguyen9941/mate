@@ -18,7 +18,6 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/query"
 	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/runtime/herdr"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/timeline"
@@ -43,7 +42,7 @@ func TestLiveDashboardMatchesUsage(t *testing.T) {
 	requireConsoleLive(t)
 	session, configHome := consoleLiveLab(t)
 
-	root := t.TempDir()
+	root := liveWorkspaceRoot(t)
 	w, err := store.Init(root, workspaceDefaults())
 	if err != nil {
 		t.Fatalf("store.Init: %v", err)
@@ -91,7 +90,7 @@ func TestLiveDashboardMatchesUsage(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
 
-	started, err := spawn.StartMate(ctx, w, deps, spawn.StartRequest{Project: "shop", Harness: claude.KindClaude})
+	_, err = spawn.StartMate(ctx, w, deps, spawn.StartRequest{Project: "shop", Harness: claude.KindClaude})
 	if err != nil {
 		t.Fatalf("StartMate: %v", err)
 	}
@@ -100,27 +99,14 @@ func TestLiveDashboardMatchesUsage(t *testing.T) {
 		defer stopCancel()
 		_, _ = spawn.StopMate(stopCtx, w, deps, "shop")
 	})
-	mate := runtime.AgentHandle{
-		Session: runtime.SessionHandle{Name: session, ConfigHome: configHome},
-		Name:    started.Agent,
-		RawID:   "shop",
-		Kind:    claude.KindClaude,
-		Tab: runtime.TabHandle{
-			Session:     runtime.SessionHandle{Name: session, ConfigHome: configHome},
-			WorkspaceID: started.Workspace,
-			TabID:       started.Tab,
-			PaneID:      started.Pane,
-			Label:       "mate",
-		},
-	}
-	if _, err := send.Send(ctx, send.Deps{Harnesses: harnesses, Runtime: rt}, mate, claude.KindClaude, acceptanceRequest, send.Options{}); err != nil {
-		t.Fatalf("send the captain's request: %v", err)
-	}
+	mate := mateOf(t, w, "shop")
+	mate.say(t, ctx, acceptanceRequest)
+	evidence := func() string { return mateEvidence(mate, w, "shop") }
 
 	budget := 4 * time.Minute
-	crew := waitForCrewRecord(t, ctx, w, "shop", budget, func() string { return acceptancePanes(ctx, rt, mate, w, "shop") })
+	crew := waitForCrewRecord(t, ctx, w, "shop", budget, evidence)
 	t.Logf("the mate spawned crew %q", crew)
-	waitForCrewStatus(t, ctx, w, "shop", crew, "wait-mate:", budget, func() string { return acceptancePanes(ctx, rt, mate, w, "shop") })
+	waitForCrewStatus(t, ctx, w, "shop", crew, "wait-mate:", budget, evidence)
 	t.Cleanup(func() {
 		stopCtx, stopCancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer stopCancel()

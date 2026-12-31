@@ -966,7 +966,7 @@ function chatView(p) {
           h('span', { class: 'at' }, clock(endOf(x)))))
           : x.interrupted ? h('div', { class: 'msg mate' }, h('div', { class: 'meta' }, h('span', {}, '⊘ interrupted'))) : null,
     ]),
-    !items.length ? h('p', { class: 'note' }, c ? (c.headless ? 'No messages yet.' : 'This Mate is not headless: its chat is in its own pane.') : 'loading…') : null,
+    !items.length ? h('p', { class: 'note' }, c ? (c.headless ? 'No messages yet.' : 'This Mate is not running.') : 'loading…') : null,
     ...held.map((x) => h('div', { class: 'msg pending' }, x.text, heldLine(x, 'Sending', () => undoHeld(p.name, x, `${p.name}#chat`, (text) => {
       const id = `chat-${p.name}`;
       if (!(S.drafts.get(id) ?? '').trim()) S.drafts.set(id, text);

@@ -65,8 +65,9 @@ packages below storage still read or write a file under `.mate/` (section
    it; `screen` (the `Observer` port) in integration, because its lowest
    user is `send`.
 3. Outside the rules: `_test.go` files, the test-only packages
-   `brief/brieftest`, `harness/harnesstest`, `harness/codex/codexlab` and
-   `spawn/crewtest` (no non-test file imports them), and `scripts/`.
+   `brief/brieftest`, `harness/harnesstest`, `harness/codex/codexlab`,
+   `matehost/matehosttest` and `spawn/crewtest` (no non-test file imports
+   them), and `scripts/`.
    `scripts/ptysmoke` is a module of its own (CON-183): `go list ./...` at
    the root does not reach it, and `make vet` vets it separately.
 4. The boundary tests of section 4 add stricter local rules on top.
@@ -80,12 +81,11 @@ either an exception (it stays; the design reason is on the line) or debt
 
 Packages that mix layers, until their issue splits them:
 
-- `matehost` is the headless Mate host, the Mate's REPL (`repl*.go`, UI
+- `matehost` is the Mate's host, the Mate's REPL (`repl*.go`, UI
   code) and the owner of `news.jsonl` and `work.jsonl`. The REPL is a
   client of the host's socket (CON-223): it reaches the host only through
-  `matehost.Conn` (`REPLConn` over `host.sock`), never a `*Host`. The host
-  runs outside Herdr and tells Herdr nothing (CON-225): `matehost` has no
-  Herdr code.
+  `matehost.Conn` (`REPLConn` over `host.sock`), never a `*Host`, and runs
+  in a process of its own. `matehost` has no Herdr code (CON-225).
 
 `dashboard` is in service, not UI: it is the Office/City HTTP server the
 engine runs (`internal/core/dashboard.go`), so `core` imports it, and it
@@ -130,11 +130,10 @@ import `usage`.
 | -- | -- | -- | -- |
 | Console | `mate console` (plain `mate` and `mate <dir>` run the core since 2026-11-06) | `runConsole`, `cmd/mate/console.go`; reaching the core in `cmd/mate/console_core.go` | One per workspace (flock on `.mate/console.lock`, CON-162). A client of the core (CON-214): runs no engine, reads the snapshot and sends actions over `.mate/core.sock`; starts the core when none answers, never stops it ([core.md](core.md#the-console)) |
 | Core | `mate`, `mate <dir>`, `mate core run` (foreground); `mate core start` (background, CON-213) | `cmdCoreHere`, `cmdCoreRun`, `runCore`, `cmd/mate/core.go`; start/stop/status in `cmd/mate/core_control.go`, stats in `cmd/mate/core_stats.go` | The engine, with or without a console: observer, timeline, outbox, auto daemon, recovery, Office/City and notifications, plus `.mate/core.sock` and the clients' routes on it (CON-212). Stops within the engine's bound on SIGINT, SIGTERM or SIGHUP. `start` runs `mate core run` in a session of its own with its output in `.mate/core.log`; `stop` sends SIGTERM, then SIGKILL after 60 s, only to the pid `core.lock`'s holder wrote ([core.md](core.md)). With `MATE_PPROF=127.0.0.1:6060` in its environment it serves Go's profiles on that address, loopback only (CON-257, `cmd/mate/core_pprof.go`). `mate core stats` asks it, over the socket, what each of its loops and the process have cost since it started (CON-263) |
-| Pane runner | the console's host columns | `mate pane serve`, `internal/panerun` | One per sibling pane: the stage, and command tabs (a file review is a command tab); ends when the console's pid is gone. The stage runs `herdr agent attach --takeover` for a crew or a pane Mate, and the Mate REPL for a headless Mate (CON-224); a direct Crew has nothing to attach to, and the stage names `mate peek` instead |
-| Herdr server | `herdr.Herdr` (`internal/runtime/herdr`), when the session it needs is not running | `herdr server --session <s>` (external) | Every agent pane: a pane Mate and every Crew but a direct one. Outlives the console |
-| Mate, pane mode | `spawn` | harness TUI in a Herdr pane | Claude Code calls `mate hook mate-prompt` / `mate-stop` (`internal/hook`). `mate.mode: pane`; a Mate runs only on a harness with headless turns (CON-236), so Codex and pi run Crews only |
-| Mate, headless | `spawn` (`startHost`, `internal/spawn/headless.go`; `ExecHosts`, `hostproc.go`) | `mate mate-agent host <project> --no-repl`, `internal/matehost` (`Host.Live`) | One per headless Mate, a background process of its own outside Herdr (CON-225): its own session (`platform.StartNewSession`), no terminal, no tab or pane, stdout and stderr in `host.log`. Each turn is one `claude -p`. `mate.meta` records its `pid` and `socket`; whether it is alive is what `host.sock` answers (`spawn.HostLiveness`; a host that does not answer but still holds its host lock is alive and wedged). Runs until the `stop` op, SIGTERM or SIGHUP; a stop the op does not end sends SIGTERM, then SIGKILL, to the recorded pid, only while some process holds the host lock and no host answers under another pid. The escalation runs to its end even when the stop was cut short. The engine watches it (CON-226, `internal/core/hostwatch.go`): a host found dead in two looks 5 s apart, under the same `pid`, is started again on its session through `recovery.RestartHost`, at most 3 times in 10 minutes per Mate; the next death is left to the captain, with a notification and a notice. A stop drops `pid` from `mate.meta`, so a stopped Mate is not watched. Stopping the core sends the host nothing; recovery at the next engine start also brings back a host that died meanwhile. Run by hand in a terminal it runs the REPL as a child process, `mate mate-agent repl <project> --in-pane`. A host an older binary started in its Herdr pane keeps that pane, and Herdr answers for it, until its next restart. Each start also writes the `tui` script into the Mate's directory and opens, or finds, the Mate's shell pane in the workspace's Herdr session: a Herdr workspace and tab `mate-<project>-shell`, cwd the Mate's directory, no `MATE_*` variable (CON-227, `internal/spawn/mate_shell.go`); a stop leaves it open, and a restart of mate's own (recovery, the watch) opens it only in a session already running. Neither failing fails the start |
-| Mate TUI | the captain: `./tui` in the Mate's directory (its shell pane), or `mate mate-agent tui <project>` in any terminal | `cmdMateTUI`, `cmd/mate/mate_tui.go`; `matehost.RunTUI`, `internal/matehost/tui.go` | A headless Mate's session in the harness's own TUI, for a while (CON-227): `claude` with the Mate's launch (`host.launch.json`) and `--resume <mate.meta's session_id>`, in the foreground of that terminal. It takes `.mate/tui.lock` (one per workspace), waits for the turn in flight and holds the Mate's turn lock until the TUI ends, however it ends; then, when the Mate's hooks recorded another session meanwhile, it writes it into `host.launch.json` and moves the host to it (`set-session`). The host stays alive and runs no turn meanwhile (`matehost.Options.Paused`), and the outbox tries none of the Mate's lines; every UI only looks (section 2). A `mate mate-agent tui` killed outright leaves the flag up while the Claude its record names (`harness_pid`) still runs (`store.TUIRunning`, Orphaned). Needs no core |
+| Pane runner | the console's host columns | `mate pane serve`, `internal/panerun` | One per sibling pane: the stage, and command tabs (a file review is a command tab); ends when the console's pid is gone. The stage runs `herdr agent attach --takeover` for a Crew, and the Mate REPL for a Mate (CON-224); a direct Crew has nothing to attach to, and the stage names `mate peek` instead |
+| Herdr server | `herdr.Herdr` (`internal/runtime/herdr`), when the session it needs is not running | `herdr server --session <s>` (external) | The pane of every Crew but a direct one. Outlives the console |
+| Mate | `spawn` (`startHost`, `internal/spawn/headless.go`; `ExecHosts`, `hostproc.go`) | `mate mate-agent host <project>`, `internal/matehost` (`Host.Live`) | One host per Mate, a background process of its own (CON-225): its own session (`platform.StartNewSession`), no terminal, stdout and stderr in `host.log`. It needs no Herdr. Each turn is one `claude -p`, which calls `mate hook mate-prompt` / `mate-stop` (`internal/hook`); a harness without headless turns runs Crews only (CON-236). `mate.meta` records its `pid` and `socket`; whether it is alive is what `host.sock` answers (`spawn.HostLiveness`; a host that does not answer but still holds its host lock is alive and wedged). Runs until the `stop` op, SIGTERM or SIGHUP; a stop the op does not end sends SIGTERM, then SIGKILL, to the recorded pid, only while some process holds the host lock and no host answers under another pid. The escalation runs to its end even when the stop was cut short. The engine watches it (CON-226, `internal/core/hostwatch.go`): a host found dead in two looks 5 s apart, under the same `pid`, is started again on its session through `recovery.RestartHost`, at most 3 times in 10 minutes per Mate; the next death is left to the captain, with a notification and a notice. A stop drops `pid` from `mate.meta`, so a stopped Mate is not watched. Stopping the core sends the host nothing; recovery at the next engine start also brings back a host that died meanwhile. Each start also writes the `tui` script into the Mate's directory (CON-227, `internal/spawn/mate_tui.go`) and says where it is; failing that does not fail the start. See "A Mate an older mate ran in a pane" below |
+| Mate TUI | the captain, in any terminal: `mate mate-agent tui <project>`, or the `tui` script in the Mate's directory | `cmdMateTUI`, `cmd/mate/mate_tui.go`; `matehost.RunTUI`, `internal/matehost/tui.go` | A Mate's session in the harness's own TUI, for a while (CON-227): `claude` with the Mate's launch (`host.launch.json`) and `--resume <mate.meta's session_id>`, in the foreground of that terminal. It takes `.mate/tui.lock` (one per workspace), waits for the turn in flight and holds the Mate's turn lock until the TUI ends, however it ends; then, when the Mate's hooks recorded another session meanwhile, it writes it into `host.launch.json` and moves the host to it (`set-session`). The host stays alive and runs no turn meanwhile (`matehost.Options.Paused`), and the outbox tries none of the Mate's lines; every UI only looks (section 2). A `mate mate-agent tui` killed outright leaves the flag up while the Claude its record names (`harness_pid`) still runs (`store.TUIRunning`, Orphaned). Needs no core |
 | Mate REPL | the console's stage; the captain, in any terminal | `mate mate-agent repl <project>`, `matehost.RunREPL` | A client of `host.sock` (CON-223): `subscribe` for events, `history` on each connection, one op per action; connects again on its own when the host restarts. Any number per Mate; they share the chat and the draft |
 | Crew | `mate crew spawn` (`internal/spawn`) | harness TUI in a Herdr pane, in `.worktrees/<project>-<crew>` | Appends status lines to its `.status` file; stops in `wait-mate` to hand back. A direct Crew (`mate crew runner direct`) does the same with no pane: its agent is the child of a Crew host |
 | Crew host | `spawn` (`hostRunner`, `internal/spawn/crew_direct.go`; `ExecHosts`, `hostproc.go`), for a direct Crew | `mate crew host <project> <crew>`, `cmd/mate/crew_host.go`; `internal/crewhost` | One per direct Crew, a background process in a session of its own (`platform.StartNewSession`), its output in the Crew's `host.log`. Holds the agent's stdin and stdout and answers on the Crew's `host.sock`. Outlives the core, the console and the command that started it; ends when its agent ends, on the socket's `stop`, or on SIGTERM, SIGINT or SIGHUP. The engine watches it. See "A Crew without a terminal" below |
@@ -172,7 +171,7 @@ budget, context and no-turn checks after it read the same Projects
 `mate.meta`, sessions and transcripts have not moved and git for a Crew
 with no hint (`internal/timeline/memo.go`, CON-267/268); then the outbox sender (`internal/outbox`, every
 2 s while a line is queued, otherwise on a wake or every minute, CON-270); the auto daemon (`internal/autopilot`, every 90 s); recovery
-(`internal/recovery`); the watch over the headless Mates' hosts
+(`internal/recovery`); the watch over the Mates' hosts
 (`internal/core/hostwatch.go`, every 5 s, CON-226) and the one over the
 direct Crews' (`internal/core/crewhostwatch.go`, every 5 s); the streams of the
 nodes that run a Crew (`internal/node/loop.go`); the Office/City server (`internal/core/dashboard.go`);
@@ -215,10 +214,10 @@ the change feed in the list below). The console TUI (`internal/ui/console`) read
 and acts through `coreapi.ActionFunc`: `Engine.Act` (`internal/core/act.go`).
 
 `Engine.Act` is the one entry for an action from any UI: the console's
-keys (`tuiAction`, `cmd/mate/console.go`, over the socket) and every
+keys (`coreclient.Client.Act`, over the socket) and every
 `POST /api/actions` of Office and City. It runs every action itself. The
 chat (`say`, `interrupt`, `answer`, `fork`, `fork_close`, `undo`) runs on
-the headless Mate's host. Every other action has its body in
+the Mate's host. Every other action has its body in
 `internal/core` (`ownAction`), over `Options.Workspace` and
 `Options.Spawn`: the Mate's and the Project's (`act_mate.go`,
 `act_project.go`, CON-231: `start`, `resume`, `onboard`, `stop` of a
@@ -281,10 +280,10 @@ How processes exchange state:
 - **Unix sockets.** `.mate/projects/<p>/mate/host.sock`: one JSON request
   and one JSON response per connection (`matehost.Client`), except
   `subscribe`, which keeps the connection and streams every host event as
-  one JSON line (CON-221); the outbox delivers to a headless Mate through
+  one JSON line (CON-221); the outbox delivers to a Mate through
   it (`OpDeliver`), spawn, Office chat and City ask it for state,
   history and answers, and every Mate REPL is a client of it (CON-223).
-  Its `ping` is the headless Mate's liveness (CON-225): the snapshot
+  Its `ping` is the Mate's liveness (CON-225): the snapshot
   (`spawn.HostLiveness` into `query.Liveness.Hosts`), recovery, `mate
   project remove`, `mate migrate` and `mate mate-agent status` ask it, never
   Herdr.
@@ -410,7 +409,7 @@ How processes exchange state:
   | CLI commands through `store`: `mate send`, `mate crew …`, `mate project …`, `mate merge`, `mate remember`, `mate backlog`, `mate wake`, `mate review`, `mate checkpoint`, `mate crew budget`... | `workspace.yaml`, `project.yaml`, `sent.log`, `incidents.log`, a crew's `.meta`, `.status` and records, `mate.meta`, `.manual`/`.auto`, `.outbox`, the cursors, memory, backlog, review and refresh records | yes |
   | `mate news`, `mate work`, `mate land` (through `matehost`) | `news.jsonl`, `work.jsonl` | yes |
   | `mate hook` (the harness's session hooks) | `sent.log`, `mate.meta` (session id) | yes |
-  | The headless host (`mate mate-agent host`) | `news.jsonl` (answers), what it writes through `store` | yes |
+  | The Mate's host (`mate mate-agent host`) | `news.jsonl` (answers), what it writes through `store` | yes |
   | `mate pr watch` (the detached watcher) | a crew's `.meta`, `.status`, the outbox; in auto mode everything `mate land` writes, and `app-notes.log` (CON-194) | yes; its pid file `<c>.prwatch` and `prwatch.log`, no |
   | `mate console` | through `store`; its tick on `work.jsonl` through `matehost` | yes; most of its actions run in the core |
   | `mate crew spawn` | the brief and launch files (`spawn.writeInside`), the empty `.status` | no, but the same spawn writes the crew's `.meta` through `store`, which is heard |
@@ -427,8 +426,8 @@ How processes exchange state:
   | **Bypass**: Herdr's panes, the repositories and pull requests, outside `.mate/` | | no: the observer and the PR watcher ask them |
 
 Names (2026-11-05, CON-216): **mate core** is the process that runs the
-engine; **headless** is only how a Mate runs, one `claude -p` per message
-in its host. Neither word stands for the other.
+engine; **headless** is how a Mate runs, one `claude -p` per message
+in its host, and it runs no other way. Neither word stands for the other.
 
 **Target** (CON-203): the `mate core` process runs the engine whenever the
 workspace is in use (`mate`, or `mate core start|stop|restart|status`,
@@ -438,6 +437,27 @@ machine reach it over `.mate/core.sock` through `internal/coreclient`
 it leaves the engine, Office/City and notifications running. CLI commands
 keep writing files directly, and tell the core what they wrote (the change
 feed, CON-260).
+
+### A Mate an older mate ran in a pane
+
+An older mate could run a Mate's harness TUI in a Herdr pane (`mate.mode:
+pane`, `--mode pane`). No Mate runs there now, and nothing of mate reaches
+one that still does: UIs show it as stopped, and the outbox keeps its lines.
+What must not happen is a second agent on its session, so what decides is the
+process list (`paneAgent`, `internal/spawn/mate_pane.go`): an agent that works
+in the Mate's directory, as `lsof` lists it (`process.WorkingDirs`), is that
+Mate's. Herdr is not asked and no signal is sent.
+
+| The record | `start` | `stop` | `status` |
+| -- | -- | -- | -- |
+| The agent still runs | refused, naming its process, its pid and `kill <pid>`; `--fresh` too | refused the same way; the record stays | `running`, with the pid |
+| It runs no more | headless, on the recorded session; one line says so | clears the record | `stale` |
+| Nobody can tell (`lsof` missing or failing) | refused: close the pane, then start with `--fresh`; `--fresh` starts a new conversation | not confirmed; the record stays | `stale`, saying so |
+| A stop cleared it (`mode=pane`, no `agent`) | headless, on the recorded session; one line says so | already gone | `stopped` |
+
+`mate.mode: pane` in `project.yaml` starts headless too, and each start says
+so; `--mode pane` is refused. `mate migrate` refuses while a pane is on
+record, and names the stop.
 
 ### A Crew without a terminal
 
@@ -551,7 +571,7 @@ interfaces on the side of each reader, is planned in
 | `console.yaml` | `consolecmd` | the captain | the console (`loadConsoleCommands`) |
 | `plugins.yaml` | `plugin` | `mate plugin` | `spawn` at Mate start, console, dashboard |
 | `crew-dispatch.json` | `dispatch` | the captain | `mate crew dispatch` |
-| `tui.lock` | `store` | `mate mate-agent tui` (flock; JSON `project`, `pid`, `started`, `harness_pid`), CON-227 | the engine (snapshot, `Act`, `close_tui`), every headless host (`Options.Paused`, its own project only), a second `mate mate-agent tui`, which is refused |
+| `tui.lock` | `store` | `mate mate-agent tui` (flock; JSON `project`, `pid`, `started`, `harness_pid`), CON-227 | the engine (snapshot, `Act`, `close_tui`), every Mate's host (`Options.Paused`, its own project only), a second `mate mate-agent tui`, which is refused |
 | `console.lock` | `store` | the console (flock; `core_lock: true` since CON-211) | a second console, which asks to replace it; `mate core run`, which refuses beside a console that has no `core_lock` |
 | `core.lock` | `store` | the engine, in `mate core` or a console (flock; JSON `pid`, `owner`, `started`, `version`, `binary`, `build`, `socket`, `url`, `lan_url`, `tcp_error`) | a second engine, which is refused; `mate reindex`, to name who holds `mate.db` |
 | `core.sock` | `store` path, `core` serves | `mate core run` (unix socket, 0600) | `internal/coreclient` (`/api/core`, `/api/core/stats`, `/api/snapshot`, `/api/act`, CON-212; `/api/changed` from every other mate process, CON-260); the Office/City routes over HTTP |
@@ -571,7 +591,7 @@ interfaces on the side of each reader, is planned in
 | `projects/<p>/crews/<c>.status` | `store` | the Crew (`echo >> $MATE_STATUS`), prwatch, merge | box, watch, timeline, `mate wake` |
 | `projects/<p>/crews/<c>/brief.md`, `report.md`, `handback.md` | `store` | spawn (brief); the Crew | the Mate, spawn, the console stage, dashboard |
 | `projects/<p>/crews/<c>.prwatch` | `prwatch` | `prwatch.Ensure` (the watcher's pid, in whoever starts it); the watcher removes it | `prwatch.Ensure` and `prwatch.Sweep` |
-| `projects/<p>/mate/mate.meta` | `store` | spawn, hook (session id) | query, watch, timeline, refresh. A headless Mate's records its host's `pid` and `socket` and no pane (`store.MateHostDetached`, CON-225) |
+| `projects/<p>/mate/mate.meta` | `store` | spawn, hook (session id) | query, watch, timeline, refresh. `mode=headless` with its host's `pid` and `socket` (`store.MateHosted`, CON-225); a record with a `pane` or an `agent` and no such mode is a Mate an older mate ran in a pane (`store.MateInPane`) |
 | `projects/<p>/mate/.manual`, `.auto` | `store` | the console's `m` key (`store.Workspace.SetMode`); autopilot releases `.manual` | autopilot, timeline; Auto means no `.manual` |
 | `projects/<p>/mate/.outbox`, `.outbox.lock` | `store` | `assign` from the console, autopilot (digests), stow, prwatch | outbox sender, query |
 | `projects/<p>/mate/.auto-cursor`, `.wake-cursor` | `store` | outbox (on a digest), `mate wake` (`internal/wake`) | autopilot, `mate wake` |
@@ -580,9 +600,9 @@ interfaces on the side of each reader, is planned in
 | `projects/<p>/mate/memory.md`, `backlog.md` | `memory` format, `store` I/O | the Mate (`mate remember`, `mate backlog`) | `mate recall` |
 | `projects/<p>/mate/news.jsonl` | `matehost` | `mate news`; the friction check of `mate wake`, `land` and `merge`; the host (answers) | query, dashboard, REPL, notifications |
 | `projects/<p>/mate/work.jsonl` | `matehost` | `mate work`, `mate land`, the console (the captain's tick) | query, dashboard, REPL, notifications |
-| `projects/<p>/mate/tui` | `matehost` (text), `spawn` | every headless start: `exec <mate> mate-agent tui <p> --workspace <root>` (CON-227) | the captain, in the Mate's shell pane |
-| `projects/<p>/mate/host.sock`, `host.jsonl`, `host.launch.json`, `topics/` | `matehost` | the headless host; spawn (`host.launch.json`); `mate mate-agent tui` (`host.launch.json`, when the TUI left another session) | outbox, spawn, `mate mate-agent …`, Office chat, City, notifications, the snapshot's liveness |
-| `projects/<p>/mate/host.log`, `host.log.1` | `matehost` (path), `spawn` (rotation) | the headless host's stdout and stderr (CON-225); a start moves a log of `spawn.HostLogMax` (1 MiB) or more to `host.log.1` | the captain; a failed start quotes its last lines |
+| `projects/<p>/mate/tui` | `matehost` (text), `spawn` | every start: `exec <mate> mate-agent tui <p> --workspace <root>` (CON-227) | the captain, in any terminal |
+| `projects/<p>/mate/host.sock`, `host.jsonl`, `host.launch.json`, `topics/` | `matehost` | the Mate's host; spawn (`host.launch.json`); `mate mate-agent tui` (`host.launch.json`, when the TUI left another session) | outbox, spawn, `mate mate-agent …`, Office chat, City, notifications, the snapshot's liveness |
+| `projects/<p>/mate/host.log`, `host.log.1` | `matehost` (path), `spawn` (rotation) | the Mate's host's stdout and stderr (CON-225); a start moves a log of `spawn.HostLogMax` (1 MiB) or more to `host.log.1` | the captain; a failed start quotes its last lines |
 | `projects/<p>/mate/learnings/<c>.md` | `learnings` | the Mate; the app (`## Usage (app)` through `usage/why`, predictions) | `mate wake`, `mate learnings` |
 
 A Crew with `node=` in its `.meta` runs on another machine. Its `.meta`,

@@ -18,7 +18,7 @@ import (
 
 // cmdHook dispatches `mate hook <mate-prompt|mate-stop|mate-session>`
 // (docs/mvp.md tasks 08 and 37). These are hidden, agent-facing subcommands Claude Code's own hook
-// runner invokes on the Mate pane; a human never types them, so the top-level
+// runner invokes in a Mate's turns; a human never types them, so the top-level
 // usage lists `hook` only on its internal line, without these subcommands.
 func (c cli) cmdHook(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	return c.hookWith(harnesses, args, stdin, stdout, stderr)

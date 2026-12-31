@@ -428,7 +428,7 @@ func TestTheConsoleAndBothGETRoutesShareOneSnapshot(t *testing.T) {
 // order. The reference below is that function's body as it was.
 func TestSnapshotWithTheConsolesKeysIsWhatTheConsoleLoadedBefore(t *testing.T) {
 	w := shopWorkspace(t)
-	if err := w.WriteMateMeta("shop", map[string]string{"harness": "claude", "agent": "mate-shop", "pane": "p1"}); err != nil {
+	if err := w.WriteMateMeta("shop", map[string]string{"harness": "claude", "agent": "mate-shop", store.MetaMateMode: store.MateModeHeadless}); err != nil {
 		t.Fatal(err)
 	}
 	for _, crew := range []string{"k1", "k3"} {

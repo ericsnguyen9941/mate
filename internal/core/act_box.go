@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -85,8 +84,7 @@ func (e *Engine) resolve(ctx context.Context, req coreapi.ActionRequest) (string
 				return fmt.Sprintf("sent to %s; the Mate answers the crew with mate send", attempt.Agent), nil
 			}
 			if attempt.Refusal != nil && !queued.Duplicate {
-				return fmt.Sprintf("queued for the Mate (%s); it goes in when the composer is empty",
-					refusalReason(attempt.Refusal)), nil
+				return fmt.Sprintf("queued for the Mate (%v); it goes in when the composer is empty", attempt.Refusal), nil
 			}
 		} else if !queued.Duplicate {
 			return "queued for the Mate, behind a line it has not taken yet", nil
@@ -100,27 +98,6 @@ func (e *Engine) resolve(ctx context.Context, req coreapi.ActionRequest) (string
 		return fmt.Sprintf("already assigned %s, still queued; not queued again",
 			item.At.UTC().Format("15:04")), nil
 	}
-}
-
-// refusalReason is a refusal in the few words an outcome line has room for.
-// The full observation is in the outbox item's last_refusal, and the inbox
-// row keeps saying the line is queued until it is not.
-func refusalReason(err error) string {
-	switch {
-	case errors.Is(err, send.ErrAgentBusy):
-		return "the Mate is mid-turn"
-	case errors.Is(err, send.ErrComposerPending):
-		return "its composer holds unsubmitted text"
-	case errors.Is(err, send.ErrComposerUnknown):
-		return "its pane shows no composer"
-	case errors.Is(err, send.ErrEnterSwallowed):
-		return "enter did not submit it"
-	case errors.Is(err, send.ErrDialogOpen):
-		return "a dialog is open over its pane"
-	case errors.Is(err, send.ErrPaneChanged):
-		return "its pane changed while it was read"
-	}
-	return err.Error()
 }
 
 // reply is `r`: one line into the crew's own composer.

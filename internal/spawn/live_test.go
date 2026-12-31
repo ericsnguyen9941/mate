@@ -2,22 +2,13 @@ package spawn_test
 
 import (
 	"bufio"
-	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/nguyenngocanh94/mate/internal/harness"
-	"github.com/nguyenngocanh94/mate/internal/harness/catalog"
-	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 	"github.com/nguyenngocanh94/mate/internal/harness/codex/codexlab"
-	"github.com/nguyenngocanh94/mate/internal/process"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/runtime/herdr"
-	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
@@ -55,144 +46,6 @@ func liveLabSession(t *testing.T) (session, configHome string) {
 	// CODEX_HOME, never the operator's ~/.codex (internal/harness/codex/codexlab).
 	codexlab.Home(t)
 	return session, filepath.Join(home, ".config")
-}
-
-// TestLiveSpawnStartMateClaude is the task 07 proof: a real Claude Code Mate
-// in a real Herdr pane, with its composer on screen, stopped and confirmed
-// gone afterwards.
-func TestLiveSpawnStartMateClaude(t *testing.T) {
-	requireLive(t)
-	session, configHome := liveLabSession(t)
-
-	// TMPDIR must not go through a symlink: Herdr reports a pane cwd with
-	// symlinks resolved, and the launch guard compares the two (docs/mvp.md
-	// section 7). The runner sets TMPDIR; t.TempDir honours it.
-	root := t.TempDir()
-	w, err := store.Init(root, store.Defaults{})
-	if err != nil {
-		t.Fatalf("store.Init: %v", err)
-	}
-	useLabSession(t, w, session)
-	w, err = store.Open(root)
-	if err != nil {
-		t.Fatalf("store.Open: %v", err)
-	}
-	if w.Session() != session {
-		t.Fatalf("workspace session = %q, want the lab session %q", w.Session(), session)
-	}
-
-	repo := filepath.Join(w.ProjectHome("shop"), "shop")
-	if err := os.MkdirAll(repo, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	liveGit(t, repo, "init", "-b", "main")
-	liveGit(t, repo, "config", "user.email", "mate-test@example.com")
-	liveGit(t, repo, "config", "user.name", "mate test")
-	liveGit(t, repo, "commit", "--allow-empty", "-m", "init")
-	if err := w.AddProject("shop", store.ProjectConfig{Repos: []store.RepoConfig{{Path: repo, DefaultBranch: "main"}}}); err != nil {
-		t.Fatalf("AddProject: %v", err)
-	}
-
-	names := runtime.NewMemoryNameRegistry()
-	rt := herdr.NewHerdr(process.ExecRunner{})
-	rt.Names = names
-	rt.StartServer = func(context.Context, string) error {
-		t.Fatal("the lab session is provisioned by the runner; this test must not start a Herdr server")
-		return nil
-	}
-	deps := spawn.Deps{
-		Harnesses:            catalog.Default(),
-		Runtime:              rt,
-		Names:                names,
-		ConfigHome:           configHome,
-		Binary:               binaryPath(t),
-		ReadinessTimeout:     90 * time.Second,
-		StartupPromptTimeout: 60 * time.Second,
-		StartTimeout:         60 * time.Second,
-	}
-	marker := filepath.Join(configHome, "mate", "session-owners", session)
-	_ = os.Remove(marker)
-	t.Cleanup(func() { _ = os.Remove(marker) })
-
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
-	defer cancel()
-
-	started, err := spawn.StartMate(ctx, w, deps, spawn.StartRequest{Project: "shop", Harness: claude.KindClaude})
-	if err != nil {
-		t.Fatalf("StartMate: %v", err)
-	}
-	t.Cleanup(func() {
-		// Whatever this test asserts, the lab must not be left with a Mate.
-		stopCtx, stopCancel := context.WithTimeout(context.Background(), time.Minute)
-		defer stopCancel()
-		_, _ = spawn.StopMate(stopCtx, w, deps, "shop")
-	})
-	t.Logf("started agent %s in pane %s (session %s, session_id %s)", started.Agent, started.Pane, started.Session, started.SessionID)
-	if started.Agent != "mate-shop" {
-		t.Fatalf("agent = %q, want mate-shop", started.Agent)
-	}
-
-	handle := runtime.AgentHandle{
-		Session: runtime.SessionHandle{Name: session, ConfigHome: configHome},
-		Name:    started.Agent,
-		RawID:   "shop",
-		Kind:    claude.KindClaude,
-	}
-	pane, err := rt.ReadAgent(ctx, handle, harness.ReadRecentUnwrapped, 40)
-	if err != nil {
-		t.Fatalf("ReadAgent: %v", err)
-	}
-	t.Logf("pane after start:\n%s", harness.StartupScreenTail(pane, 12))
-	class := claude.Claude{}.Screen().ClassifyStartup(pane)
-	if class != harness.StartupScreenReady {
-		t.Fatalf("pane classifies as %q, want the Claude composer", class)
-	}
-
-	status, err := spawn.MateStatus(ctx, w, deps, "shop")
-	if err != nil {
-		t.Fatalf("MateStatus: %v", err)
-	}
-	if status.State != spawn.StateRunning {
-		t.Fatalf("status = %q, want running", status.Line())
-	}
-	t.Logf("status: %s", status.Line())
-
-	stopped, err := spawn.StopMate(ctx, w, deps, "shop")
-	if err != nil {
-		t.Fatalf("StopMate: %v", err)
-	}
-	if stopped.Agent != started.Agent {
-		t.Fatalf("stopped %q, want %q", stopped.Agent, started.Agent)
-	}
-	if !stopped.Confirmed || stopped.AlreadyGone {
-		t.Fatalf("confirmed=%v alreadyGone=%v, want a confirmed stop of a live agent", stopped.Confirmed, stopped.AlreadyGone)
-	}
-
-	// The proof of the stop is Herdr's own inventory, not the stop's answer.
-	listed, err := rt.ListAgents(ctx, runtime.SessionHandle{Name: session, ConfigHome: configHome})
-	if err != nil {
-		t.Fatalf("ListAgents: %v", err)
-	}
-	for _, obs := range listed {
-		if obs.Handle.Name == started.Agent {
-			t.Fatalf("agent %s is still listed after StopMate", started.Agent)
-		}
-	}
-	if _, err := rt.InspectAgent(ctx, handle); !runtime.IsAgentNotFound(err) {
-		t.Fatalf("InspectAgent after stop: %v, want agent_not_found", err)
-	}
-	after, err := spawn.MateStatus(ctx, w, deps, "shop")
-	if err != nil {
-		t.Fatalf("MateStatus after stop: %v", err)
-	}
-	if after.State != spawn.StateStopped {
-		t.Fatalf("status after stop = %q, want stopped", after.Line())
-	}
-	meta := readMeta(t, w, "shop")
-	if meta[spawn.MetaSessionID] != started.SessionID || started.SessionID == "" {
-		t.Fatalf("meta session_id = %q, want %q kept for resume", meta[spawn.MetaSessionID], started.SessionID)
-	}
-	t.Logf("stopped; meta kept session_id=%s", meta[spawn.MetaSessionID])
 }
 
 // useLabSession rewrites workspace.yaml's session name to the provisioned

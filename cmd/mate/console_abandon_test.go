@@ -107,7 +107,7 @@ func TestTheConsoleSaysItIsTheConsole(t *testing.T) {
 	if _, err := load(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tuiAction(client.Act, nil)(context.Background(), coreapi.ActionRequest{Action: coreapi.ActionMode, Target: "shop", TargetKind: "project"}); err != nil {
+	if _, err := client.Act(context.Background(), coreapi.ActionRequest{Action: coreapi.ActionMode, Target: "shop", TargetKind: "project"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, path := range []string{coreapi.PathCore, coreapi.PathSnapshot, coreapi.PathAct} {
@@ -186,7 +186,7 @@ func TestQuittingDuringAnActionLeavesItToTheCore(t *testing.T) {
 	ctx, abandon := context.WithCancel(context.Background())
 	returned := make(chan error, 1)
 	go func() {
-		_, err := tuiAction(client.Act, splitTerminal)(ctx, coreapi.ActionRequest{Action: coreapi.ActionMerge, Target: "shop", TargetKind: "crew", Crew: "buy"})
+		_, err := client.Act(ctx, coreapi.ActionRequest{Action: coreapi.ActionMerge, Target: "shop", TargetKind: "crew", Crew: "buy"})
 		returned <- err
 	}()
 	time.Sleep(50 * time.Millisecond)

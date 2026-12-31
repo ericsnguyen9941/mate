@@ -17,11 +17,11 @@ import (
 // Herdr. An asked Liveness with no agents is the positive answer "nothing
 // is alive".
 //
-// A headless Mate whose host runs outside Herdr (store.MateHostDetached,
-// CON-225) is not Herdr's to answer for: Hosts holds what each such host
-// said on its socket, by project, and a project missing from it was not
-// asked. A direct Crew (store.CrewDirect) is its host's to answer for the
-// same way: CrewHosts.
+// Herdr answers for Crews in a pane only. A Mate (store.MateHosted, CON-225)
+// is its host's to answer for: Hosts holds what each host said on its
+// socket, by project, and a project missing from it was not asked. A direct
+// Crew (store.CrewDirect) is its host's to answer for the same way:
+// CrewHosts.
 type Liveness struct {
 	Asked     bool
 	Agents    map[string]bool
@@ -36,22 +36,23 @@ type CrewKey struct{ Project, Crew string }
 // when Asked.
 func (l Liveness) Alive(agent string) bool { return l.Agents[agent] }
 
-// Host reports whether the host of project's headless Mate answered on its
-// socket, and whether it was asked at all.
+// Host reports whether the host of project's Mate answered on its socket,
+// and whether it was asked at all.
 func (l Liveness) Host(project string) (alive, asked bool) {
 	alive, asked = l.Hosts[project]
 	return alive, asked
 }
 
-// MateGone reports whether the Mate meta records for project is known to
-// be gone: a recorded pane Herdr does not list, or a host of its own that
-// did not answer. A question nobody asked is never "gone".
+// MateGone reports whether the Mate meta records for project is known to be
+// gone: its host did not answer. A question nobody asked is never "gone". A
+// Mate that an older mate ran in a pane counts as gone whether its agent still
+// runs or not: nothing can reach it there, and a start brings it back.
 func (l Liveness) MateGone(project string, meta map[string]string) bool {
-	if store.MateHostDetached(meta) {
-		alive, asked := l.Host(project)
-		return asked && !alive
+	if store.MateInPane(meta) {
+		return true
 	}
-	return meta["pane"] != "" && l.Asked && !l.Alive(meta["agent"])
+	alive, asked := l.Host(project)
+	return store.MateHosted(meta) && asked && !alive
 }
 
 // CrewGone reports whether the agent the meta of a Crew of this machine

@@ -69,7 +69,7 @@ func mateActions(m MateNode) []ActionAvailability {
 	out = append(out, action("stop", stop, stopReason))
 	out = append(out, action("resume", status == MateStopped, "Mate is recorded "+string(status)))
 	out = append(out, action("onboard", false, "this Project already has a Mate"))
-	// restart_mate and clear_composer act on a live Mate's pane: the one
+	// restart_mate and clear_composer act on a live Mate: the one
 	// stops and starts it, the other clears what is typed in its composer.
 	// A Mate recorded anything but running has neither to act on.
 	running := status == MateRunning

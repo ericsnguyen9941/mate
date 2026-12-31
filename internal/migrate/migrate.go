@@ -35,10 +35,9 @@ import (
 
 // Deps is what a migrate needs from outside the workspace.
 type Deps struct {
-	// Runtime is asked whether each project's Mate is running
+	// Runtime is asked which Crews in a pane still run
 	// (query.ReadLiveness). Nil, or a Herdr that cannot be asked, leaves
-	// the question open, and a Mate whose meta records a pane is then
-	// taken as running.
+	// the question open.
 	Runtime runtime.ReadAdapter
 	// Session is the workspace's Herdr session (spawn.SessionSpec). Its
 	// ConfigHome holds the session owner marker the link repair of a moved
@@ -238,7 +237,7 @@ func Plan(ctx context.Context, ws *store.Workspace, deps Deps) ([]Move, []Refusa
 	live := query.ReadLiveness(lctx, deps.Runtime, deps.Session)
 	cancel()
 	// A host is asked within a bound of its own: a slow Herdr must not
-	// make a live headless Mate read as stopped.
+	// make a live Mate read as stopped.
 	hctx, cancel := context.WithTimeout(ctx, livenessBound)
 	live.Hosts, live.CrewHosts = spawn.HostLiveness(hctx, ws), spawn.CrewHostLiveness(hctx, ws)
 	cancel()
@@ -273,7 +272,7 @@ func Plan(ctx context.Context, ws *store.Workspace, deps Deps) ([]Move, []Refusa
 		if !ok {
 			continue
 		}
-		pl := planner{ctx: ctx, ws: ws, deps: deps, project: ref.Name, journal: journal, owners: owners, live: live}
+		pl := planner{ctx: ctx, ws: ws, deps: deps, project: ref.Name, journal: journal, owners: owners}
 		pm := pl.plan(cfg, nodes[ref.Name])
 		moves = append(moves, pm...)
 		refusals = append(refusals, pl.refusals...)
@@ -318,7 +317,6 @@ type planner struct {
 	project  string
 	journal  []store.MigrateEntry
 	owners   map[string]string
-	live     query.Liveness
 	refusals []Refusal
 }
 
@@ -411,18 +409,17 @@ func (pl *planner) plan(cfg store.ProjectConfig, node query.ProjectNode) []Move 
 			pl.refuse("crew %s/%s is %s in repo %s, which would move; close it with mate crew stop before migrating", p, c.CrewID, c.Status, c.RepoID)
 		}
 	}
+	// A mate.meta that cannot be read is Unknown to the snapshot.
+	meta, _ := pl.ws.ReadMateMeta(p)
 	switch mate := node.Mate.Designated; {
+	case store.MateInPane(meta):
+		// Its agent may still run in the pane. A stop finds out, and clears
+		// the record once it runs no more.
+		pl.refuse("an older mate ran the Mate of %s in a Herdr pane; stop it with mate mate-agent stop %s before migrating", p, p)
 	case mate.State == query.Unknown:
 		pl.refuse("the Mate of %s cannot be read (%s); stop it before migrating", p, mate.Reason)
 	case mate.State == query.Known && mate.Value.Status.OccupiesActiveSlot():
-		if _, hostAsked := pl.live.Host(p); pl.live.Asked || hostAsked {
-			pl.refuse("the Mate of %s is running; stop it with mate mate-agent stop %s before migrating", p, p)
-		} else {
-			// mate mate-agent stop asks Herdr too, so the way out is Herdr
-			// first: once it can be asked, a Mate that is gone no
-			// longer counts.
-			pl.refuse("the Mate of %s may be running: mate.meta records a pane and Herdr could not be asked; with herdr on PATH, run mate migrate again, or stop it with mate mate-agent stop %s", p, p)
-		}
+		pl.refuse("the Mate of %s is running; stop it with mate mate-agent stop %s before migrating", p, p)
 	}
 	return moves
 }

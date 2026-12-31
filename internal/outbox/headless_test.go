@@ -15,36 +15,14 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
-// headlessFixture is a fixture whose Mate runs headless (CON-78): its
-// workspace is under /tmp so the host's socket path fits, and a host
-// answers on it. lock decides whether the host's turn lock is free.
+// headlessFixture is a fixture whose Mate's host is the real one, over a
+// stand-in for Claude that keeps each prompt in the file it returns.
+// lockFree decides whether the host's turn lock is free.
 func headlessFixture(t *testing.T, lockFree bool) (*fixture, string) {
 	t.Helper()
-	f := newFixture(t)
-	root, err := os.MkdirTemp("/tmp", "ob")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(root) })
-	ws, err := store.Init(root, store.Defaults{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	repo := filepath.Join(ws.ProjectHome(project), project)
-	if err := os.MkdirAll(repo, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := ws.AddProject(project, store.ProjectConfig{Repos: []store.RepoConfig{{Path: repo, DefaultBranch: "main"}}}); err != nil {
-		t.Fatal(err)
-	}
-	f.ws = ws
-	mateDir := ws.MateDir(project)
-	if err := os.MkdirAll(mateDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := ws.WriteMateMeta(project, map[string]string{"harness": "claude", "agent": "mate-" + project, store.MetaMateMode: store.MateModeHeadless}); err != nil {
-		t.Fatal(err)
-	}
+	f := workspaceFixture(t)
+	f.mate("claude", "")
+	mateDir := f.ws.MateDir(project)
 	prompts := filepath.Join(mateDir, "prompts.log")
 	prog := filepath.Join(mateDir, "claude")
 	script := "#!/bin/sh\ncat >> " + prompts + "\necho >> " + prompts + "\necho '{\"type\":\"result\",\"result\":\"—\",\"session_id\":\"s\"}'\n"
@@ -77,9 +55,6 @@ func TestAHeadlessMateGetsTheLineThroughItsHost(t *testing.T) {
 	f.assign(s, "crews/k3.status@0", resolveLine)
 	f.drain(s)
 
-	if typed := f.typed(); len(typed) != 0 {
-		t.Fatalf("typed %#v into a pane; a headless Mate has none to type into", typed)
-	}
 	items := f.items()
 	if len(items) != 1 || items[0].State != store.OutboxSent {
 		t.Fatalf("outbox = %+v, want the line sent", items)

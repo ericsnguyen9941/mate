@@ -56,7 +56,7 @@ func TestMateStartRefusesACrewOnlyHarness(t *testing.T) {
 	}
 }
 
-// mate status is the one subcommand that answers without a Herdr server: a
+// mate status answers without a host: a
 // project whose meta names no agent is stopped, and it says so in one line.
 func TestMateStatusPrintsOneLineForAStoppedProject(t *testing.T) {
 	t.Parallel()
@@ -103,8 +103,31 @@ func TestMateStatusPrintsOneLineForAStoppedProject(t *testing.T) {
 	}
 }
 
+// A Mate runs one way: --mode headless changes nothing, and pane is refused in
+// one sentence that says what opens a terminal on the Mate.
+func TestMateStartMode(t *testing.T) {
+	t.Parallel()
+	for mode, want := range map[string]string{
+		"pane":  "a Mate no longer runs in a pane, only headless; `mate mate-agent tui <project>` opens",
+		"attic": `--mode "attic" is not a Mate mode (want headless)`,
+	} {
+		var out, errw bytes.Buffer
+		err := testCLI().run([]string{"mate-agent", "start", "shop", "--mode", mode, "--workspace", t.TempDir()}, &out, &errw)
+		var ue *usageError
+		if !errors.As(err, &ue) || !strings.Contains(err.Error(), want) {
+			t.Errorf("--mode %s = %v, want a *usageError saying %q", mode, err, want)
+		}
+	}
+	var out, errw bytes.Buffer
+	err := testCLI().run([]string{"mate-agent", "start", "shop", "--mode", "headless", "--workspace", t.TempDir()}, &out, &errw)
+	var ue *usageError
+	if err == nil || errors.As(err, &ue) {
+		t.Errorf("--mode headless = %v, want only the missing workspace refused", err)
+	}
+}
+
 // mate start accepts --fresh alongside the project argument; this only
-// checks flag parsing (the rest needs a Herdr server), consistent with
+// checks flag parsing, consistent with
 // TestMateStartRejectsAnUnknownHarness below.
 func TestMateStartAcceptsFreshFlag(t *testing.T) {
 	t.Parallel()

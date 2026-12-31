@@ -2,7 +2,6 @@ package outbox
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"os"
 	"strings"
@@ -11,7 +10,6 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/matehost"
 	"github.com/nguyenngocanh94/mate/internal/memory"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/screen"
 	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/store"
@@ -20,9 +18,8 @@ import (
 // Stow before a restart (docs/mvp.md task 37,
 // docs/research/firstmate-memory-2026-09-24.md B7). A restart loses the
 // Mate's conversation, and whatever it did not file is gone; mate owns the
-// one place a Mate is restarted, so it asks first, through the same queue
-// and the same verified send as every other line the app types into a Mate:
-// `⟦mate⟧ stow: ...` (memory.StowLine), then a wait for that turn to end,
+// one place a Mate is restarted, so it asks first, through the same queue as
+// every other line the app gives a Mate: `⟦mate⟧ stow: ...` (memory.StowLine), then a wait for that turn to end,
 // bounded, then the restart.
 
 // DefaultStowCeiling bounds the whole stow: the line reaching the composer
@@ -31,8 +28,7 @@ const DefaultStowCeiling = 3 * time.Minute
 
 // stowQuiet is how long a Mate that was never seen busy after the stow
 // line must have been in its turn before an empty composer counts as the
-// turn's end: the line is typed, the composer clears, and a harness can take
-// a moment to draw its spinner.
+// turn's end.
 const stowQuiet = 10 * time.Second
 
 // StowOptions tune one stow.
@@ -106,33 +102,21 @@ func (s *Sender) Stow(ctx context.Context, project string, opts StowOptions) (St
 		r.Agent = out.Agent
 		return r, nil
 	}
-	if s.deps.Runtime == nil || s.deps.Handle == nil {
-		return done(StowResult{Reason: "no runtime is wired to reach the Mate"})
-	}
-	handle, kind, err := s.deps.Handle(ctx, project)
+	meta, err := Running(s.ws, project)
 	if err != nil {
 		return done(StowResult{Reason: "the Mate was not running", Detail: oneLine(err)})
 	}
-	out.Agent = handle.Name
-	// One stow reads the pane every poll for up to the ceiling; a pane
-	// that has not changed keeps its last reading.
-	look := &stowLook{}
-	if s.ws.MateHeadless(project) {
-		host := matehost.Dial(s.ws.MateDir(project))
-		look.host = &host
-	}
-	before, err := s.composer(ctx, handle, kind, look)
+	out.Agent = meta["agent"]
+	kind, _ := s.deps.Harnesses.Parse(meta["harness"])
+	host := matehost.Dial(s.ws.MateDir(project))
+	before, err := composer(ctx, host)
 	if err != nil {
-		return done(StowResult{Reason: "its pane could not be read (" + oneLine(err) + ")"})
+		return done(StowResult{Reason: "its host did not answer (" + oneLine(err) + ")"})
 	}
-	// Held is the fixture's draft (Deterministic), which no other reading
-	// can hide, or a draft Jev vetoed an empty composer with.
-	switch {
-	case before.Deterministic == send.StatePending || before.Composer == send.StatePending:
+	switch before.Composer {
+	case send.StatePending:
 		return done(StowResult{Held: true, Pending: before.Draft, Reason: "the composer holds unsent text"})
-	case before.Composer == send.StateUnknown:
-		return done(StowResult{Reason: "its pane shows no composer to type into"})
-	case before.Composer == send.StateBusy:
+	case send.StateBusy:
 		if opts.RequireEmpty {
 			return done(StowResult{Reason: "the Mate is mid-turn"})
 		}
@@ -155,7 +139,7 @@ func (s *Sender) Stow(ctx context.Context, project string, opts StowOptions) (St
 	defer func() { _ = s.Withdraw(project, id, "stow request ended") }()
 	// The ceiling is kept twice: on the clock, and as a count of polls, so
 	// the wait is bounded even under a clock that does not move (tests) or
-	// polls that take longer than their interval (a slow Herdr).
+	// polls that take longer than their interval (a slow host).
 	deadline := start.Add(ceiling)
 	maxPolls := int(ceiling/poll) + 1
 	quietPolls := int((stowQuiet + poll - 1) / poll)
@@ -193,24 +177,20 @@ func (s *Sender) Stow(ctx context.Context, project string, opts StowOptions) (St
 
 	// 2. The turn on it, by the evidence the harness declares
 	// (harness.TurnEndEvidence). Claude's Stop hook writes the Mate's answer
-	// to sent.log (docs/mvp.md task 08), which says the turn ended; Codex
-	// has no such hook, but its rollout records `task_complete` when a turn
-	// ends, and mate.meta names the rollout once the Mate's SessionStart
-	// hook has run. A Codex composer reads empty between tool calls
-	// (task 38: a stow judged over by the composer was cut off mid-turn),
-	// so while the transcript is known it is the only rule. Claude's hook
-	// does not fire every turn (section 7), a transcript can be unknown,
-	// and a harness can declare no evidence at all (plan section 3.7), so
-	// the composer remains the fallback: busy after the line, then empty on
-	// two looks in a row. Empty is the fixture's reading (empty): Jev may
-	// keep a stow waiting, never end one.
+	// to sent.log (docs/mvp.md task 08), which says the turn ended. A
+	// harness can record a turn's end in its transcript instead, which
+	// mate.meta names once the Mate's SessionStart hook has run: while that
+	// is known it is the only rule. Claude's hook does not fire every turn
+	// (section 7), a transcript can be unknown, and a harness can declare no
+	// evidence at all (plan section 3.7), so the composer remains the
+	// fallback: busy after the line, then empty on two looks in a row.
 	evidence := s.turnEnd(kind)
 	sawBusy, empties, since := false, 0, 0
 	for ; ; since++ {
 		if evidence != nil && evidence.EndsInTranscript() {
 			if transcript := s.mateTranscript(project); transcript != "" {
 				if data, err := os.ReadFile(transcript); err == nil && evidence.TranscriptTurnEnded(data, item.SentAt) {
-					if c, err := s.composer(ctx, handle, kind, look); err == nil && empty(c) {
+					if c, err := composer(ctx, host); err == nil && empty(c) {
 						return done(StowResult{Stowed: true})
 					}
 				}
@@ -230,12 +210,12 @@ func (s *Sender) Stow(ctx context.Context, project string, opts StowOptions) (St
 				return out, err
 			}
 			if ended {
-				if c, err := s.composer(ctx, handle, kind, look); err == nil && empty(c) {
+				if c, err := composer(ctx, host); err == nil && empty(c) {
 					return done(StowResult{Stowed: true})
 				}
 			}
 		}
-		c, err := s.composer(ctx, handle, kind, look)
+		c, err := composer(ctx, host)
 		switch {
 		case err != nil:
 			empties = 0
@@ -270,62 +250,12 @@ func Span(d time.Duration) string {
 	return d.Round(time.Second).String()
 }
 
-// stowLook is one stow's last reading of the Mate's pane and the hash of
-// the snapshot it was read from.
-type stowLook struct {
-	// host is a headless Mate's host (CON-78), which says itself what the
-	// composer holds; nil reads the pane.
-	host *matehost.Client
-	read bool
-	hash [sha256.Size]byte
-	obs  screen.Observation
-}
+// empty is a composer the stow may count toward its receipt.
+func empty(obs screen.Observation) bool { return obs.Composer == send.StateEmpty }
 
-// empty is a composer the stow may count toward its receipt: empty as the
-// fixture's deterministic classifier reads it, which no other observer can
-// make it, and not vetoed by one.
-func empty(obs screen.Observation) bool {
-	return obs.Deterministic == send.StateEmpty && obs.Composer == send.StateEmpty
-}
-
-// composer reads the Mate's composer from one styled read, through
-// Deps.Observer as a delivery does. The observer is asked only about a
-// snapshot that differs from the last one look holds, as watch asks: the
-// stow's wait polls every couple of seconds for minutes, and a Mate whose
-// pane redraws nothing must not cost an observer call each time
-// (docs/plans/jev-observer-2026-10-08.md section 4.3). A snapshot the
-// observer could not read leaves look as it was, so it is asked about
-// again.
-func (s *Sender) composer(ctx context.Context, handle runtime.AgentHandle, kind harness.Kind, look *stowLook) (screen.Observation, error) {
-	unknown := screen.Observation{Composer: send.StateUnknown, Deterministic: send.StateUnknown}
-	if look.host != nil {
-		return hostComposer(ctx, *look.host)
-	}
-	profile, err := s.deps.Harnesses.Lookup(kind)
-	if err != nil {
-		return unknown, err
-	}
-	screens := profile.Screen()
-	pane, err := s.deps.Runtime.ReadAgentStyled(ctx, handle, screens.ReadSource(), send.DefaultLines)
-	if err != nil {
-		return unknown, err
-	}
-	hash := sha256.Sum256([]byte(pane))
-	if look.read && look.hash == hash {
-		return look.obs, nil
-	}
-	observed, err := s.deps.observer().Observe(screen.WithCaller(ctx, screen.CallerStow), screens, pane)
-	if err != nil {
-		return unknown, err
-	}
-	look.read, look.hash, look.obs = true, hash, observed
-	return observed, nil
-}
-
-// hostComposer is a headless Mate's composer as its host states it: the
-// captain's draft, a turn in flight or a captain message queued behind one,
-// else empty. It is a deterministic reading, so a stow may end on it.
-func hostComposer(ctx context.Context, host matehost.Client) (screen.Observation, error) {
+// composer is the Mate's composer as its host states it: the captain's draft,
+// a turn in flight or a captain message queued behind one, else empty.
+func composer(ctx context.Context, host matehost.Client) (screen.Observation, error) {
 	st, err := host.State(ctx)
 	if err != nil {
 		return screen.Observation{Composer: send.StateUnknown, Deterministic: send.StateUnknown}, err

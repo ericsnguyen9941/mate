@@ -286,7 +286,7 @@ func TestClientActRunsEveryAction(t *testing.T) {
 	for _, a := range actions {
 		req := coreapi.ActionRequest{
 			Action: a, Target: "shop", TargetKind: "mate", Input: "text of " + string(a), News: 7,
-			Repo: "../shop", Crew: "buy", Key: "k-" + string(a), Harness: "claude", HeadlessOnly: true,
+			Repo: "../shop", Crew: "buy", Key: "k-" + string(a), Harness: "claude",
 		}
 		if a == coreapi.ActionUndo {
 			req.Input = "4"

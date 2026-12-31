@@ -601,7 +601,7 @@ test("the Mate drawer lists the project's apps: status, an Open link only when c
     "/ws/.mate/plugins.yaml: instance notes: package path /ws/<img src=x onerror=alert(1)> is not a directory");
   assert.equal(app.root.querySelectorAll("img").length, 0, "the message is text");
 
-  assert.match(block.text, /Login and tool status: check \/mcp in the Mate's Claude pane/);
+  assert.match(block.text, /Login and tool status: check \/mcp in the Mate's TUI/);
   assert.doesNotMatch(block.text, /connected|logged in|ready/i, "Office does not know whether an app is connected");
   assert.equal(app.drawer().querySelectorAll("form, button[type=\"submit\"]").length, 0);
 });
@@ -1099,11 +1099,11 @@ test("the Talk composer sends to a headless Mate, ⌘↵ too, and Interrupt stop
 
 test("a Mate that cannot be talked to says why under a dimmed composer", async () => {
   const acts = JSON.parse(JSON.stringify(SHOP_ACTIONS));
-  acts.shop.mate_more[0] = { action: "say", label: "Send", available: false, reason: "this Mate is not headless · type in its pane" };
+  acts.shop.mate_more[0] = { action: "say", label: "Send", available: false, reason: "the Mate is not running · start it first" };
   const app = await boot({ hash: "#mate/shop", actions: acts });
   await app.click(app.drawer().querySelector('[data-focus="tab:talk"]'));
   assert.ok("disabled" in app.drawer().querySelector(".dfoot textarea").attrs);
-  assert.equal(app.drawer().querySelector("#send-why").textContent, "this Mate is not headless · type in its pane");
+  assert.equal(app.drawer().querySelector("#send-why").textContent, "the Mate is not running · start it first");
 });
 
 test("Peek shows the crew's screen under its actions, and a second press folds it", async () => {

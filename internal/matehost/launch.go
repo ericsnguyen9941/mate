@@ -1,7 +1,7 @@
-// Package matehost runs a headless Mate (CON-78). Instead of a harness's
-// own TUI, the Mate is `mate mate-agent host <project>`: a background process of
-// its own, outside Herdr (CON-225), that runs each message as one `claude
-// -p` resumed on the same session; the turn lock makes sure only one runs
+// Package matehost runs a Mate (CON-78). Instead of a harness's own TUI, the
+// Mate is `mate mate-agent host <project>`: a background process of its own
+// (CON-225) that runs each message as one `claude -p` resumed on the same
+// session; the turn lock makes sure only one runs
 // at a time, whoever started it. The REPL (repl*.go) is one of its
 // clients: it shows the captain their own messages and the Mate's replies
 // to them, and keeps the app's event lines out of sight.
@@ -31,8 +31,8 @@ const (
 	// HistoryName is what the host showed, one item per line, replayed when
 	// the host starts again.
 	HistoryName = "host.jsonl"
-	// LogName is where a host started outside Herdr writes its stdout and
-	// stderr (CON-225); LogName+".1" is the run before the last rotation.
+	// LogName is where a host writes its stdout and stderr (CON-225);
+	// LogName+".1" is the run before the last rotation.
 	LogName = "host.log"
 	// TurnLock and HostLock name the store.TryMateLock locks.
 	TurnLock = "turn"
@@ -64,13 +64,12 @@ func QuietSessionStart(source, hostTurn string) bool {
 }
 
 // Launch is one headless Mate's harness launch, as StartMate prepared it:
-// the same program, args and environment a pane launch would use. The host
-// turns it into one run per message (claude.TurnArgs).
+// the program, args and environment of the harness's own TUI. The host turns
+// it into one run per message (claude.TurnArgs).
 type Launch struct {
 	Project string `json:"project"`
 	// Agent is the Mate's agent name, `mate-<project>` (spawn's
-	// AgentNamePrefix). A host outside Herdr (CON-225) is no Herdr agent;
-	// the name stays the Mate's identity in mate.meta.
+	// AgentNamePrefix): the Mate's identity in mate.meta.
 	Agent string `json:"agent"`
 	// Harness is the harness kind whose HeadlessTurns runs each message.
 	Harness   string   `json:"harness"`

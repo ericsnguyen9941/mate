@@ -7,34 +7,22 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/nguyenngocanh94/mate/internal/db"
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/harness/catalog"
-	"github.com/nguyenngocanh94/mate/internal/harness/claude"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
+	"github.com/nguyenngocanh94/mate/internal/matehost"
+	"github.com/nguyenngocanh94/mate/internal/matehost/matehosttest"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/timeline"
 )
 
-// The screens a Mate's composer is read from, as cmd/mate's console tests
-// draw them: Claude's composer in its ruled box, empty, holding someone's
-// half-typed line, or under the spinner of a turn; and Codex's, empty.
-const (
-	claudeRule          = "─────────────────────────────────────────────"
-	claudeEmptyScreen   = claudeRule + "\n" + claude.ClaudeComposerMarker + "\n" + claudeRule + "\n"
-	claudePendingScreen = claudeRule + "\n" + claude.ClaudeComposerMarker + " half typed\n" + claudeRule + "\n"
-	claudeBusyScreen    = "✶ Pollinating… (3s · esc to interrupt)\n" + claudeEmptyScreen
-	codexEmptyScreen    = "› Ask Codex to do anything\n\n  model · cwd\n"
-)
-
 // fixture is a workspace with one registered git project and a spawn.Deps
-// over the fake Herdr adapter, built as cmd/mate's consoleFixture builds
-// them: these tests ran on that fixture before the refresh moved here.
+// whose Mates run in hosts the test plays.
 func fixture(t *testing.T, project string) (*store.Workspace, spawn.Deps) {
 	t.Helper()
 	reg := catalog.Default()
@@ -45,7 +33,7 @@ func fixture(t *testing.T, project string) (*store.Workspace, spawn.Deps) {
 	if k, err := reg.Default(harness.RoleCrew); err == nil {
 		defaults.CrewHarness = string(k)
 	}
-	w, err := store.Init(t.TempDir(), defaults)
+	w, err := store.Init(matehosttest.Dir(t), defaults)
 	if err != nil {
 		t.Fatalf("store.Init: %v", err)
 	}
@@ -57,20 +45,23 @@ func fixture(t *testing.T, project string) (*store.Workspace, spawn.Deps) {
 	if err := w.AddProject(project, store.ProjectConfig{Repos: []store.RepoConfig{{Path: repo, DefaultBranch: "main"}}}); err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	rt := runtime.NewFake()
 	return w, spawn.Deps{
-		Harnesses:            reg,
-		Runtime:              rt,
-		Names:                rt.Names,
-		ConfigHome:           t.TempDir(),
-		Binary:               filepath.Join(t.TempDir(), "mate"),
-		ReadinessTimeout:     time.Second,
-		StartupPromptTimeout: 50 * time.Millisecond,
-		StartTimeout:         10 * time.Second,
-		Sleep:                func(context.Context, time.Duration) error { return nil },
-		Now:                  func() time.Time { return time.Date(2026, 9, 17, 10, 0, 0, 0, time.UTC) },
-		NewSessionID:         func() string { return "11111111-2222-3333-4444-555555555555" },
+		Harnesses:        reg,
+		ConfigHome:       t.TempDir(),
+		Binary:           filepath.Join(t.TempDir(), "mate"),
+		ReadinessTimeout: time.Second,
+		StartTimeout:     10 * time.Second,
+		Sleep:            tick,
+		Now:              func() time.Time { return time.Date(2026, 9, 17, 10, 0, 0, 0, time.UTC) },
+		NewSessionID:     func() string { return "11111111-2222-3333-4444-555555555555" },
 	}
+}
+
+// tick is a deps.Sleep short enough for a test and long enough for a host to
+// answer or leave.
+func tick(ctx context.Context, _ time.Duration) error {
+	time.Sleep(time.Millisecond)
+	return ctx.Err()
 }
 
 // writeProjectDoc writes the project doc a checkpoint receipt covers.
@@ -81,22 +72,16 @@ func writeProjectDoc(t *testing.T, w *store.Workspace) {
 	}
 }
 
-// startMate starts the fixture's Mate and shows an empty composer in its
-// pane: where every refresh here begins.
-func startMate(t *testing.T, w *store.Workspace, deps spawn.Deps) (spawn.StartResult, *runtime.Fake, runtime.AgentHandle) {
+// startMate starts the fixture's Mate, idle in a host it plays: where every
+// refresh here begins.
+func startMate(t *testing.T, w *store.Workspace, deps *spawn.Deps) (spawn.StartResult, *matehosttest.Processes) {
 	t.Helper()
-	ctx := context.Background()
-	started, err := spawn.StartMate(ctx, w, deps, spawn.StartRequest{Project: "shop"})
+	hosts := matehosttest.Play(t, w, deps, "shop")
+	started, err := spawn.StartMate(context.Background(), w, *deps, spawn.StartRequest{Project: "shop"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	rt := deps.Runtime.(*runtime.Fake)
-	handle, _, err := spawn.MateHandle(ctx, w, deps, "shop")
-	if err != nil {
-		t.Fatal(err)
-	}
-	rt.SetReadOutput(handle, claudeEmptyScreen)
-	return started, rt, handle
+	return started, hosts
 }
 
 // dueForRefresh makes the started Mate one an automatic refresh is due
@@ -123,8 +108,9 @@ func dueForRefresh(t *testing.T, w *store.Workspace, deps spawn.Deps, tokens int
 }
 
 // assertFresh fails unless the Mate runs a session other than the one it
-// started with, from a second start that did not resume.
-func assertFresh(t *testing.T, w *store.Workspace, rt *runtime.Fake, before spawn.StartResult) {
+// started with, not resumed from it: in the host it has, or, with restarted,
+// in a second one.
+func assertFresh(t *testing.T, w *store.Workspace, hosts *matehosttest.Processes, before spawn.StartResult, restarted bool) {
 	t.Helper()
 	meta, err := w.ReadMateMeta("shop")
 	if err != nil {
@@ -133,21 +119,32 @@ func assertFresh(t *testing.T, w *store.Workspace, rt *runtime.Fake, before spaw
 	if meta[spawn.MetaSessionID] == before.SessionID || meta[spawn.MetaResumed] == "true" {
 		t.Fatalf("resumed old context: %v", meta)
 	}
-	if len(rt.StartArgv) != 2 || strings.Contains(strings.Join(rt.StartArgv[1], " "), "--resume") {
-		t.Fatalf("starts: %v", rt.StartArgv)
+	launches, reloads := hosts.Launches(), hosts.Host().Reloads()
+	fresh, starts := reloads, 1
+	if restarted {
+		fresh, starts = launches[1:], 2
+	}
+	if len(launches) != starts || len(fresh) != 1 {
+		t.Fatalf("%d starts and reloads %v, want %d starts and one fresh launch", len(launches), reloads, starts)
+	}
+	if fresh[0].SessionID != meta[spawn.MetaSessionID] || slices.Contains(fresh[0].Args, before.SessionID) {
+		t.Fatalf("fresh launch %+v, meta %v", fresh[0], meta)
 	}
 }
 
 // assertKept fails unless the Mate still runs the session it started with,
-// from its one start.
-func assertKept(t *testing.T, w *store.Workspace, rt *runtime.Fake, before spawn.StartResult) {
+// in its one host, which was asked neither to stop nor to change session.
+func assertKept(t *testing.T, w *store.Workspace, hosts *matehosttest.Processes, before spawn.StartResult) {
 	t.Helper()
 	meta, err := w.ReadMateMeta("shop")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if meta[spawn.MetaSessionID] != before.SessionID || len(rt.StartArgv) != 1 {
-		t.Fatalf("old session lost: meta %v, starts %d", meta, len(rt.StartArgv))
+	if meta[spawn.MetaSessionID] != before.SessionID || len(hosts.Launches()) != 1 || len(hosts.Host().Reloads()) != 0 {
+		t.Fatalf("old session lost: meta %v, starts %d, reloads %v", meta, len(hosts.Launches()), hosts.Host().Reloads())
+	}
+	if ops := hosts.Host().Ops(); slices.Contains(ops, matehost.OpStop) {
+		t.Fatalf("the Mate was stopped: %v", ops)
 	}
 }
 
@@ -191,12 +188,12 @@ func refresher(w *store.Workspace, deps spawn.Deps, c *receipt) *Refresher {
 }
 
 // onStow is a deps.Sleep that plays the Mate's turn on the stow line: the
-// first pause that finds the line typed runs turn.
+// first pause that finds the line delivered runs turn.
 func onStow(w *store.Workspace, project string, turn func() error) func(context.Context, time.Duration) error {
 	finished := false
-	return func(context.Context, time.Duration) error {
-		if finished {
-			return nil
+	return func(ctx context.Context, d time.Duration) error {
+		if err := tick(ctx, d); err != nil || finished {
+			return err
 		}
 		items, err := w.ReadOutbox(project)
 		if err != nil {

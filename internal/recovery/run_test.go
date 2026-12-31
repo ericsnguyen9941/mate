@@ -2,8 +2,10 @@ package recovery
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -11,6 +13,9 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/gitx"
 	"github.com/nguyenngocanh94/mate/internal/harness/catalog"
+	"github.com/nguyenngocanh94/mate/internal/matehost"
+	"github.com/nguyenngocanh94/mate/internal/matehost/matehosttest"
+	"github.com/nguyenngocanh94/mate/internal/process"
 	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
@@ -64,19 +69,26 @@ func deps(t *testing.T, rt runtime.Adapter, names runtime.LiveNameRegistry) spaw
 	}
 }
 
-// lostWorkspace is a workspace after a machine restart: the meta of a Mate and
-// four crews still names panes that no longer exist. k1 is the one that was
+// lostMate records shop's Mate as one whose host is dead.
+func lostMate(t *testing.T, w *store.Workspace) {
+	t.Helper()
+	if err := w.WriteMateMeta("shop", map[string]string{
+		spawn.MetaHarness: "claude", spawn.MetaAgent: "mate-shop", spawn.MetaMode: spawn.ModeHeadless,
+		spawn.MetaPID: "4242", spawn.MetaSocket: matehost.SocketPath(w.MateDir("shop")), spawn.MetaSessionID: sessionA,
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// lostWorkspace is a workspace after a machine restart: the meta of a Mate
+// still names a host that is dead, and four crews' panes that no longer
+// exist. k1 is the one that was
 // working; k2 is over; k3 was stopped on purpose (no pane); k4 never had a
 // worktree to go back to.
 func lostWorkspace(t *testing.T) *store.Workspace {
 	t.Helper()
-	w := crewWorkspace(t, filepath.Join(t.TempDir(), "ws"))
-	if err := w.WriteMateMeta("shop", map[string]string{
-		spawn.MetaHarness: "claude", spawn.MetaAgent: "mate-shop", spawn.MetaPane: "w1:p1", spawn.MetaSession: "gone",
-		spawn.MetaSessionID: sessionA,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	w := crewWorkspace(t, filepath.Join(matehosttest.Dir(t), "ws"))
+	lostMate(t, w)
 	k1, err := w.ReadCrewMeta("shop", "k1")
 	if err != nil {
 		t.Fatal(err)
@@ -106,8 +118,10 @@ func TestRunRestartsWhatTheMachineLostAndLeavesTheRest(t *testing.T) {
 			attachedAtEnsure, _ = gitx.New().WorktreeAttached(context.Background(), w.WorktreeDir("shop", "k1"))
 		}
 	}
+	d := deps(t, rt, fake.Names)
+	hosts := matehosttest.Play(t, w, &d, "shop")
 	var seen []Progress
-	res := Run(context.Background(), w, deps(t, rt, fake.Names), func(p Progress) { seen = append(seen, p) })
+	res := Run(context.Background(), w, d, func(p Progress) { seen = append(seen, p) })
 
 	if res.Err != nil {
 		t.Fatalf("Run: %v", res.Err)
@@ -143,14 +157,14 @@ func TestRunRestartsWhatTheMachineLostAndLeavesTheRest(t *testing.T) {
 		t.Fatalf("progress = %v, want it to end at 3 of 3", seen)
 	}
 	mate, _ := w.ReadMateMeta("shop")
-	if mate[spawn.MetaSession] == "gone" || mate[spawn.MetaResumed] != "true" {
-		t.Fatalf("mate meta = %v, want a new pane and resumed", mate)
+	if len(hosts.Launches()) != 1 || mate[spawn.MetaPID] == "4242" || mate[spawn.MetaResumed] != "true" {
+		t.Fatalf("mate meta = %v after %d starts, want one new host and its session resumed", mate, len(hosts.Launches()))
 	}
 }
 
 func TestRunStartsNothingForAWorkspaceWithNothingLost(t *testing.T) {
 	w := crewWorkspace(t, filepath.Join(t.TempDir(), "ws"))
-	// Both stopped on purpose: no pane in either meta.
+	// Both stopped on purpose: neither meta names an agent.
 	if err := w.WriteMateMeta("shop", map[string]string{spawn.MetaHarness: "claude", spawn.MetaSessionID: sessionA}); err != nil {
 		t.Fatal(err)
 	}
@@ -175,12 +189,16 @@ func TestRunLeavesLiveAgentsAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, pane := range map[string]string{"mate-shop": "w1:p1", "crew-k1": "w1:p2", "crew-k4": "w1:p4"} {
+	host := matehosttest.Start(t, w.MateDir("shop"))
+	for name, pane := range map[string]string{"crew-k1": "w1:p2", "crew-k4": "w1:p4"} {
 		fake.PutAgent(runtime.AgentHandle{Session: session, Name: name, Tab: runtime.TabHandle{Session: session, PaneID: pane}}, runtime.AgentIdle)
 	}
 	res := Run(context.Background(), w, deps(t, rt, fake.Names), nil)
 	if !res.Idle() || len(rt.order) != 0 {
 		t.Fatalf("result = %+v calls = %v, want nothing touched when every agent is alive", res, rt.order)
+	}
+	if ops := host.Ops(); slices.Contains(ops, matehost.OpStop) || slices.Contains(ops, matehost.OpDeliver) {
+		t.Fatalf("the live Mate was sent %v", ops)
 	}
 }
 
@@ -196,8 +214,10 @@ func TestRunTakesTurnsOnTheRecoveryLock(t *testing.T) {
 	fake := runtime.NewFake()
 	fake.SessionNotRunning = true
 	rt := &herdrDown{Fake: fake}
+	d := deps(t, rt, fake.Names)
+	matehosttest.Play(t, w, &d, "shop")
 	done := make(chan Result, 1)
-	go func() { done <- Run(context.Background(), w, deps(t, rt, fake.Names), nil) }()
+	go func() { done <- Run(context.Background(), w, d, nil) }()
 	select {
 	case <-done:
 		t.Fatal("Run finished while another console held the recovery lock")
@@ -219,13 +239,15 @@ func TestTwoConsolesRestartEachAgentOnce(t *testing.T) {
 	fake := runtime.NewFake()
 	fake.SessionNotRunning = true
 	rt := &herdrDown{Fake: fake}
+	d := deps(t, rt, fake.Names)
+	hosts := matehosttest.Play(t, w, &d, "shop")
 	var wg sync.WaitGroup
 	results := make([]Result, 2)
 	for i := range results {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			results[i] = Run(context.Background(), w, deps(t, rt, fake.Names), nil)
+			results[i] = Run(context.Background(), w, d, nil)
 		}()
 	}
 	wg.Wait()
@@ -237,10 +259,69 @@ func TestTwoConsolesRestartEachAgentOnce(t *testing.T) {
 			starts++
 		}
 	}
-	if starts != 2 {
-		t.Fatalf("StartAgent calls = %d (%v), want 2: the Mate and k1 once each", starts, rt.order)
+	if starts != 1 || len(hosts.Launches()) != 1 {
+		t.Fatalf("StartAgent calls = %d (%v), hosts started %d; want the Mate and k1 once each", starts, rt.order, len(hosts.Launches()))
 	}
 	if len(results[0].Items)+len(results[1].Items) != 3+1 {
 		t.Fatalf("items = %d + %d, want the first pass's three and the second's k4 only", len(results[0].Items), len(results[1].Items))
+	}
+}
+
+// A Mate that an older mate ran in a pane: its pane died with the machine, so
+// it comes back in a host with its conversation; one whose agent still runs
+// there is left to it, and so is one nobody can tell of. Neither is started
+// a second time, and the row says what to do.
+func TestRunBringsBackAPaneMateOnlyWhenItsAgentIsGone(t *testing.T) {
+	for _, tc := range []struct{ name, want string }{
+		{"gone", ""},
+		{"still running", "kill 777"},
+		{"cannot be told", "--fresh"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := crewWorkspace(t, filepath.Join(matehosttest.Dir(t), "ws"))
+			old := map[string]string{
+				spawn.MetaHarness: "claude", spawn.MetaAgent: "mate-shop", spawn.MetaPane: "w1:p1",
+				spawn.MetaSession: "gone", spawn.MetaSessionID: sessionA,
+			}
+			if err := w.WriteMateMeta("shop", old); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(w.MateDir("shop"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			fake := runtime.NewFake()
+			d := deps(t, fake, fake.Names)
+			hosts := matehosttest.Play(t, w, &d, "shop")
+			switch tc.name {
+			case "gone":
+				d.Processes = matehosttest.Machine()
+			case "still running":
+				d.Processes = matehosttest.Machine(process.InDir{PID: 777, Name: "claude", Dir: w.MateDir("shop")})
+			default:
+				d.Processes = &process.FakeRunner{}
+			}
+
+			res := Run(context.Background(), w, d, nil)
+			if res.Err != nil || len(res.Items) != 1 || res.Items[0].Crew != "" {
+				t.Fatalf("result = %+v, want the Mate alone tried", res)
+			}
+			it := res.Items[0]
+			meta, err := w.ReadMateMeta("shop")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.want == "" {
+				if it.Err != nil || !it.Resumed || it.Warning == "" || len(hosts.Launches()) != 1 || meta[spawn.MetaSessionID] != sessionA {
+					t.Fatalf("item = %+v, meta = %v; want the Mate in a host on its session, and a word about its pane", it, meta)
+				}
+				return
+			}
+			if it.Err == nil || !strings.Contains(it.Err.Error(), tc.want) || len(hosts.Launches()) != 0 {
+				t.Fatalf("item = %+v after %d starts, want it refused with %q", it, len(hosts.Launches()), tc.want)
+			}
+			if !maps.Equal(meta, old) {
+				t.Fatalf("mate.meta = %v, want it as it was", meta)
+			}
+		})
 	}
 }

@@ -292,8 +292,8 @@ func TestTheTickRunsInTheEngineWithoutAHost(t *testing.T) {
 	}
 }
 
-// A chat to a Mate that is not running, or that runs in its pane, is
-// refused in the words the pages show on a disabled chat, and asks no host.
+// A chat to a Mate that is not running, or that an older mate left in a pane,
+// is refused in the words the pages show on a disabled chat, and asks no host.
 func TestTheChatRefusesAMateItCannotReach(t *testing.T) {
 	w := shopWorkspace(t)
 	h := newHeldActs()
@@ -310,10 +310,10 @@ func TestTheChatRefusesAMateItCannotReach(t *testing.T) {
 	if _, err := e.Act(context.Background(), say); err == nil || err.Error() != "the Mate is not running · start it first" {
 		t.Fatalf("say to a stopped Mate = %v", err)
 	}
-	if err := w.WriteMateMeta("shop", map[string]string{"harness": "claude", "agent": "mate-shop"}); err != nil {
+	if err := w.WriteMateMeta("shop", map[string]string{"harness": "claude", "agent": "mate-shop", "pane": "w1:p1"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.Act(context.Background(), say); err == nil || err.Error() != "this Mate is not headless · type in its pane" {
+	if _, err := e.Act(context.Background(), say); err == nil || err.Error() != "the Mate is not running · start it first" {
 		t.Fatalf("say to a pane Mate = %v", err)
 	}
 	if _, err := e.Act(context.Background(), coreapi.ActionRequest{Action: coreapi.ActionSay, Target: "nowhere", Input: "hi"}); err == nil {

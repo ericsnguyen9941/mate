@@ -130,7 +130,7 @@ func TestLiveMigrateThenSpawn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartMate after migrate: %v", err)
 	}
-	t.Logf("Mate %s is running in pane %s", mateRes.Agent, mateRes.Pane)
+	t.Logf("Mate %s is running %s", mateRes.Agent, mateRes.Place())
 	manual, err := os.ReadFile(filepath.Join(w.MateDir("shop"), "AGENTS.md"))
 	if err != nil {
 		t.Fatal(err)

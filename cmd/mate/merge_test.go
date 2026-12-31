@@ -94,8 +94,8 @@ func TestCmdMergePrintsOneLineAndFinishesTheCrew(t *testing.T) {
 }
 
 // TestCmdMergeReadsTheCallerFromThePaneEnvironment is the whole of how a
-// Mate is told apart from the captain: MATE_CALLER, which spawn injects
-// into the Mate's pane, and which no flag can override. A Mate merges only
+// Mate is told apart from the captain: MATE_CALLER, which spawn puts in the
+// Mate's environment, and which no flag can override. A Mate merges only
 // reviewed work (docs/mvp.md M19); the captain is never gated.
 func TestCmdMergeReadsTheCallerFromThePaneEnvironment(t *testing.T) {
 	t.Parallel()

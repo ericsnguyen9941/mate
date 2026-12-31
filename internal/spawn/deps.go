@@ -59,26 +59,26 @@ const (
 	// `budget.crew_tokens`, written only when one of them is set. The
 	// observer's budget check reads it before the project's block.
 	MetaBudget = store.MetaBudget
-	// MetaMode is ModeHeadless for a Mate that runs as a headless host
-	// (CON-78). Absent means the harness's TUI runs in the pane. A stop
-	// keeps it, so a restart comes back in the same mode unless the start
-	// or project.yaml's `mate.mode` names one (headlessMode).
+	// MetaMode is ModeHeadless for every Mate started now (CON-78). Absent
+	// or ModePane is what an older mate wrote for one it ran in a pane
+	// (store.MateInPane). A stop keeps it.
 	MetaMode = store.MetaMateMode
-	// MetaPID and MetaSocket are a headless Mate's host of its own
-	// (CON-225): its pid and the socket it answers on. Such a meta has no
-	// pane, tab or workspace; a stop drops both.
+	// MetaPID and MetaSocket are a Mate's host (CON-225): its pid and the
+	// socket it answers on. A Mate's meta has no pane, tab or workspace; a
+	// stop drops both.
 	MetaPID    = store.MetaMatePID
 	MetaSocket = store.MetaMateSocket
 )
 
-// Mate modes (StartRequest.Mode, MetaMode).
+// What MetaMode and project.yaml's `mate.mode` can say. A Mate runs headless
+// only; ModePane is still read, and answered with one line (paneModeNote).
 const (
 	ModePane     = "pane"
 	ModeHeadless = store.MateModeHeadless
 )
 
-// AgentNamePrefix is the first half of a Mate's live Herdr agent name; the
-// project name is the second, so a Mate is `mate-<project>`.
+// AgentNamePrefix is the first half of a Mate's agent name; the project name
+// is the second, so a Mate is `mate-<project>`.
 const AgentNamePrefix = "mate"
 
 // cleanupTimeout bounds a compensation that runs after its caller's context
@@ -93,9 +93,6 @@ const cleanupTimeout = 30 * time.Second
 func cleanupContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 }
-
-// MateTabLabel is the Herdr tab label of the Mate pane.
-const MateTabLabel = "mate"
 
 // Defaults for the timeouts a start depends on. They are generous because
 // the cost of being wrong is asymmetric: a slow harness that is still
@@ -118,25 +115,19 @@ const (
 // Deps are the collaborators a start or stop needs. The zero value is not
 // usable: Runtime and Harnesses are required. Everything else has a default.
 type Deps struct {
-	// Runtime is the Herdr adapter. Tests pass runtime.NewFake().
+	// Runtime is the Herdr adapter that Crews in a pane run through. Tests
+	// pass runtime.NewFake(). A Mate needs none.
 	Runtime runtime.Adapter
-	// DefaultMode is the Mate's mode when neither the start, project.yaml
-	// nor the last run names one. LiveDeps sets ModeHeadless (2026-10-15);
-	// empty is ModePane.
-	DefaultMode string
-	// MateNeedsHeadless refuses a Mate on a harness without headless turns
-	// (harness.HeadlessTurns), pane mode included: a Mate runs only on such
-	// a harness (CON-236, the captain's call of 2026-11-06). LiveDeps sets
-	// it; false lets a test start a Mate on any harness the other rules
-	// take.
-	MateNeedsHeadless bool
-	// HostStopWait bounds how long a stop lets a headless Mate finish its
-	// turn; zero means HostStopWait.
+	// HostStopWait bounds how long a stop lets a Mate finish its turn; zero
+	// means HostStopWait.
 	HostStopWait time.Duration
-	// Hosts starts and signals a headless Mate's host, a process of its
-	// own outside Herdr (CON-225), and starts a direct crew's. Nil means
-	// ExecHosts.
+	// Hosts starts and signals a Mate's host, a process of its own
+	// (CON-225), and starts a direct crew's. Nil means ExecHosts.
 	Hosts HostProcesses
+	// Processes runs lsof, which says whether the agent of a Mate that an
+	// older mate ran in a pane still runs (paneAgent). Nil means the real
+	// one.
+	Processes process.Runner
 	// Harnesses are the harnesses a start may launch and a stop may meet.
 	// The zero Registry holds none, so every start is refused; cmd/mate
 	// passes catalog.Default().
@@ -217,7 +208,7 @@ func LiveDeps(harnesses harness.Registry, opts ...LiveOption) Deps {
 	rt := herdr.NewHerdr(process.ExecRunner{})
 	rt.Binary = o.herdrBinary
 	rt.Names = names
-	return Deps{Runtime: rt, Harnesses: harnesses, Names: names, DefaultMode: ModeHeadless, MateNeedsHeadless: true, Cleaner: teardown.Live()}
+	return Deps{Runtime: rt, Harnesses: harnesses, Names: names, Cleaner: teardown.Live()}
 }
 
 // Cleaner is what a crew stop asks to tear a worktree's resources down.

@@ -579,9 +579,7 @@ func (h *Host) stateLocked() State {
 
 // Reload makes every turn from now on run l: a fresh session for the same
 // Mate, in the host already running (context refresh, CON-133), so every
-// REPL connected to it stays connected; stopping and starting it once
-// closed the Mate's pane and every `herdr agent attach` on it. It is
-// refused while a turn runs or
+// REPL connected to it stays connected. It is refused while a turn runs or
 // waits, a captain message held for its undo included, so no turn is
 // split across two sessions and nothing writes the old transcript once it
 // returns.

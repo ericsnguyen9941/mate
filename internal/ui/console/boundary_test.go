@@ -32,8 +32,8 @@ var forbiddenImports = []string{
 	"github.com/nguyenngocanh94/mate/internal/box",
 	"github.com/nguyenngocanh94/mate/internal/send",
 	"github.com/nguyenngocanh94/mate/internal/spawn",
-	// internal/watch observes crews over Herdr and internal/autopilot types
-	// into the Mate's pane. The Console draws what both produce - the health
+	// internal/watch observes crews over Herdr and internal/autopilot sends
+	// digests to the Mate. The Console draws what both produce - the health
 	// column, the MODE cell's daemon indicator, the daemon's refusal on the
 	// message line - and sees all of it as query DTOs that cmd/mate merges
 	// into the snapshot (mvp.md tasks 18 and 19).

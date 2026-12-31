@@ -83,7 +83,7 @@ func (e *Engine) crewDiff(ctx context.Context, req coreapi.ActionRequest) (strin
 // (mvp.md task 22). The caller is CallerUser and is passed as a literal,
 // never read from the environment: a UI is the captain's own, and a core
 // that inherited MATE_CALLER=mate - which it does whenever the captain
-// starts it from inside a Mate's pane - would otherwise refuse the
+// starts it from inside a Mate's turn - would otherwise refuse the
 // captain's own keystroke for want of a review.
 //
 // The line it returns is the command's own one line, so a UI and `mate

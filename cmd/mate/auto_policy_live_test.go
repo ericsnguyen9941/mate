@@ -21,7 +21,7 @@ import (
 )
 
 // TestLiveAutoPolicyMateAnswersADigest is the mvp.md task 20 acceptance
-// scenario: not that a digest reaches the Mate's pane (task 19's
+// scenario: not that a digest reaches the Mate (task 19's
 // TestLiveAutoDigestReachesTheMate already proves that), but that a real
 // Mate, taught the policy in AGENTS.md section 10, acts on a digest the way
 // the manual says to.
@@ -47,7 +47,7 @@ func TestLiveAutoPolicyMateAnswersADigest(t *testing.T) {
 	requireConsoleLive(t)
 	session, configHome := consoleLiveLab(t)
 
-	root := t.TempDir()
+	root := liveWorkspaceRoot(t)
 	w, err := store.Init(root, workspaceDefaults())
 	if err != nil {
 		t.Fatalf("store.Init: %v", err)
@@ -102,7 +102,7 @@ func TestLiveAutoPolicyMateAnswersADigest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartMate: %v", err)
 	}
-	t.Logf("Mate %s is running on %s in pane %s", mateRes.Agent, mateRes.Harness, mateRes.Pane)
+	t.Logf("Mate %s is running on %s %s", mateRes.Agent, mateRes.Harness, mateRes.Place())
 	if err := w.SetMode("shop", true); err != nil {
 		t.Fatalf("SetAuto: %v", err)
 	}
@@ -155,8 +155,8 @@ func TestLiveAutoPolicyMateAnswersADigest(t *testing.T) {
 
 	// 4. The Mate reads the status file itself and answers the crew - not
 	// the test, not the console. Source: mate is written because the
-	// Mate's own pane carries MATE_AGENT_ROLE=mate (internal/spawn), so
-	// only `mate send` run from inside that pane produces it.
+	// Mate's turns carry MATE_AGENT_ROLE=mate (internal/spawn), so only
+	// `mate send` run in one of them produces it.
 	mate := waitForSent(t, ctx, w, "shop", 180*time.Second, func(e store.SentEntry) bool {
 		return e.Source == store.SourceMate && e.Target == store.CrewTarget("k3")
 	})

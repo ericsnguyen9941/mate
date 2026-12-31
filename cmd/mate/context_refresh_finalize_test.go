@@ -2,35 +2,34 @@ package main
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/nguyenngocanh94/mate/internal/runtime"
+	"github.com/nguyenngocanh94/mate/internal/matehost"
+	"github.com/nguyenngocanh94/mate/internal/matehost/matehosttest"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
 // A refresh marks the old session's archive finalized - which makes the
 // timeline flush its last message group with ParseTranscriptFinal - only
-// after StopMate positively confirmed the agent gone. Herdr reporting the
-// session not running is not that confirmation: the agent is still present
-// in these fakes, and nothing proved the harness stopped writing.
-func TestContextRefreshFinalizesOnlyAfterAConfirmedStop(t *testing.T) {
+// after the old session positively ended: its host changed session, or
+// StopMate confirmed the host gone. A host that outlives its stop is not that
+// confirmation: nothing proved the harness stopped writing.
+func TestContextRefreshFinalizesOnlyOnceTheOldSessionEnded(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name string
-		// lose is what happens to Herdr after the checkpoint is written
-		// and before refresh stops the Mate.
-		lose          func(rt *runtime.Fake)
-		wantRefreshed bool
+		// lose is what happens to the host after the checkpoint is written
+		// and before the refresh changes the session.
+		lose          func(*matehosttest.Host)
 		wantFinalized bool
 	}{
-		{name: "confirmed stop", lose: func(*runtime.Fake) {}, wantRefreshed: true, wantFinalized: true},
-		{name: "session not running", lose: func(rt *runtime.Fake) { rt.SessionNotRunning = true }, wantRefreshed: true},
-		{name: "herdr unreachable", lose: func(rt *runtime.Fake) { rt.SessionLookupErr = errors.New("herdr: connection refused") }},
+		{name: "the host changes session", lose: func(*matehosttest.Host) {}, wantFinalized: true},
+		{name: "a host too old to change session is stopped", lose: (*matehosttest.Host).NoReload, wantFinalized: true},
+		{name: "the host outlives its stop", lose: func(h *matehosttest.Host) { h.NoReload(); h.Stay() }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w, deps := consoleFixture(t, "shop")
@@ -55,12 +54,7 @@ func TestContextRefreshFinalizesOnlyAfterAConfirmedStop(t *testing.T) {
 				t.Fatal(err)
 			}
 			deps.NewSessionID = func() string { return "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" }
-			rt := deps.Runtime.(*runtime.Fake)
-			handle, _, err := spawn.MateHandle(ctx, w, deps, "shop")
-			if err != nil {
-				t.Fatal(err)
-			}
-			rt.SetReadOutput(handle, claudeEmptyScreen)
+			host := playedMate(deps)
 			finished := false
 			deps.Sleep = func(context.Context, time.Duration) error {
 				if finished {
@@ -79,21 +73,21 @@ func TestContextRefreshFinalizesOnlyAfterAConfirmedStop(t *testing.T) {
 							return err
 						}
 						_ = w.AppendSent("shop", store.SentEntry{Source: store.SourceMate, Target: store.SourceUser, Text: "stowed"})
-						tc.lose(rt)
+						tc.lose(host)
 					}
 				}
 				return nil
 			}
 
 			changed, err := contextRefresh(ctx, w, deps, "shop", false)
-			if tc.wantRefreshed && (err != nil || !changed) {
+			if tc.wantFinalized && (err != nil || !changed) {
 				t.Fatalf("refresh: changed=%v err=%v", changed, err)
 			}
-			if !tc.wantRefreshed && (err == nil || changed) {
+			if !tc.wantFinalized && (err == nil || changed) {
 				t.Fatalf("refresh accepted although the stop failed: changed=%v err=%v", changed, err)
 			}
-			if _, err := rt.InspectAgent(ctx, handle); !tc.wantFinalized && err != nil {
-				t.Fatalf("the scenario needs the old agent still present: %v", err)
+			if _, err := matehost.Dial(w.MateDir("shop")).State(ctx); !tc.wantFinalized && err != nil {
+				t.Fatalf("the scenario needs the old host still running: %v", err)
 			}
 
 			archives, err := w.MateSessionArchives("shop")
