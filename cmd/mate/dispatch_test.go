@@ -112,7 +112,7 @@ func TestTableKeepsEveryCommandAndItsHandler(t *testing.T) {
 		"work": cmdWork, "peek": cmdPeek, "state": cmdState, "review": cmdReview,
 		"report": cmdReport, "diff": cmdDiff, "gc": cmdGC, "merge": cl.cmdMerge,
 		"land": cl.cmdLand, "backlog": cmdBacklog, "pr": cl.cmdPR, "events": cmdEvents,
-		"reindex": cmdReindex, "usage": cmdUsage, "dashboard": cmdDashboard,
+		"reindex": cmdReindex, "usage": cmdUsage, "dashboard": cmdDashboard, "app": cmdApp,
 		"console": cmdConsoleLaunch, "core": cmdCore, "pane": cmdPane, "migrate": cl.cmdMigrate,
 		"plugin": cl.cmdPlugin, "__print-env": cmdPrintEnv,
 	}

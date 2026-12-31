@@ -131,6 +131,7 @@ var layers = map[string]layer{
 	"internal/wake":            service,
 	"internal/recall":          service,
 	"internal/dashboard":       service,
+	"internal/webapp":          service,
 	"internal/usage":           service,
 	"internal/usage/why":       service,
 	"internal/core":            service,

@@ -84,6 +84,7 @@ func (c cli) commands() []command {
 		{names: []string{"usage"}, summary: "the token ledger per task or per crew", run: cmdUsage},
 		{names: []string{"gc"}, summary: "list processes left in closed tasks' worktrees, or end them", run: cmdGC},
 		{names: []string{"dashboard"}, summary: "the workspace timeline in a browser", run: cmdDashboard},
+		{names: []string{"app"}, summary: "a trial of the app page, over the running core", run: cmdApp},
 		{names: []string{"console"}, summary: "open the console and lay out its columns", run: cmdConsoleLaunch},
 		{names: []string{"core"}, summary: "the workspace's engine: run, start, stop, restart, status, stats", run: cmdCore},
 		{names: []string{"migrate"}, summary: "move a workspace onto layout 2", run: c.cmdMigrate},
