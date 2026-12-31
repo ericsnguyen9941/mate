@@ -80,10 +80,12 @@ while IFS= read -r line; do
   if [ -z "$working" ] && [ -z "$again" ]; then
     echo '{"type":"system","subtype":"init","session_id":"'"$session"'","model":"stand-in"}'
   fi
+  if [ -z "$again" ]; then # before the echo: who reads it may look at once
+    : >"$home/$session.$id"
+    printf '%%s\n' "$text" >>"$home/told"
+  fi
   echo '{"type":"user","uuid":"'"$id"'","isReplay":true,"message":{"role":"user","content":"x"}}'
   if [ -n "$again" ]; then continue; fi
-  : >"$home/$session.$id"
-  printf '%%s\n' "$text" >>"$home/told"
   if [ -n "$working" ]; then continue; fi
   case "$text" in
   work*) working=1 ;;

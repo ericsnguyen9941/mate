@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -40,7 +41,12 @@ func TestConsoleLauncherPreservesArgumentsAndReleasesBackgroundPipes(t *testing.
 	t.Parallel()
 	bin := filepath.Join(t.TempDir(), "editor launcher")
 	script := "#!/bin/sh\nprintf '%s\\n' \"$@\"\nsleep 2 &\n"
-	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+	// A test forking right now would hold the file open for writing, and
+	// Linux runs no such file.
+	syscall.ForkLock.RLock()
+	err := os.WriteFile(bin, []byte(script), 0o755)
+	syscall.ForkLock.RUnlock()
+	if err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
