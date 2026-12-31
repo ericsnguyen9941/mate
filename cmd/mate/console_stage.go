@@ -351,7 +351,7 @@ func stageRef(ws *store.Workspace, target console.StageTarget) (runtime.AgentSes
 		meta, err = ws.ReadCrewMeta(target.ProjectID, target.ID)
 		stopped = errCrewStopped(target.ProjectID, target.ID)
 		if on := meta[store.MetaNode]; on != "" && err == nil {
-			stopped = errCrewOnNode(ws, target.ProjectID, target.ID, on)
+			stopped = errCrewOnNode(target.ProjectID, target.ID, on)
 		}
 		if err == nil && store.CrewDirect(meta) && store.CrewRecorded(meta) {
 			stopped = errCrewNoPane(target.ProjectID, target.ID)

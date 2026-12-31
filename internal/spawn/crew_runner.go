@@ -8,6 +8,7 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/crewhost"
 	"github.com/nguyenngocanh94/mate/internal/harness"
+	"github.com/nguyenngocanh94/mate/internal/observability"
 	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
@@ -113,11 +114,27 @@ func (h thisMachine) runner(meta map[string]string) crewRunner {
 	return herdrRunner{w: h.w, deps: h.deps}
 }
 
+// checkNodeHarness refuses, for a crew on a node, a harness that cannot run
+// without a terminal: a crew there gets none.
+func checkNodeHarness(kind harness.Kind, profile harness.Profile) error {
+	direct := profile.Capabilities().Direct
+	if direct.Verified() {
+		return nil
+	}
+	return observability.NewError(observability.CodeUsage, fmt.Sprintf(
+		"a crew on a node runs without a terminal, which the %s harness cannot (%s)", kind, direct.Reason))
+}
+
 // newRunner is what will run launch, the agent of plan, or a refusal made
 // before anything is touched: a relaunch asks it while the old agent still
 // lives. A crew that cannot have the runner it is to have (plan.runner) gets
-// a Herdr pane, and note says why.
+// a Herdr pane, and note says why; one on a node is refused.
 func (h thisMachine) newRunner(plan crewPlan, launch harness.LaunchSpec) (runner crewRunner, note string, err error) {
+	if h.w.NodeOf() != "" {
+		if err := checkNodeHarness(plan.kind, plan.profile); err != nil {
+			return nil, "", err
+		}
+	}
 	switch plan.runner {
 	case "", store.CrewRunnerHerdr:
 	case store.CrewRunnerDirect:

@@ -101,12 +101,12 @@ _Avoid_: dùng "TUI" cho console hay REPL của mate
 _Trong code_: `store.TUIHolder` (`.mate/tui.lock`); `query.TUIStatus`; `matehost.RunTUI`; `coreapi.ErrTUI`
 
 **Crew runner**:
-Nơi agent của một Crew chạy: `herdr`, mặc định, là TUI của harness trong một pane Herdr; `direct` là một Crew host, không có terminal. Đặt cho cả workspace bằng `mate crew runner [herdr|direct]`; Project nào cần khác thì `mate project crew-runner <project> [herdr|direct|workspace]` (`workspace` là bỏ khoá riêng). Chỉ áp cho Crew spawn sau đó; mỗi Crew giữ kiểu của nó tới khi đóng. Harness chưa chạy được direct, và Crew trên node, vẫn chạy trong pane.
+Nơi agent của một Crew chạy: `herdr`, mặc định, là TUI của harness trong một pane Herdr; `direct` là một Crew host, không có terminal. Đặt cho cả workspace bằng `mate crew runner [herdr|direct]`; Project nào cần khác thì `mate project crew-runner <project> [herdr|direct|workspace]` (`workspace` là bỏ khoá riêng). Chỉ áp cho Crew spawn sau đó; mỗi Crew giữ kiểu của nó tới khi đóng. Harness chưa chạy được direct vẫn chạy trong pane. Crew trên node luôn là `direct`, không theo khoá nào.
 _Avoid_: gọi Crew direct là headless (chữ đó chỉ kiểu chạy của Mate)
 _Trong code_: `store.CrewRunnerHerdr`, `store.CrewRunnerDirect`; `runner=direct` trong meta của Crew (`store.CrewDirect`), không có key là Herdr
 
 **Crew host**:
-Process nền riêng của một Crew direct (`mate crew host`): giữ stdin và stdout của agent, nhận dòng gửi cho Crew kể cả khi agent đang bận, và trả lời trên `host.sock` trong thư mục của Crew. Sống qua lúc core hay console tắt; agent kết thúc thì host kết thúc. Khác host của Mate headless.
+Process nền riêng của một Crew direct (`mate crew host`), chạy trên máy giữ worktree của Crew: giữ stdin và stdout của agent, nhận dòng gửi cho Crew kể cả khi agent đang bận, và trả lời trên `host.sock` trong thư mục của Crew. Sống qua lúc core hay console tắt; agent kết thúc thì host kết thúc. Khác host của Mate headless.
 _Trong code_: `internal/crewhost`; `hostRunner` (`internal/spawn/crew_direct.go`)
 
 **Hub**:
@@ -114,7 +114,7 @@ Máy giữ workspace chính của một cụm: Mate, core, review và merge đ�
 _Trong code_: `store.WorkspaceConfig.Cluster`; `internal/node`
 
 **Node**:
-Máy khác chạy Crew hộ hub, bằng một workspace và một core riêng, không có Mate. Hub giữ bản sao hồ sơ và nhánh của từng Crew trên node.
+Máy khác chạy Crew hộ hub, bằng một workspace và một core riêng, không có Mate. Crew ở đó luôn chạy trong Crew host và do core của node trông; hub chỉ giữ bản sao hồ sơ và nhánh của từng Crew.
 _Avoid_: remote, worker
 _Trong code_: `store.NodeConfig`; `node=` trong meta của Crew (`store.MetaNode`); lệnh `mate node`
 

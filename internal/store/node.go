@@ -17,8 +17,8 @@ import (
 // `.mate/`, so whatever reads a Crew reads local files, wherever it runs.
 
 // MetaNode is the crew `.meta` key naming the node a Crew runs on. Absent is
-// this machine. Such a meta names no agent, pane or worktree: they are the
-// node's, and here they would be read as this machine's.
+// this machine. Such a meta names no agent, host, pane or worktree: they are
+// the node's, and here they would be read as this machine's.
 const MetaNode = "node"
 
 // MetaHubReviewed is the crew `.meta` key, on a node, of the commit the

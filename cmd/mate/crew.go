@@ -158,7 +158,7 @@ func (c cli) cmdCrewSpawn(args []string, stdin io.Reader, stdout, stderr io.Writ
 func writeCrewSpawnReport(stdout, stderr io.Writer, w *store.Workspace, res spawn.CrewResult) {
 	if res.StaleMeta {
 		who := "Herdr no longer knew"
-		if res.PID != "" {
+		if res.Pane == "" {
 			who = "that no longer runs"
 		}
 		fmt.Fprintf(stderr, "note: crew %s had a recorded agent %s; the stale record was replaced\n", res.Crew, who)
@@ -171,7 +171,7 @@ func writeCrewSpawnReport(stdout, stderr io.Writer, w *store.Workspace, res spaw
 		fmt.Fprintf(stderr, "note: answered the %s directory-trust dialog for %s\n", res.Harness, res.Worktree)
 	}
 	if res.DeliveryWarning != "" {
-		writeDeliveryWarning(stderr, res.DeliveryWarning, res.PaneTail, res.PID)
+		writeDeliveryWarning(stderr, res.DeliveryWarning, res.PaneTail, res.Pane)
 	}
 	if res.EffortOmitted {
 		fmt.Fprintf(stderr, "note: %s does not take effort %s; it was recorded and left out of the launch\n", res.Harness, res.Effort)
@@ -179,9 +179,9 @@ func writeCrewSpawnReport(stdout, stderr io.Writer, w *store.Workspace, res spaw
 	if res.Note != "" {
 		fmt.Fprintf(stderr, "warning: %s\n", res.Note)
 	}
-	where := fmt.Sprintf("agent %s %s", res.Agent, res.Place())
-	if res.Node != "" {
-		where = "on node " + res.Node
+	where := res.Place()
+	if res.Node == "" {
+		where = "agent " + res.Agent + " " + where
 	}
 	fmt.Fprintf(stdout, "spawned %s/%s: %s (harness %s%s%s, repo %s, branch %s%s, worktree %s)\n",
 		res.Project, res.Crew, where, res.Harness, profileNote(res), budgetNote(res.Budget), res.Repo, res.Branch, deliveryNote(res.Delivery), res.Worktree)
@@ -201,11 +201,11 @@ func writeRunnerNotes(w io.Writer, note string, omitted []string) {
 }
 
 // writeDeliveryWarning prints a brief nobody saw the agent take, with the
-// end of its pane, or of what its host (pid) left.
-func writeDeliveryWarning(w io.Writer, warning, tail, pid string) {
-	from := "last pane lines"
-	if pid != "" {
-		from = "last lines"
+// end of its pane, or for a crew without one, of what its host left.
+func writeDeliveryWarning(w io.Writer, warning, tail, pane string) {
+	from := "last lines"
+	if pane != "" {
+		from = "last pane lines"
 	}
 	fmt.Fprintf(w, "warning: %s\n%s:\n%s\n", warning, from, tail)
 }
@@ -393,7 +393,10 @@ func writeCrewRelaunchReport(stdout io.Writer, res spawn.RelaunchResult) {
 	fmt.Fprintf(stdout, "relaunched %s/%s: agent %s %s (harness %s%s, repo %s, branch %s, worktree %s; %s)\n",
 		res.Project, res.Crew, res.Agent, res.Place(), res.Harness, relaunchProfileNote(res), res.Repo, res.Branch, res.Worktree, old)
 	if res.DeliveryWarning != "" {
-		writeDeliveryWarning(stdout, res.DeliveryWarning, res.PaneTail, res.PID)
+		writeDeliveryWarning(stdout, res.DeliveryWarning, res.PaneTail, res.Pane)
+	}
+	if res.Note != "" {
+		fmt.Fprintf(stdout, "warning: %s\n", res.Note)
 	}
 	writeRunnerNotes(stdout, res.RunnerNote, res.Omitted)
 	fmt.Fprintf(stdout, "brief %s\n", res.BriefPath)

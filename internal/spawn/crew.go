@@ -223,9 +223,10 @@ type CrewResult struct {
 	// longer had its agent, so this spawn replaced it.
 	StaleMeta bool
 	// Node is the machine the crew runs on, empty for this one. Worktree
-	// is then the node's path, and Agent, Session, Tab and Pane are empty.
+	// is then the node's path, and Agent, Session, Tab, Pane and PID are
+	// empty.
 	Node string
-	// Note is a problem on the node that did not stop the spawn.
+	// Note is a problem on the node that did not stop the start.
 	Note string
 	// TrustDialog is true when the startup settle answered a directory-trust
 	// dialog. v1 expected this to stay false for a crew, because it measured
@@ -317,6 +318,11 @@ func SpawnCrew(ctx context.Context, w *store.Workspace, deps Deps, req SpawnCrew
 	if err != nil {
 		return CrewResult{}, err
 	}
+	if req.Node != "" || w.NodeOf() != "" {
+		if err := checkNodeHarness(harnessKind, profile); err != nil {
+			return CrewResult{}, observability.WrapError(observability.CodeUsage, "crew spawn refused, nothing was created", err)
+		}
+	}
 
 	// 1. The recorded crew, re-checked against Herdr, and the brief. Both
 	// are refusals: nothing has been created yet.
@@ -383,7 +389,7 @@ func SpawnCrew(ctx context.Context, w *store.Workspace, deps Deps, req SpawnCrew
 		budget:           spawnBudget(req, cfg),
 		rotationSlot:     req.RotationSlot,
 		hubSpawn:         req.HubSpawn,
-		runner:           spawnRunner(w, req, cfg),
+		runner:           spawnRunner(w, cfg),
 	})
 	if err != nil {
 		return CrewResult{}, err
@@ -525,7 +531,8 @@ type crewPlan struct {
 	// hubSpawn is SpawnCrewRequest.HubSpawn, empty off a node.
 	hubSpawn string
 	// runner is where the agent is to run (store.Workspace.CrewRunnerFor):
-	// the settings' word for a spawn, the crew's own meta for a relaunch.
+	// the settings' word for a spawn, the crew's own meta for a relaunch, and
+	// always a host on a node.
 	runner string
 }
 
@@ -545,11 +552,10 @@ func spawnBudget(req SpawnCrewRequest, cfg store.ProjectConfig) int64 {
 }
 
 // spawnRunner is the runner the project, or else the workspace, asks for a
-// new crew. A node's crew runs in a pane there, whatever the node's own files
-// say: nothing carries a host's answers back to the hub.
-func spawnRunner(w *store.Workspace, req SpawnCrewRequest, cfg store.ProjectConfig) string {
-	if req.HubSpawn != "" {
-		return ""
+// new crew. On a node it is a host, whatever the settings say.
+func spawnRunner(w *store.Workspace, cfg store.ProjectConfig) string {
+	if w.NodeOf() != "" {
+		return store.CrewRunnerDirect
 	}
 	return w.CrewRunnerFor(cfg)
 }

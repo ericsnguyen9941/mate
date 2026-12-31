@@ -221,13 +221,13 @@ func lost(ws *store.Workspace, live query.Liveness) []Item {
 }
 
 // needsHerdr reports whether restarting todo needs the Herdr server: an
-// agent that does not run in a host of its own.
+// agent that will not run in a host of its own.
 func needsHerdr(ws *store.Workspace, todo []Item) bool {
 	for _, it := range todo {
 		read, hosted := ws.ReadMateMeta, store.MateHostDetached
 		if it.Crew != "" {
 			read = func(project string) (map[string]string, error) { return ws.ReadCrewMeta(project, it.Crew) }
-			hosted = store.CrewDirect
+			hosted = func(meta map[string]string) bool { return store.CrewDirect(meta) || ws.NodeOf() != "" }
 		}
 		if meta, err := read(it.Project); err != nil || !hosted(meta) {
 			return true
