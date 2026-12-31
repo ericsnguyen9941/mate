@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nguyenngocanh94/mate/internal/box"
 	"github.com/nguyenngocanh94/mate/internal/matehost"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
@@ -32,6 +33,10 @@ func memoWorkspace(t *testing.T) *store.Workspace {
 	}
 	return ws
 }
+
+// settle waits until every file written so far has settled (box.Settled), so
+// the next load keeps what it reads.
+func settle() { time.Sleep(box.SettleTime + 5*time.Millisecond) }
 
 // snapshotJSON is the snapshot as the core serves it, without its clock.
 func snapshotJSON(t *testing.T, ws *store.Workspace) []byte {
@@ -155,12 +160,96 @@ func TestMemoizedLoadIsTheColdLoad(t *testing.T) {
 		if err := step.change(); err != nil {
 			t.Fatalf("%s: %v", step.name, err)
 		}
-		// Twice: the first load after a change reads what moved, the
-		// second finds nothing moved.
-		for i := 0; i < 2; i++ {
+		// Three times: the first load after a change reads what moved, the
+		// second reads it once more now that it has settled, the third
+		// finds nothing moved.
+		for i := 0; i < 3; i++ {
+			if i == 1 {
+				settle()
+			}
 			if got, want := snapshotJSON(t, ws), coldJSON(t, ws); !bytes.Equal(got, want) {
 				t.Fatalf("%s, load %d: the memoized snapshot\n%s\nis not the cold one\n%s", step.name, i+1, got, want)
 			}
+		}
+	}
+}
+
+// swapText replaces old by new, as long, in the file.
+func swapText(path, old, new string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, bytes.Replace(data, []byte(old), []byte(new), 1), 0o644)
+}
+
+// Two changes within one tick of a coarse clock (Linux before 6.13) leave a
+// file, or the crews directory, at the same size and mtime. A load between
+// them must not hide the second from the next one. The tick is made here by
+// setting the mtime, a minute ahead so that it has not settled however slow
+// the machine is; every other file has, so its memo is held.
+func TestLoadSeesASecondChangeInTheSameTick(t *testing.T) {
+	ws := memoWorkspace(t)
+	at := time.Date(2026, 11, 12, 9, 0, 0, 0, time.UTC)
+	mateDir := ws.MateDir("shop")
+	if err := os.MkdirAll(mateDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	news, work := matehost.NewsPath(mateDir), matehost.WorkPath(mateDir)
+	status := ws.CrewStatus("shop", "k2")
+	_, newsErr := matehost.OpenNews(news, matehost.News{Title: "one"}, at)
+	_, workErr := matehost.AddWork(work, matehost.WorkAssigned, "Epic 1", "", at)
+	for _, err := range []error{
+		ws.WriteMateMeta("shop", map[string]string{"harness": "claude", "agent": "mate-shop", "pane": "p1"}),
+		ws.WriteCrewMeta("shop", "k2", map[string]string{"harness": "codex", "agent": "crew-k2", "pane": "p-k2", "state": "spawned"}),
+		ws.AppendStatus("shop", "k2", "needs-decision: A or B?"),
+		ws.UpdateOutbox("shop", at, func([]store.OutboxItem) ([]store.OutboxItem, bool, error) {
+			return []store.OutboxItem{{ID: 1, At: at, Source: store.OutboxSourceAssign, Key: "crews/k2.status@0", Text: "resolve", State: store.OutboxQueued}}, true, nil
+		}),
+		ws.WriteAutoCursor("shop", map[string]int64{status: 0}),
+		newsErr, workErr,
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	settle()
+	for _, step := range []struct {
+		name, path string
+		change     func() error
+	}{
+		{"the outbox", ws.OutboxFile("shop"), func() error { return swapText(ws.OutboxFile("shop"), "k2.status@0", "k2.status@9") }},
+		{"the auto cursor", ws.AutoCursorFile("shop"), func() error { return ws.WriteAutoCursor("shop", map[string]int64{status[:len(status)-1] + "x": 0}) }},
+		{"the news", news, func() error { return swapText(news, "one", "two") }},
+		{"the work board", work, func() error { return swapText(work, "Epic 1", "Epic 2") }},
+		{"the crews directory", ws.CrewsDir("shop"), func() error { return os.Rename(ws.CrewMeta("shop", "k2"), ws.CrewMeta("shop", "k3")) }},
+	} {
+		tick := time.Now().Add(time.Minute)
+		pin := func() int64 {
+			t.Helper()
+			if err := os.Chtimes(step.path, tick, tick); err != nil {
+				t.Fatal(err)
+			}
+			fi, err := os.Stat(step.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return fi.Size()
+		}
+		size := pin()
+		before := snapshotJSON(t, ws)
+		if err := step.change(); err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		if now := pin(); now != size {
+			t.Fatalf("%s: the change moved the size from %d to %d, so it shows nothing", step.name, size, now)
+		}
+		after, want := snapshotJSON(t, ws), coldJSON(t, ws)
+		if bytes.Equal(before, want) {
+			t.Fatalf("%s: the change does not show in a snapshot", step.name)
+		}
+		if !bytes.Equal(after, want) {
+			t.Errorf("%s: the snapshot after a second change in the tick\n%s\nis not the cold one\n%s", step.name, after, want)
 		}
 	}
 }
@@ -187,6 +276,7 @@ func TestLoadDoesNotReparseAnUnmovedOutbox(t *testing.T) {
 		return LoadBox(ws, "shop").Value.Inbox[0].Assigned.State
 	}
 	write(store.OutboxQueued)
+	settle()
 	if got := assigned(); got != BoxAssignQueued {
 		t.Fatalf("assign = %q, want queued", got)
 	}
@@ -232,6 +322,7 @@ func TestLoadDoesNotReparseUnmovedNewsOrWork(t *testing.T) {
 		m := snap.Projects[0].Mate
 		return len(m.News.Value), len(m.Work.Value)
 	}
+	settle()
 	if n, w := counts(); n != 1 || w != 1 {
 		t.Fatalf("news %d, work %d; want 1 and 1", n, w)
 	}

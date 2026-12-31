@@ -26,6 +26,10 @@ func mustLoad(t *testing.T, w *store.Workspace) box.View {
 	return v
 }
 
+// settle waits until every file written so far has Settled, so the next Load
+// keeps what it reads.
+func settle() { time.Sleep(box.SettleTime + 5*time.Millisecond) }
+
 // CON-259: a Load reads only the files that moved since the last one. The
 // unmoved files are made unreadable, size and mtime kept, so a Load that
 // reads them fails or loses their lines and one that trusts the memo does
@@ -43,6 +47,7 @@ func TestLoadDoesNotReadAFileThatHasNotMoved(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	settle()
 	first := mustLoad(t, w)
 
 	paths := []string{w.CrewStatus("shop", "k3"), w.CrewMeta("shop", "k3"), w.SentLog("shop")}

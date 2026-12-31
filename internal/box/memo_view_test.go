@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -53,8 +54,8 @@ func memoLoad(t *testing.T, w *store.Workspace) View {
 }
 
 // CON-271: a Load none of whose files moved returns the View the last one
-// built (the same Generation); after each kind of change the View is the
-// one a Load reading every file builds.
+// built (the same Generation), once the files have Settled; after each kind
+// of change the View is the one a Load reading every file builds.
 func TestLoadKeepsTheViewUntilAFileMoves(t *testing.T) {
 	w := memoFixture(t)
 	at := time.Date(2026, 11, 12, 9, 0, 0, 0, time.UTC)
@@ -98,14 +99,20 @@ func TestLoadKeepsTheViewUntilAFileMoves(t *testing.T) {
 		if first.Generation() == 0 || first.Generation() == last {
 			t.Fatalf("%s: generation %d after a change (last %d), want a new one", step.name, first.Generation(), last)
 		}
-		last = first.Generation()
-		second := memoLoad(t, w)
-		if second.Generation() != first.Generation() {
-			t.Fatalf("%s: nothing moved, yet the View was built again (generation %d, then %d)", step.name, first.Generation(), second.Generation())
+		first.gen = 0
+		if want := coldLoad(t, w); !reflect.DeepEqual(first, want) {
+			t.Fatalf("%s: the first View after the change\n%+v\nis not the cold one\n%+v", step.name, first, want)
 		}
-		second.gen = 0
-		if want := coldLoad(t, w); !reflect.DeepEqual(second, want) {
-			t.Fatalf("%s: the memoized View\n%+v\nis not the cold one\n%+v", step.name, second, want)
+		time.Sleep(SettleTime + 5*time.Millisecond)
+		second := memoLoad(t, w)
+		last = second.Generation()
+		third := memoLoad(t, w)
+		if third.Generation() != last {
+			t.Fatalf("%s: nothing moved, yet the View was built again (generation %d, then %d)", step.name, last, third.Generation())
+		}
+		third.gen = 0
+		if want := coldLoad(t, w); !reflect.DeepEqual(third, want) {
+			t.Fatalf("%s: the memoized View\n%+v\nis not the cold one\n%+v", step.name, third, want)
 		}
 	}
 	since, err := LoadSince(w, "shop", Cursor{Sent: 1})
@@ -114,6 +121,77 @@ func TestLoadKeepsTheViewUntilAFileMoves(t *testing.T) {
 	}
 	if since.Generation() != 0 {
 		t.Fatalf("LoadSince's View has generation %d, want none", since.Generation())
+	}
+}
+
+// swapText replaces old by new, as long, in the file.
+func swapText(path, old, new string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(strings.Replace(string(data), old, new, 1)), 0o644)
+}
+
+// Two changes within one tick of a coarse clock (Linux before 6.13) leave a
+// file, or the crews directory, at the same size and mtime. A Load between
+// them must not hide the second from the next one. The tick is made here by
+// setting the mtime, a minute ahead so that it has not Settled however slow
+// the machine is.
+func TestLoadSeesASecondChangeInTheSameTick(t *testing.T) {
+	w := memoFixture(t)
+	at := time.Date(2026, 11, 12, 9, 0, 0, 0, time.UTC)
+	for _, err := range []error{
+		w.WriteCrewMeta("shop", "k1", map[string]string{"state": "spawned", "task": "ab"}),
+		w.AppendStatus("shop", "k1", "working: A"),
+		w.AppendSent("shop", store.SentEntry{Time: at, Source: store.SourceMate, Target: store.CrewTarget("k1"), Text: "use A"}),
+		w.AppendIncident("shop", store.IncidentEntry{Time: at, Crew: "k1", Kind: "stale", State: store.IncidentOpen, Text: "quiet 1m"}),
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, step := range []struct {
+		name, path string
+		change     func() error
+	}{
+		{"the meta", w.CrewMeta("shop", "k1"), func() error {
+			return w.WriteCrewMeta("shop", "k1", map[string]string{"state": "finished", "task": "a"})
+		}},
+		{"the status", w.CrewStatus("shop", "k1"), func() error { return swapText(w.CrewStatus("shop", "k1"), "working: A", "blocked: B") }},
+		{"sent.log", w.SentLog("shop"), func() error { return swapText(w.SentLog("shop"), "use A", "use B") }},
+		{"incidents.log", w.IncidentsLog("shop"), func() error { return swapText(w.IncidentsLog("shop"), "quiet 1m", "quiet 2m") }},
+		{"the crews directory", w.CrewsDir("shop"), func() error { return os.Rename(w.CrewStatus("shop", "k1"), w.CrewStatus("shop", "k2")) }},
+	} {
+		tick := time.Now().Add(time.Minute)
+		pin := func() int64 {
+			t.Helper()
+			if err := os.Chtimes(step.path, tick, tick); err != nil {
+				t.Fatal(err)
+			}
+			fi, err := os.Stat(step.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return fi.Size()
+		}
+		size := pin()
+		before := memoLoad(t, w)
+		if err := step.change(); err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		if now := pin(); now != size {
+			t.Fatalf("%s: the change moved the size from %d to %d, so it shows nothing", step.name, size, now)
+		}
+		after := memoLoad(t, w)
+		before.gen, after.gen = 0, 0
+		want := coldLoad(t, w)
+		if reflect.DeepEqual(before, want) {
+			t.Fatalf("%s: the change does not show in a View", step.name)
+		}
+		if !reflect.DeepEqual(after, want) {
+			t.Errorf("%s: the View after a second change in the tick\n%+v\nis not the cold one\n%+v", step.name, after, want)
+		}
 	}
 }
 

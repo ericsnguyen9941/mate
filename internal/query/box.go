@@ -229,7 +229,7 @@ func boxView(ws BoxWorkspace, project string, v box.View) BoxView {
 	}
 	digested, err := ws.ReadAutoCursor(project)
 	out := flattenBox(ws, project, v, assignedByKey(ws, project), digested)
-	if key.gen != 0 && err == nil {
+	if key.gen != 0 && err == nil && !key.outbox.fresh && !key.cursor.fresh {
 		boxViews.put(dir, key, out)
 	}
 	return out
