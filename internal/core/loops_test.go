@@ -8,7 +8,6 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/autopilot"
 	"github.com/nguyenngocanh94/mate/internal/notifications"
 	"github.com/nguyenngocanh94/mate/internal/outbox"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/watch"
 )
@@ -26,13 +25,12 @@ func TestTheRealLoopsStopRightAfterTheyStart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store.Init: %v", err)
 	}
-	rt := runtime.NewFake()
 	sender := outbox.New(ws, outbox.Deps{})
 	loops := []struct {
 		name string
 		loop Loop
 	}{
-		{"watcher", WatchLoop(watch.New(ws, watch.Deps{Runtime: rt}))},
+		{"watcher", WatchLoop(watch.New(ws, watch.Deps{}))},
 		{"sender", SenderLoop(sender)},
 		{"pilot", PilotLoop(autopilot.New(ws, autopilot.Deps{Outbox: sender}))},
 	}

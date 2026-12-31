@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 	"github.com/nguyenngocanh94/mate/internal/quota"
 )
 
@@ -16,6 +17,8 @@ import (
 // name of a node's mate (fakeNodeDir) it is that mate, in node_test.go. Any
 // other start with a mate command is code under test that took the test binary
 // for mate: it gets an error, not a second test run that outlives this one.
+// CLAUDE_CONFIG_DIR of whoever runs the tests is no test's business: a crew
+// started here must not look for its session there.
 func TestMain(m *testing.M) {
 	if os.Getenv(fakeCoreEnv) != "" {
 		os.Exit(fakeCoreMain())
@@ -27,6 +30,7 @@ func TestMain(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "the test binary is not mate: %q\n", os.Args[1:])
 		os.Exit(2)
 	}
+	os.Unsetenv(claude.ClaudeConfigDirEnv)
 	os.Exit(m.Run())
 }
 

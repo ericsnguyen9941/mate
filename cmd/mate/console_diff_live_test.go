@@ -10,12 +10,8 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/brief/brieftest"
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
-	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/harness/codex"
-	"github.com/nguyenngocanh94/mate/internal/process"
 	"github.com/nguyenngocanh94/mate/internal/query"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/runtime/herdr"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/ui/console"
@@ -38,17 +34,17 @@ import (
 //
 // The Bubble Tea Program is not run (it needs a terminal), but no part of
 // the path being proved lives inside it.
-// Not parallel: a live test drives this machine's Herdr and harness CLIs.
+// Not parallel: a live test drives this machine's harness CLIs.
 func TestLiveConsoleDiffShowsACrewBranch(t *testing.T) {
 	requireConsoleLive(t)
-	session, configHome := consoleLiveLab(t)
+	consoleLiveLab(t)
 
 	root := t.TempDir()
 	w, err := store.Init(root, workspaceDefaults())
 	if err != nil {
 		t.Fatalf("store.Init: %v", err)
 	}
-	consoleUseLabSession(t, w, session)
+	crewsInHosts(t, w)
 	if w, err = store.Open(root); err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -69,23 +65,7 @@ func TestLiveConsoleDiffShowsACrewBranch(t *testing.T) {
 		t.Fatalf("AddProject: %v", err)
 	}
 
-	names := runtime.NewMemoryNameRegistry()
-	rt := herdr.NewHerdr(process.ExecRunner{})
-	rt.Names = names
-	rt.StartServer = func(context.Context, string) error {
-		t.Fatal("the lab session is provisioned by the runner; this test must not start a Herdr server")
-		return nil
-	}
-	deps := spawn.Deps{
-		Harnesses:            harnesses,
-		Runtime:              rt,
-		Names:                names,
-		ConfigHome:           configHome,
-		Binary:               consoleBinaryPath(t),
-		ReadinessTimeout:     90 * time.Second,
-		StartupPromptTimeout: 60 * time.Second,
-		StartTimeout:         60 * time.Second,
-	}
+	deps := labDeps(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
@@ -113,28 +93,15 @@ func TestLiveConsoleDiffShowsACrewBranch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SpawnCrew: %v", err)
 	}
-	t.Logf("spawned crew %s in pane %s (branch %s, worktree %s)",
-		crewRes.Agent, crewRes.Pane, crewRes.Branch, crewRes.Worktree)
-	if crewRes.DeliveryWarning != "" {
-		t.Logf("brief delivery warning: %s\n%s", crewRes.DeliveryWarning, crewRes.PaneTail)
-	}
+	t.Logf("spawned crew %s (branch %s, worktree %s)",
+		crewRes.Agent, crewRes.Branch, crewRes.Worktree)
 
-	crewHandle := runtime.AgentHandle{
-		Session: runtime.SessionHandle{Name: session, ConfigHome: configHome},
-		Name:    crewRes.Agent, RawID: "k3", Kind: codex.KindCodex,
-	}
-	paneTail := func() string {
-		screen, readErr := rt.ReadAgent(ctx, crewHandle, harness.ReadRecentUnwrapped, 40)
-		if readErr != nil {
-			return "(pane not readable: " + readErr.Error() + ")"
-		}
-		return harness.StartupScreenTail(screen, 20)
-	}
+	crewTail := crewTail(ctx, w, "shop", "k3")
 
 	// 3. The crew's own word that it is done. It is the signal a reader
 	// would act on before opening the diff, so the test waits on it rather
 	// than polling git behind the crew's back.
-	done := waitForBoxEntry(t, ctx, w, "shop", 420*time.Second, paneTail, func(e query.BoxEntry) bool {
+	done := waitForBoxEntry(t, ctx, w, "shop", 420*time.Second, crewTail, func(e query.BoxEntry) bool {
 		return e.Kind == query.BoxStatus && e.Verb == "wait-mate"
 	})
 	t.Logf("crew reported: %s: %s", done.Verb, done.Text)
@@ -144,12 +111,12 @@ func TestLiveConsoleDiffShowsACrewBranch(t *testing.T) {
 	text, err := action(ctx, coreapi.ActionRequest{
 		Action: coreapi.ActionDiff, Target: "shop", TargetKind: "crew", Crew: "k3"})
 	if err != nil {
-		t.Fatalf("console diff action: %v\ncrew pane:\n%s", err, paneTail())
+		t.Fatalf("console diff action: %v\ncrew:\n%s", err, crewTail())
 	}
 	t.Logf("diff action returned %d bytes:\n%s", len(text), text)
 
 	if !strings.Contains(text, "note the review in README") {
-		t.Fatalf("the diff does not name the crew's commit:\n%s\ncrew pane:\n%s", text, paneTail())
+		t.Fatalf("the diff does not name the crew's commit:\n%s\ncrew:\n%s", text, crewTail())
 	}
 	if !strings.Contains(text, "README.md") {
 		t.Fatalf("the diff does not name the file the crew changed:\n%s", text)

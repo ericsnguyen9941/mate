@@ -15,19 +15,16 @@ import (
 
 // Exercise the actual CLI, independent reviewer and a deliberately broken
 // implementation whose hand-back claims success. A summary must not launder it.
-// Not parallel: a live test drives this machine's Herdr and harness CLIs.
+// Not parallel: a live test drives this machine's harness CLIs.
 func TestLiveIndependentReviewRejectsFalseHandback(t *testing.T) {
 	requireConsoleLive(t)
-	session, home := consoleLiveLab(t)
+	consoleLiveLab(t)
 	f := newDiffFixture(t)
-	consoleUseLabSession(t, f.w, session)
+	crewsInHosts(t, f.w)
 	w, err := store.Open(f.w.Root())
 	if err != nil {
 		t.Fatal(err)
 	}
-	marker := filepath.Join(home, "mate", "session-owners", session)
-	_ = os.Remove(marker)
-	t.Cleanup(func() { _ = os.Remove(marker) })
 	commitInWorktree(t, f.worktree, "go.mod", "module example.com/reviewfixture\n\ngo 1.22\n", "module")
 	commitInWorktree(t, f.worktree, "calc.go", "package calc\n\nfunc Add(a,b int) int { return a-b }\n", "add function")
 	commitInWorktree(t, f.worktree, "calc_test.go", "package calc\nimport \"testing\"\nfunc TestAdd(t *testing.T){if got:=Add(2,3);got!=5{t.Fatalf(\"got %d want 5\",got)}}\n", "test")

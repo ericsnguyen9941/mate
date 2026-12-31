@@ -994,7 +994,7 @@ func TestNodeCheckAsksForNoHerdr(t *testing.T) {
 func TestConsoleStageOfANodeCrewNamesPeekAndSend(t *testing.T) {
 	f := newCluster(t)
 	f.spawn("k3")
-	_, _, err := stageRef(f.hub, console.StageTarget{Kind: console.StageCrew, ProjectID: "shop", ID: "k3"})
+	_, err := stageArgv(f.hub, "mate", console.StageTarget{Kind: console.StageCrew, ProjectID: "shop", ID: "k3"})
 	if err == nil || !strings.Contains(err.Error(), "mate peek shop k3") || !strings.Contains(err.Error(), "mate send shop k3") || strings.Contains(err.Error(), "herdr") {
 		t.Errorf("err = %v", err)
 	}

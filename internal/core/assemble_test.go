@@ -2,56 +2,26 @@ package core
 
 import (
 	"context"
-	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nguyenngocanh94/mate/internal/autopilot"
 	"github.com/nguyenngocanh94/mate/internal/db"
-	"github.com/nguyenngocanh94/mate/internal/observability"
+	"github.com/nguyenngocanh94/mate/internal/process"
 	"github.com/nguyenngocanh94/mate/internal/query"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
+	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/timeline"
 	"github.com/nguyenngocanh94/mate/internal/watch"
 )
 
 // The functions a snapshot is assembled from, moved here from cmd/mate with
 // their tests (CON-208).
-
-// While Herdr cannot be reached the observer stands a notice a UI can draw.
-// A snapshot straight out of query.Load cannot have one - query reads files
-// only - so without this merge the tree on screen keeps looking fresh while
-// nothing behind it can be re-read.
-func TestWithRuntimeNoticeCarriesHerdrDownIntoTheSnapshot(t *testing.T) {
-	w := shopWorkspace(t)
-	down := observability.NewError(observability.CodeRuntimeUnavailable,
-		"herdr is not running; start or resume the Mate with s to bring it back (session mate-shop)")
-	watcher := watch.New(w, watch.Deps{
-		Runtime: runtime.NewFake(),
-		Session: func(context.Context) error { return down },
-	})
-	if err := watcher.Poll(context.Background()); err != nil {
-		t.Fatalf("Poll: %v", err)
-	}
-
-	snap, err := query.Load(context.Background(), w, testHarnesses, nil)
-	if err != nil {
-		t.Fatalf("query.Load: %v", err)
-	}
-	if snap.Runtime.Notice != "" {
-		t.Fatalf("Runtime straight out of query.Load = %+v, want empty: query reads files only", snap.Runtime)
-	}
-	snap = withRuntimeNotice(snap, watcher)
-	if snap.Runtime.Notice == "" || snap.Runtime.At.IsZero() {
-		t.Fatalf("Runtime = %+v, want the observer's notice", snap.Runtime)
-	}
-	if !strings.Contains(snap.Runtime.Notice, "herdr is not running") || !strings.Contains(snap.Runtime.Notice, "mate-shop") {
-		t.Fatalf("Runtime notice = %q, want the failure and the session it names", snap.Runtime.Notice)
-	}
-}
 
 func TestWithCrewHealthLeavesUnobservedCrewsAlone(t *testing.T) {
 	snap := query.Snapshot{Projects: []query.ProjectNode{{
@@ -62,14 +32,14 @@ func TestWithCrewHealthLeavesUnobservedCrewsAlone(t *testing.T) {
 		},
 	}}}
 	observed := map[watch.CrewRef]watch.Health{
-		{Project: "shop", Crew: "k3"}: {AgentPresent: true, Composer: send.StateBusy, QuietFor: 3 * time.Second, Source: "jev"},
+		{Project: "shop", Crew: "k3"}: {AgentPresent: true, Composer: send.StateBusy, QuietFor: 3 * time.Second, Source: "host"},
 		// A crew of another project with the same id must not leak across.
 		{Project: "blog", Crew: "k9"}: {AgentPresent: false, Composer: send.StateUnknown},
 	}
 
 	out := withCrewHealth(snap, observed)
 	k3 := out.Projects[0].Crews[0].Health
-	if !k3.IsKnown() || k3.Value.Composer != query.ComposerBusy || k3.Value.QuietFor != 3*time.Second || k3.Value.Source != "jev" {
+	if !k3.IsKnown() || k3.Value.Composer != query.ComposerBusy || k3.Value.QuietFor != 3*time.Second || k3.Value.Source != "host" {
 		t.Fatalf("k3 health = %+v, want the observation", k3)
 	}
 	if k9 := out.Projects[0].Crews[1].Health; k9.State != query.Absent {
@@ -197,27 +167,80 @@ func TestMateTokensKeepAbsoluteContextWithoutAModelWindow(t *testing.T) {
 	}
 }
 
-// Herdr that does not answer leaves the liveness empty, and the snapshot
-// still comes: every row keeps its recorded state (internal/query's
-// ReadLiveness).
-func TestASnapshotComesWhileHerdrDoesNotAnswer(t *testing.T) {
+// A host that nobody could ask leaves the liveness empty, and the snapshot
+// still comes: every row keeps its recorded state.
+func TestASnapshotComesWhileNoHostCanBeAsked(t *testing.T) {
 	w := shopWorkspace(t)
-	rt := runtime.NewFake()
-	rt.SessionLookupErr = errors.New("herdr: connection refused")
-	deps := spawn.Deps{Runtime: rt, Names: rt.Names, ConfigHome: t.TempDir()}
-	if got := liveness(context.Background(), w, deps); got.Asked || got.Agents != nil {
+	meta := map[string]string{"harness": "claude", "state": "spawned", "runner": store.CrewRunnerDirect, "agent": "crew-k3", store.MetaCrewPID: "100"}
+	if err := w.WriteCrewMeta("shop", "k3", meta); err != nil {
+		t.Fatal(err)
+	}
+	over, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got := liveness(over, w); len(got.Hosts) != 0 || len(got.CrewHosts) != 0 {
 		t.Fatalf("liveness = %+v, want nothing asked", got)
 	}
-	if got := liveness(context.Background(), w, spawn.Deps{}); got.Asked {
-		t.Fatalf("liveness with no runtime = %+v, want nothing asked", got)
-	}
-	e := New(Options{Workspace: w, Spawn: deps, Harnesses: testHarnesses})
+	e := New(Options{Workspace: w, Harnesses: testHarnesses})
 	defer e.Stop()
 	snap, err := e.Snapshot(context.Background())
 	if err != nil {
-		t.Fatalf("Snapshot while Herdr does not answer: %v", err)
+		t.Fatalf("Snapshot: %v", err)
 	}
-	if len(snap.Projects) != 1 || snap.Projects[0].ProjectID != "shop" {
-		t.Fatalf("projects %+v, want shop", snap.Projects)
+	if len(snap.Projects) != 1 || snap.Projects[0].ProjectID != "shop" || len(snap.Projects[0].Crews) != 1 {
+		t.Fatalf("projects %+v, want shop and its crew", snap.Projects)
+	}
+}
+
+// lsofRunner answers for `lsof` and counts how often it is asked.
+type lsofRunner struct {
+	out   string
+	calls int
+}
+
+func (r *lsofRunner) Run(context.Context, process.Spec) (process.Result, error) {
+	r.calls++
+	return process.Result{Stdout: []byte(r.out)}, nil
+}
+
+// The row of a crew an older mate left in a Herdr pane says how it is, from
+// the process list, which is not read again for every snapshot; it is never
+// shown as a live agent.
+func TestTheSnapshotSaysHowACrewLeftInAPaneIs(t *testing.T) {
+	w := shopWorkspace(t)
+	worktree := t.TempDir()
+	if err := w.WriteCrewMeta("shop", "k3", map[string]string{"harness": "claude", "state": "spawned",
+		"agent": "crew-k3", "pane": "w1:p1", "session": "mate-lab", "worktree": worktree}); err != nil {
+		t.Fatal(err)
+	}
+	real, err := filepath.EvalSymlinks(worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps := &lsofRunner{out: fmt.Sprintf("p%d\ncmate\nn/\np4242\ncclaude\nn%s\n", os.Getpid(), real)}
+	e := New(Options{Workspace: w, Harnesses: testHarnesses, Spawn: spawn.Deps{Processes: ps}})
+	defer e.Stop()
+	now := time.Now()
+	e.now = func() time.Time { return now }
+	binding := func() query.Field[query.BindingValue] {
+		t.Helper()
+		snap, err := e.FreshSnapshot(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return snap.Projects[0].Crews[0].Binding
+	}
+	for range 3 {
+		if b := binding(); b.State != query.Absent || !strings.Contains(b.Reason, "still runs in the Herdr pane") ||
+			!strings.Contains(b.Reason, "claude, pid 4242") || !strings.Contains(b.Reason, "mate crew relaunch shop k3") {
+			t.Fatalf("binding = %+v, want what works in its worktree and how to go on", b)
+		}
+	}
+	if ps.calls != 1 {
+		t.Errorf("the process list was read %d times for three snapshots, want once", ps.calls)
+	}
+	ps.out = fmt.Sprintf("p%d\ncmate\nn/\n", os.Getpid())
+	now = now.Add(paneCrewEvery)
+	if b := binding(); b.State != query.Absent || !strings.Contains(b.Reason, "runs no more") {
+		t.Fatalf("binding = %+v, want that it ended", b)
 	}
 }

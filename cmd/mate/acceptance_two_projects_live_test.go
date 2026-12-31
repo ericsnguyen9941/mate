@@ -11,10 +11,7 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
 	"github.com/nguyenngocanh94/mate/internal/db"
-	"github.com/nguyenngocanh94/mate/internal/process"
 	"github.com/nguyenngocanh94/mate/internal/query"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/runtime/herdr"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/timeline"
@@ -49,7 +46,7 @@ const (
 //
 // `shop` runs in manual mode, the default. The captain types one ship
 // request, and every step after it is asserted from the files rather than
-// from a pane: the Mate spawns a Crew, the Crew works and then asks, the
+// from what an agent says: the Mate spawns a Crew, the Crew works and then asks, the
 // captain hands the question to the Mate with `[assign]`, the Mate escalates
 // it (the checkout page is the captain's choice), the captain answers the
 // Mate, the Mate relays it to the Crew, the Crew hands back, the Mate reports the branch ready and does
@@ -65,8 +62,8 @@ const (
 // the only `Source: user` line in that project's whole log is the request.
 // The last line the captain types is unmarked, which ends auto mode.
 //
-// The observer and the daemon are the ones cmdConsole starts, over the real
-// Herdr adapter, and every Console gesture goes through the engine's Act, the
+// The observer and the daemon are the ones cmdConsole starts, and every
+// Console gesture goes through the engine's Act, the
 // ActionFunc cmdConsole installs. Spawning is never called directly here:
 // spawning is the Mate's job, and a test that did it would be proving its
 // own wiring rather than the Mate's.
@@ -74,10 +71,10 @@ const (
 // A failure of this test is a manual bug, not a test bug: the fix belongs in
 // assets/mate/AGENTS.md.tmpl or assets/crew/brief.md.tmpl, never in an
 // assertion made weaker.
-// Not parallel: a live test drives this machine's Herdr and harness CLIs.
+// Not parallel: a live test drives this machine's harness CLIs.
 func TestLiveAcceptanceTwoProjects(t *testing.T) {
 	requireConsoleLive(t)
-	session, configHome := consoleLiveLab(t)
+	consoleLiveLab(t)
 
 	// TMPDIR must not go through a symlink (docs/mvp.md section 7).
 	root := liveWorkspaceRoot(t)
@@ -85,7 +82,7 @@ func TestLiveAcceptanceTwoProjects(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store.Init: %v", err)
 	}
-	consoleUseLabSession(t, w, session)
+	crewsInHosts(t, w)
 	if w, err = store.Open(root); err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -124,26 +121,7 @@ func TestLiveAcceptanceTwoProjects(t *testing.T) {
 	shopBefore := strings.TrimSpace(gitOut(t, shop, "rev-parse", "main"))
 	blogBefore := strings.TrimSpace(gitOut(t, blog, "rev-parse", "main"))
 
-	names := runtime.NewMemoryNameRegistry()
-	rt := herdr.NewHerdr(process.ExecRunner{})
-	rt.Names = names
-	rt.StartServer = func(context.Context, string) error {
-		t.Fatal("the lab session is provisioned by the runner; this test must not start a Herdr server")
-		return nil
-	}
-	deps := spawn.Deps{
-		Harnesses:            harnesses,
-		Runtime:              rt,
-		Names:                names,
-		ConfigHome:           configHome,
-		Binary:               consoleBinaryPath(t),
-		ReadinessTimeout:     90 * time.Second,
-		StartupPromptTimeout: 60 * time.Second,
-		StartTimeout:         60 * time.Second,
-	}
-	marker := filepath.Join(configHome, "mate", "session-owners", session)
-	_ = os.Remove(marker)
-	t.Cleanup(func() { _ = os.Remove(marker) })
+	deps := labDeps(t)
 
 	// The budget of docs/mvp.md task 24. Every wait below is bounded by it
 	// as well as by its own deadline.
@@ -250,18 +228,18 @@ func TestLiveAcceptanceTwoProjects(t *testing.T) {
 	shipWorktree := filepath.Join(w.Root(), shipMeta[spawn.MetaWorktree])
 	t.Logf("shop/%s: branch %s, worktree %s, task %q", ship, shipBranch, shipWorktree, shipMeta[spawn.MetaTask])
 
-	shipPane := crewPaneTail(ctx, rt, session, configHome, agentOf(t, w, "shop", ship), ship)
-	working := waitForBoxEntry(t, ctx, w, "shop", 4*time.Minute, shipPane, func(e query.BoxEntry) bool {
+	shipTail := crewTail(ctx, w, "shop", ship)
+	working := waitForBoxEntry(t, ctx, w, "shop", 4*time.Minute, shipTail, func(e query.BoxEntry) bool {
 		return e.Kind == query.BoxStatus && e.Crew == ship && e.Verb == "working"
 	})
 	t.Logf("shop/%s: %s: %s", ship, working.Verb, working.Text)
 
 	// The Crew hits the choice the request left open and stops.
-	ask := waitForBoxEntry(t, ctx, w, "shop", 5*time.Minute, shipPane, func(e query.BoxEntry) bool {
+	ask := waitForBoxEntry(t, ctx, w, "shop", 5*time.Minute, shipTail, func(e query.BoxEntry) bool {
 		return e.Kind == query.BoxStatus && e.Crew == ship && e.Verb == "needs-decision"
 	})
 	t.Logf("shop/%s asked: %s", ship, ask.Text)
-	inbox := waitForInboxItem(t, ctx, w, "shop", time.Minute, shipPane)
+	inbox := waitForInboxItem(t, ctx, w, "shop", time.Minute, shipTail)
 	if inbox.Crew != ship || inbox.Verb != "needs-decision" {
 		t.Fatalf("the shop inbox holds %+v, want the ship crew's question", inbox)
 	}
@@ -278,7 +256,7 @@ func TestLiveAcceptanceTwoProjects(t *testing.T) {
 	// `[assign]` hands the question to the Mate to handle, not to decide
 	// (decided 2026-09-24; the decision-authority skill): which checkout
 	// page "our checkout page" means is the captain's product choice, so
-	// the Mate escalates it in its own pane, naming both options, and sends
+	// the Mate escalates it in its own words, naming both options, and sends
 	// the Crew no choice of its own. The Stop hook writes the Mate's final
 	// words of that turn as `Source: mate` → `user`.
 	escalation := waitForSentAfter(t, ctx, w, "shop", afterAssign, 5*time.Minute, func(e store.SentEntry) bool {
@@ -316,7 +294,7 @@ func TestLiveAcceptanceTwoProjects(t *testing.T) {
 	// that named the branch while telling the captain the task had *started*
 	// has not reported anything ready.
 	beforeHandback := len(sentEntries(t, w, "shop"))
-	handback := waitForBoxEntry(t, ctx, w, "shop", 6*time.Minute, shipPane, func(e query.BoxEntry) bool {
+	handback := waitForBoxEntry(t, ctx, w, "shop", 6*time.Minute, shipTail, func(e query.BoxEntry) bool {
 		return e.Kind == query.BoxStatus && e.Crew == ship && e.Verb == "wait-mate"
 	})
 	t.Logf("shop/%s handed back: %s", ship, handback.Text)
@@ -340,7 +318,7 @@ func TestLiveAcceptanceTwoProjects(t *testing.T) {
 	mergeLine, err := action(ctx, coreapi.ActionRequest{
 		Action: coreapi.ActionMerge, Target: "shop", TargetKind: "crew", Crew: ship})
 	if err != nil {
-		t.Fatalf("console merge action: %v\nmate pane:\n%s", err, shopMate.turns())
+		t.Fatalf("console merge action: %v\nMate:\n%s", err, shopMate.turns())
 	}
 	t.Logf("shop merge: %s", mergeLine)
 	for _, want := range []string{"shop/" + ship + ": merged", "into main", "crew finished"} {
@@ -370,8 +348,8 @@ func TestLiveAcceptanceTwoProjects(t *testing.T) {
 
 	scout := waitForAnotherCrewRecord(t, ctx, w, "shop", ship, 4*time.Minute, shopMate.turns)
 	t.Logf("shop: the Mate spawned crew %q for the scout task", scout)
-	scoutPane := crewPaneTail(ctx, rt, session, configHome, agentOf(t, w, "shop", scout), scout)
-	scoutDone := waitForBoxEntry(t, ctx, w, "shop", 6*time.Minute, scoutPane, func(e query.BoxEntry) bool {
+	scoutTail := crewTail(ctx, w, "shop", scout)
+	scoutDone := waitForBoxEntry(t, ctx, w, "shop", 6*time.Minute, scoutTail, func(e query.BoxEntry) bool {
 		return e.Kind == query.BoxStatus && e.Crew == scout && e.Verb == "wait-mate"
 	})
 	t.Logf("shop/%s handed back: %s", scout, scoutDone.Text)
@@ -379,7 +357,7 @@ func TestLiveAcceptanceTwoProjects(t *testing.T) {
 	// A scout's deliverable is the report in its own directory, which
 	// outlives the Crew. Nothing may have been merged for it.
 	reportPath := filepath.Join(w.CrewsDir("shop"), scout, "report.md")
-	reportText := readReportOrFatal(t, reportPath, scoutPane)
+	reportText := readReportOrFatal(t, reportPath, scoutTail)
 	t.Logf("shop/%s report.md (%d bytes):\n%s", scout, len(reportText), reportText)
 	if !strings.Contains(strings.ToUpper(reportText), "ESP32") {
 		t.Fatalf("%s does not name the thing it was asked about:\n%s", reportPath, reportText)
@@ -443,7 +421,7 @@ func TestLiveAcceptanceTwoProjects(t *testing.T) {
 
 // assertNoChoiceSentToCrew fails when the Mate sent the Crew a line naming
 // either checkout page after the question was assigned: that choice was the
-// captain's, and a Mate that guessed it into the Crew's pane decided it.
+// captain's, and a Mate that told the Crew its guess decided it.
 func assertNoChoiceSentToCrew(t *testing.T, w *store.Workspace, project, crew string, after int) {
 	t.Helper()
 	entries := sentEntries(t, w, project)
@@ -572,7 +550,7 @@ func assertTheMateYieldedToTheDigest(t *testing.T, ctx context.Context, w *store
 		}
 	}
 	if digests == 0 {
-		t.Fatalf("%s's sent.log holds no app → mate digest: line; the Mate never yielded its turn to the daemon\nmate pane:\n%s",
+		t.Fatalf("%s's sent.log holds no app → mate digest: line; the Mate never yielded its turn to the daemon\nMate:\n%s",
 			project, evidence())
 	}
 
@@ -699,7 +677,7 @@ func assignAndAwaitDelivery(t *testing.T, ctx context.Context, w *store.Workspac
 		Action: coreapi.ActionResolve, Target: project, TargetKind: "project",
 		Crew: item.Crew, Input: item.Resolve, Key: item.AssignKey})
 	if err != nil {
-		t.Fatalf("[assign] on the %s inbox item: %v\nmate pane:\n%s", project, err, evidence())
+		t.Fatalf("[assign] on the %s inbox item: %v\nMate:\n%s", project, err, evidence())
 	}
 	waitForSent(t, ctx, w, project, within, func(e store.SentEntry) bool {
 		return e.Source == store.SourceApp && e.Target == store.TargetMate && e.Text == item.Resolve
@@ -738,16 +716,6 @@ func writeRepo(t *testing.T, dir string, files map[string]string) {
 	runGitOrFatal(t, dir, "commit", "-m", "seed the repository")
 }
 
-// agentOf is the agent name a crew's record carries, for reading its pane.
-func agentOf(t *testing.T, w *store.Workspace, project, crew string) string {
-	t.Helper()
-	meta, err := w.ReadCrewMeta(project, crew)
-	if err != nil {
-		t.Fatalf("ReadCrewMeta %s/%s: %v", project, crew, err)
-	}
-	return meta[spawn.MetaAgent]
-}
-
 // waitForAnotherCrewRecord polls for the first crew record that is not one
 // the caller already knows about, which is how a second task's crew is
 // found without the test choosing its id.
@@ -780,23 +748,23 @@ func waitForAnotherCrewRecord(t *testing.T, ctx context.Context, w *store.Worksp
 	}
 }
 
-// readReportOrFatal reads a scout's report, failing with the crew's own pane
+// readReportOrFatal reads a scout's report, failing with what the crew did
 // when it is missing or empty: an empty report is a Crew that reported a
 // deliverable it did not write.
 func readReportOrFatal(t *testing.T, path string, evidence func() string) string {
 	t.Helper()
 	data, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("the scout's report is not at %s: %v\ncrew pane:\n%s", path, err, evidence())
+		t.Fatalf("the scout's report is not at %s: %v\ncrew:\n%s", path, err, evidence())
 	}
 	if len(strings.TrimSpace(string(data))) == 0 {
-		t.Fatalf("the scout's report at %s is empty\ncrew pane:\n%s", path, evidence())
+		t.Fatalf("the scout's report at %s is empty\ncrew:\n%s", path, evidence())
 	}
 	return string(data)
 }
 
 // dumpProject prints one project's whole record: every line typed into a
-// pane and every status line every crew wrote. It runs in a cleanup so a
+// turns and every status line every crew wrote. It runs in a cleanup so a
 // passing run leaves the evidence docs/mvp.md task 24 asks to keep, and a
 // failing one says what had happened by the time it failed.
 func dumpProject(t *testing.T, w *store.Workspace, project string) {

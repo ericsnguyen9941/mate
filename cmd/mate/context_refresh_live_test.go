@@ -3,30 +3,26 @@ package main
 import (
 	"context"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nguyenngocanh94/mate/internal/db"
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
-	"github.com/nguyenngocanh94/mate/internal/process"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/runtime/herdr"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/timeline"
 )
 
-// Not parallel: a live test drives this machine's Herdr and harness CLIs.
+// Not parallel: a live test drives this machine's harness CLIs.
 func TestLiveMateContextRefreshPreservesHeldQuestion(t *testing.T) {
 	requireConsoleLive(t)
-	session, home := consoleLiveLab(t)
+	consoleLiveLab(t)
 	w, err := store.Init(liveWorkspaceRoot(t), workspaceDefaults())
 	if err != nil {
 		t.Fatal(err)
 	}
-	consoleUseLabSession(t, w, session)
+	crewsInHosts(t, w)
 	w, err = store.Open(w.Root())
 	if err != nil {
 		t.Fatal(err)
@@ -37,12 +33,7 @@ func TestLiveMateContextRefreshPreservesHeldQuestion(t *testing.T) {
 	if err := os.WriteFile(w.ProjectDoc("shop"), []byte("# Shop\nA planning project; no repository yet.\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	rt := herdr.NewHerdr(process.ExecRunner{})
-	rt.Names = runtime.NewMemoryNameRegistry()
-	deps := spawn.Deps{Harnesses: harnesses, Runtime: rt, Names: rt.Names, ConfigHome: home, Binary: consoleBinaryPath(t)}
-	marker := filepath.Join(home, "mate", "session-owners", session)
-	_ = os.Remove(marker)
-	t.Cleanup(func() { _ = os.Remove(marker) })
+	deps := labDeps(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	t.Cleanup(func() {

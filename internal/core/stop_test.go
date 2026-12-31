@@ -32,7 +32,6 @@ func (l deafLoop) Stop()                       { <-l.release }
 type deafWatcher struct{ deafLoop }
 
 func (deafWatcher) Snapshot() map[watch.CrewRef]watch.Health { return nil }
-func (deafWatcher) RuntimeNotice() (string, time.Time)       { return "", time.Time{} }
 
 type deafPilot struct{ deafLoop }
 

@@ -13,9 +13,6 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/node"
 	"github.com/nguyenngocanh94/mate/internal/observability"
 	"github.com/nguyenngocanh94/mate/internal/query"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/screen/fixture"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/timeline"
@@ -26,11 +23,11 @@ import (
 // vocabulary of section 4b): one deterministic line about a crew, two
 // columns wide -
 //
-//	state: <the crew's declared state> · health: <what the runtime looks like> · via <observer>
+//	state: <the crew's declared state> · health: <how its agent is> · via <who said so>
 //
 // The state comes from the record and the health from a live look, and they
 // are kept apart on purpose: a crew is `wait-mate` because it said so, not
-// because its pane went quiet, and its pane is busy or idle whatever the
+// because its agent went quiet, and its agent is busy or idle whatever the
 // record says. internal/crewstate decides both from what this command
 // gathers.
 func cmdState(args []string, stdout, stderr io.Writer) error {
@@ -56,7 +53,7 @@ func cmdState(args []string, stdout, stderr io.Writer) error {
 	}, stdout, stderr); ran || err != nil {
 		return err
 	}
-	result, err := stateOfCrew(context.Background(), w, liveDeps(w, stderr), fs.Arg(0), fs.Arg(1))
+	result, err := stateOfCrew(context.Background(), w, baseDeps(), fs.Arg(0), fs.Arg(1))
 	if err != nil {
 		return err
 	}
@@ -121,11 +118,11 @@ func tokensSuffix(w *store.Workspace, project, crew string) string {
 }
 
 // stateOfCrew is state's core, kept separate from flag parsing so a test can
-// drive it with a fake runtime instead of spawn.LiveDeps(). It gathers the
-// inputs crewstate.Decide needs - the crew's meta, the observer's open
-// incidents, the last status verb, and what the pane looks like - and hands
-// the verdict entirely to that pure function: this is the only place in the
-// CLI allowed to guess.
+// drive it. It gathers the inputs crewstate.Decide needs - the crew's meta,
+// the observer's open incidents, the last status verb, and what the crew's
+// host says of its agent - and hands the verdict entirely to that pure
+// function: this is the only place in the CLI allowed to guess. The health of
+// a crew an older mate left in a Herdr pane is spawn.PaneCrewHealth.
 //
 // A crew with no record at all is an error rather than a state: `unknown`
 // is not one of the seven (mvp.md section 4b), and "there is no such crew"
@@ -147,64 +144,18 @@ func stateOfCrew(ctx context.Context, w *store.Workspace, deps spawn.Deps, proje
 			LastVerb:     crewstate.StatusVerb(lastCrewVerb(w, project, crew)),
 			Answered:     answered,
 		},
-		Observation: crewstate.Observation{AgentRecorded: meta[spawn.MetaAgent] != ""},
 	}
-
-	resolved, err := resolveCrewHandle(ctx, w, deps, project, crew)
-	if err != nil {
-		return crewstate.Result{}, err
-	}
-	if resolved.Direct {
+	switch {
+	case store.CrewInPane(meta):
+		return crewstate.Result{State: crewstate.Declare(in.Declaration), Health: spawn.PaneCrewHealth(ctx, w, deps, project, crew, meta)}, nil
+	case store.CrewDirect(meta) && store.CrewRecorded(meta):
 		s, alive, err := spawn.CrewHostState(ctx, w, project, crew)
 		if err != nil {
 			return crewstate.Result{}, err
 		}
 		in.Observation = crewstate.Observation{AgentRecorded: true, Direct: true, AgentFound: alive, Host: spawn.CrewHostHealth(s, time.Now())}
-		return crewstate.Decide(in), nil
 	}
-	if resolved.AgentRecorded && resolved.SessionRunning {
-		// Styled, so a faint suggestion in the composer reads as the idle
-		// pane it is rather than as somebody's half-typed line.
-		screen, err := deps.Runtime.ReadAgentStyled(ctx, resolved.Handle, resolved.Screen.ReadSource(), send.DefaultLines)
-		switch {
-		case err == nil:
-			observer := deps.Observer
-			if observer == nil {
-				observer = fixture.New()
-			}
-			observed, err := observer.Observe(ctx, resolved.Screen, screen)
-			if err != nil {
-				return crewstate.Result{}, err
-			}
-			in.AgentFound = true
-			in.Composer = composerReading(observed.Composer)
-			in.Evidence = observed.Evidence
-			in.Source = observed.Source
-		case runtime.IsAgentNotFound(err):
-			in.AgentFound = false
-		default:
-			return crewstate.Result{}, err
-		}
-	}
-
 	return crewstate.Decide(in), nil
-}
-
-// composerReading translates internal/send's composer vocabulary into
-// crewstate's. crewstate is a leaf package on purpose (it imports nothing
-// from mate), so the translation lives at the caller, where both
-// vocabularies are already in scope.
-func composerReading(state send.ComposerState) crewstate.Composer {
-	switch state {
-	case send.StateBusy:
-		return crewstate.ComposerBusy
-	case send.StateEmpty:
-		return crewstate.ComposerEmpty
-	case send.StatePending:
-		return crewstate.ComposerPending
-	default:
-		return crewstate.ComposerUnknown
-	}
 }
 
 // crewBoxFacts reads the merged box view once for the two facts it holds

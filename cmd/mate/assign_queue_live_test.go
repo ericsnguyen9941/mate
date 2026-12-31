@@ -10,13 +10,8 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/brief/brieftest"
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
-	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/harness/codex"
-	"github.com/nguyenngocanh94/mate/internal/process"
 	"github.com/nguyenngocanh94/mate/internal/query"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/runtime/herdr"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/ui/console"
@@ -50,17 +45,17 @@ import (
 //     handing the question over is not answering the crew (unless the Mate
 //     has already answered it, which is the rule that closes it)
 //
-// Not parallel: a live test drives this machine's Herdr and harness CLIs.
+// Not parallel: a live test drives this machine's harness CLIs.
 func TestLiveAssignQueuesWhileTheMateIsBusy(t *testing.T) {
 	requireConsoleLive(t)
-	session, configHome := consoleLiveLab(t)
+	consoleLiveLab(t)
 
 	root := liveWorkspaceRoot(t)
 	w, err := store.Init(root, workspaceDefaults())
 	if err != nil {
 		t.Fatalf("store.Init: %v", err)
 	}
-	consoleUseLabSession(t, w, session)
+	crewsInHosts(t, w)
 	if w, err = store.Open(root); err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -73,26 +68,7 @@ func TestLiveAssignQueuesWhileTheMateIsBusy(t *testing.T) {
 		t.Fatalf("AddProject: %v", err)
 	}
 
-	names := runtime.NewMemoryNameRegistry()
-	rt := herdr.NewHerdr(process.ExecRunner{})
-	rt.Names = names
-	rt.StartServer = func(context.Context, string) error {
-		t.Fatal("the lab session is provisioned by the runner; this test must not start a Herdr server")
-		return nil
-	}
-	deps := spawn.Deps{
-		Harnesses:            harnesses,
-		Runtime:              rt,
-		Names:                names,
-		ConfigHome:           configHome,
-		Binary:               consoleBinaryPath(t),
-		ReadinessTimeout:     90 * time.Second,
-		StartupPromptTimeout: 60 * time.Second,
-		StartTimeout:         60 * time.Second,
-	}
-	marker := filepath.Join(configHome, "mate", "session-owners", session)
-	_ = os.Remove(marker)
-	t.Cleanup(func() { _ = os.Remove(marker) })
+	deps := labDeps(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
@@ -131,18 +107,8 @@ func TestLiveAssignQueuesWhileTheMateIsBusy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SpawnCrew: %v", err)
 	}
-	t.Logf("spawned crew %s in pane %s", crewRes.Agent, crewRes.Pane)
-	crewHandle := runtime.AgentHandle{
-		Session: runtime.SessionHandle{Name: session, ConfigHome: configHome},
-		Name:    crewRes.Agent, RawID: "k3", Kind: codex.KindCodex,
-	}
-	crewTail := func() string {
-		screen, readErr := rt.ReadAgent(ctx, crewHandle, harness.ReadRecentUnwrapped, send.DefaultLines)
-		if readErr != nil {
-			return "(pane not readable: " + readErr.Error() + ")"
-		}
-		return harness.StartupScreenTail(screen, 20)
-	}
+	t.Logf("spawned crew %s", crewRes.Agent)
+	crewTail := crewTail(ctx, w, "shop", "k3")
 	ask := waitForInboxItem(t, ctx, w, "shop", 180*time.Second, crewTail)
 	t.Logf("inbox item: %s %s %s (key %s)", ask.Crew, ask.Verb, ask.Text, ask.AssignKey)
 	if ask.Verb != "needs-decision" || ask.AssignKey == "" {

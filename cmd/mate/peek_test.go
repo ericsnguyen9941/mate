@@ -3,105 +3,48 @@ package main
 import (
 	"bytes"
 	"context"
-	"strings"
 	"testing"
 
-	"github.com/nguyenngocanh94/mate/internal/coreapi"
-	"github.com/nguyenngocanh94/mate/internal/crewstate"
-	"github.com/nguyenngocanh94/mate/internal/harness"
-	"github.com/nguyenngocanh94/mate/internal/harness/harnesstest"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
+	"github.com/nguyenngocanh94/mate/internal/matehost/matehosttest"
+	"github.com/nguyenngocanh94/mate/internal/spawn"
+	"github.com/nguyenngocanh94/mate/internal/store"
 )
-
-// TestPeekPrintsTheRawPane is the happy path: a live crew's pane comes back
-// verbatim on stdout, with no header and no interpretation.
-func TestPeekPrintsTheRawPane(t *testing.T) {
-	t.Parallel()
-	w := liveCrewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeSpawnDeps(t, rt)
-	res := spawnFakeCrew(t, w, deps, "shop", "k3")
-	handle := runtime.AgentHandle{Session: runtime.SessionHandle{Name: res.Session}, Name: res.Agent}
-	rt.SetReadOutput(handle, codexBusyScreen)
-
-	var out bytes.Buffer
-	if err := peekCrew(context.Background(), w, deps, "shop", "k3", 40, &out); err != nil {
-		t.Fatalf("peekCrew: %v", err)
-	}
-	if out.String() != codexBusyScreen {
-		t.Fatalf("peek output = %q, want the raw pane %q", out.String(), codexBusyScreen)
-	}
-}
 
 // TestPeekFallsBackToStatusLogWhenTheAgentIsAbsent is the task 13 fallback:
 // a crew whose meta names no agent (stopped, via spawn.StopCrew) still has
 // something worth showing - the tail of crews/<id>.status - and peek must
-// print that instead of failing.
+// print that instead of failing. One an older mate left in a Herdr pane says
+// how it is first; what is on its screen nobody reads.
 func TestPeekFallsBackToStatusLogWhenTheAgentIsAbsent(t *testing.T) {
 	t.Parallel()
 	w := liveCrewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeSpawnDeps(t, rt)
-	spawnFakeCrew(t, w, deps, "shop", "k3")
-	if err := w.AppendStatus("shop", "k3", "working: reading the ticket"); err != nil {
-		t.Fatal(err)
-	}
-	if err := w.AppendStatus("shop", "k3", "done: ready in branch"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := stopFakeCrew(t, w, deps, "shop", "k3"); err != nil {
-		t.Fatalf("StopCrew: %v", err)
-	}
-
-	var out bytes.Buffer
-	if err := peekCrew(context.Background(), w, deps, "shop", "k3", 40, &out); err != nil {
-		t.Fatalf("peekCrew: %v", err)
-	}
-	got := out.String()
-	if !strings.HasPrefix(got, "agent absent; last status:\n") {
-		t.Fatalf("peek output = %q, want the absent-agent header first", got)
-	}
-	for _, want := range []string{"working: reading the ticket", "done: ready in branch"} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("peek output = %q, want it to carry %q", got, want)
+	recordCrew(t, w, "shop", "stopped", map[string]string{store.MetaCrewRunner: "", spawn.MetaAgent: ""})
+	recordPaneCrew(t, w, "shop", "pane")
+	for crew, header := range map[string]string{
+		"stopped": "agent absent; last status:\n",
+		"pane":    "it ran in a Herdr pane, where it runs no more; `mate crew relaunch shop pane` goes on without a terminal\nlast status:\n",
+	} {
+		peek := func(lines int) string {
+			t.Helper()
+			var out bytes.Buffer
+			if err := peekCrew(context.Background(), w, spawn.Deps{Processes: matehosttest.Machine()}, "shop", crew, lines, &out); err != nil {
+				t.Fatalf("peekCrew: %v", err)
+			}
+			return out.String()
 		}
-	}
-}
-
-// TestCrewReadersReadThroughTheProfilesSource: peek, state and the console
-// box peek read a crew's pane through the source its harness's
-// ScreenProfile names. Codex reads recent-unwrapped, so its screens read
-// through ReadVisible catch a reader that spells the source itself.
-func TestCrewReadersReadThroughTheProfilesSource(t *testing.T) {
-	t.Parallel()
-	w := liveCrewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeSpawnDeps(t, rt)
-	deps.Harnesses = harnesstest.ReadingVisible(deps.Harnesses)
-	res := spawnFakeCrew(t, w, deps, "shop", "k3")
-	handle := runtime.AgentHandle{Session: runtime.SessionHandle{Name: res.Session}, Name: res.Agent}
-	rt.SetReadOutput(handle, codexBusyScreen)
-	rt.ReadSources = nil
-
-	if err := peekCrew(context.Background(), w, deps, "shop", "k3", 40, &bytes.Buffer{}); err != nil {
-		t.Fatalf("peekCrew: %v", err)
-	}
-	got, err := stateOfCrew(context.Background(), w, deps, "shop", "k3")
-	if err != nil {
-		t.Fatalf("stateOfCrew: %v", err)
-	}
-	if got.Health.Kind != crewstate.HealthBusy {
-		t.Fatalf("health = %+v, want busy read off the Codex screen", got.Health)
-	}
-	if _, err := engineAction(t, w, deps)(context.Background(), coreapi.ActionRequest{Action: coreapi.ActionPeek, Target: "shop", Crew: "k3"}); err != nil {
-		t.Fatalf("peek: %v", err)
-	}
-	if len(rt.ReadSources) < 3 {
-		t.Fatalf("reads = %v, want one per reader", rt.ReadSources)
-	}
-	for i, src := range rt.ReadSources {
-		if src != harness.ReadVisible {
-			t.Fatalf("read %d went through %q, want the profile's %q", i, src, harness.ReadVisible)
+		if got, want := peek(40), header+"(no status lines recorded)\n"; got != want {
+			t.Errorf("peek output = %q, want %q", got, want)
+		}
+		for _, line := range []string{"working: reading the ticket", "done: ready in branch"} {
+			if err := w.AppendStatus("shop", crew, line); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got, want := peek(40), header+"working: reading the ticket\ndone: ready in branch\n"; got != want {
+			t.Errorf("peek output = %q, want %q", got, want)
+		}
+		if got, want := peek(1), header+"done: ready in branch\n"; got != want {
+			t.Errorf("peek --lines 1 = %q, want %q", got, want)
 		}
 	}
 }

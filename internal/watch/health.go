@@ -6,41 +6,32 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/send"
 )
 
-// Health is one observation of a crew: what Herdr answered about the agent,
-// what its pane was showing, and how long nothing about it has moved. It is
-// the health column of docs/mvp.md section 4b - an observation beside the
-// state, never a state - and the console draws it in the crew row's NOTE
-// cell.
+// Health is one observation of a crew: whether its host runs, what the host
+// said its agent does, and how long nothing about it has moved. It is the
+// health column of docs/mvp.md section 4b - an observation beside the state,
+// never a state - and the console draws it in the crew row's NOTE cell.
 //
 // It exists only in memory. Nothing writes a health file: an observation is
 // true at the instant it was made and stale immediately afterwards, which is
 // what ObservedAt is for.
 type Health struct {
-	// AgentPresent is Herdr's own answer about the recorded agent. False
-	// means Herdr said it does not have it; a lookup that failed produces
-	// no Health at all rather than a false here.
+	// AgentPresent is whether the crew's host runs. False means that it is
+	// known to be gone; a question that got no answer produces no Health at
+	// all rather than a false here.
 	AgentPresent bool
-	// Composer is the composer of the Observation the observer read off
-	// the pane (Deps.Observer). It is send.StateUnknown when the agent is
-	// gone or the screen could not be classified.
+	// Composer is what the agent does: send.StateBusy in a turn or with work
+	// it left running, send.StateEmpty between turns, and send.StateUnknown
+	// for one that needs somebody, has not begun, or is gone.
 	Composer send.ComposerState
-	// Source is the Source of the Observation Composer was taken from:
-	// "fixture" for the fixture observer's reading, and the chain's own
-	// Source ("jev" when any of Jev's answer is in it, "fixture" when the
-	// chain fell back) once the configured observer's answer for the
-	// snapshot on the pane has arrived (observe.go). Empty when no pane was
-	// read.
+	// Source is who said so, "host", empty for an agent that is gone.
 	Source string
-	// QuietFor is how long the pane's contents and the crew's status file
-	// have both been unchanged, measured from the first poll that saw this
-	// crew: a console that has just opened knows nothing about the hour
-	// before it started, and says so by counting from zero.
+	// QuietFor is how long the agent and the crew's status file have both
+	// stood still: an agent at work since its last line, any other since it
+	// began to wait (direct.go).
 	QuietFor time.Duration
-	// ComposerFor is how long the composer has read the same state. For a
-	// Busy pane this is the number that means anything - a spinner changes
-	// the screen every poll, so QuietFor is always near zero while the
-	// crew is genuinely working - and the console shows it as "busy for".
-	// Counted from the first poll that saw this crew, like QuietFor.
+	// ComposerFor is how long Composer has been the same, counted from the
+	// first poll that saw this crew; the console shows it as "busy for". An
+	// agent at work writes lines all the time, so its QuietFor is near zero.
 	ComposerFor time.Duration
 	// ObservedAt is when this observation was made.
 	ObservedAt time.Time

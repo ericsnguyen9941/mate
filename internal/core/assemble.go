@@ -18,48 +18,32 @@ import (
 )
 
 // What a snapshot is assembled from (CON-208): query.LoadLive reads files and
-// Herdr's word about which agents are up, and the functions below put in
-// what only the engine's loops know - recovery, the observer's readings, the
-// timeline's staleness, the daemon's state - and the token ledger. They
-// lived beside the console in cmd/mate until the engine computed the one
-// snapshot every UI reads.
+// what each host said of itself, and the functions below put in what only the
+// engine's loops know - recovery, the observer's readings, the timeline's
+// staleness, the daemon's state - and the token ledger. They lived beside the
+// console in cmd/mate until the engine computed the one snapshot every UI
+// reads.
 
-// livenessBound caps the Herdr question a snapshot asks, so a wedged server
-// slows one read and never freezes the UIs.
+// livenessBound caps the questions a snapshot asks, so a wedged host slows
+// one read and never freezes the UIs.
 const livenessBound = 3 * time.Second
 
-// liveness asks Herdr which Crews' agents are up, and each Mate's host
-// (CON-225) and each direct Crew's whether it is alive, for query.LoadLive.
-// It never starts a server; a question that cannot be asked is left
-// unasked and the rows keep their recorded state. It was the console's
-// consoleLiveness.
+// liveness asks each Mate's host (CON-225) and each Crew's whether it is
+// alive, for query.LoadLive. It never starts one; a question that cannot be
+// asked is left unasked and the rows keep their recorded state.
 //
-// They are asked side by side, each within its own bound: a Herdr that is
-// slow to answer must not use up the hosts' time, or every Mate would read
-// as stopped.
-func liveness(ctx context.Context, ws *store.Workspace, deps spawn.Deps) query.Liveness {
-	hosts := make(chan map[string]bool, 1)
-	go func() {
-		hctx, cancel := context.WithTimeout(ctx, livenessBound)
-		defer cancel()
-		hosts <- spawn.HostLiveness(hctx, ws)
-	}()
+// They are asked side by side, each within its own bound: the Crews' hosts
+// must not use up the Mates' time, or every Mate would read as stopped.
+func liveness(ctx context.Context, ws *store.Workspace) query.Liveness {
 	crewHosts := make(chan map[query.CrewKey]bool, 1)
 	go func() {
 		hctx, cancel := context.WithTimeout(ctx, livenessBound)
 		defer cancel()
 		crewHosts <- spawn.CrewHostLiveness(hctx, ws)
 	}()
-	var live query.Liveness
-	if deps.Runtime != nil {
-		if spec, err := spawn.SessionSpec(deps, ws); err == nil {
-			hctx, cancel := context.WithTimeout(ctx, livenessBound)
-			live = query.ReadLiveness(hctx, deps.Runtime, spec)
-			cancel()
-		}
-	}
-	live.Hosts, live.CrewHosts = <-hosts, <-crewHosts
-	return live
+	hctx, cancel := context.WithTimeout(ctx, livenessBound)
+	defer cancel()
+	return query.Liveness{Hosts: spawn.HostLiveness(hctx, ws), CrewHosts: <-crewHosts}
 }
 
 // withCrewHealth puts the observer's latest readings into a snapshot
@@ -101,23 +85,6 @@ func withTimelineStale(snap query.Snapshot, ingest *timeline.Ingester) query.Sna
 		snap.Runtime.Notice += fmt.Sprintf("timeline %s stale since %s: %s",
 			st.Project, st.Since.Local().Format("15:04"), st.Error)
 	}
-	return snap
-}
-
-// withRuntimeNotice puts the observer's standing word about the terminal
-// runtime into a snapshot query.Load built out of files alone. A UI cannot
-// ask Herdr itself, so an empty notice is the only way it can tell "nothing
-// was observed" apart from "nothing could be observed"; without it every
-// file-read row keeps looking fresh while Herdr is down.
-func withRuntimeNotice(snap query.Snapshot, watcher CrewHealth) query.Snapshot {
-	if watcher == nil {
-		return snap
-	}
-	notice, at := watcher.RuntimeNotice()
-	if notice == "" {
-		return snap
-	}
-	snap.Runtime = query.RuntimeStatus{Notice: notice, At: at}
 	return snap
 }
 

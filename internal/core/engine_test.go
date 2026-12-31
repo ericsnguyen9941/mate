@@ -67,12 +67,9 @@ func (l *fakeLoop) Stop() {
 type fakeWatcher struct {
 	fakeLoop
 	health map[watch.CrewRef]watch.Health
-	notice string
-	at     time.Time
 }
 
 func (w *fakeWatcher) Snapshot() map[watch.CrewRef]watch.Health { return w.health }
-func (w *fakeWatcher) RuntimeNotice() (string, time.Time)       { return w.notice, w.at }
 
 type fakePilot struct {
 	fakeLoop
@@ -299,14 +296,12 @@ func TestEngineRecoveryReportsProgressThenItsResult(t *testing.T) {
 }
 
 // The snapshot reads the parts the engine runs through it: the crews'
-// health and the runtime notice, the timeline's ingest, the daemon's state.
+// health, the timeline's ingest, the daemon's state.
 func TestEngineReadsThePartsItRuns(t *testing.T) {
 	rec := &recorder{}
 	opts, w, _, p := fakeParts(rec)
 	ref := watch.CrewRef{Project: "shop", Crew: "k3"}
-	at := time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC)
 	w.health = map[watch.CrewRef]watch.Health{ref: {AgentPresent: true}}
-	w.notice, w.at = "herdr is not running", at
 	p.status = map[string]autopilot.Status{"shop": {Sends: 2}}
 	ingest := timeline.New(nil, nil, timeline.Deps{})
 	opts.Ingest = ingest
@@ -314,9 +309,6 @@ func TestEngineReadsThePartsItRuns(t *testing.T) {
 
 	if h := e.CrewHealth().Snapshot(); !h[ref].AgentPresent {
 		t.Errorf("crew health %+v, want the watcher's reading", h)
-	}
-	if notice, when := e.CrewHealth().RuntimeNotice(); notice != "herdr is not running" || !when.Equal(at) {
-		t.Errorf("runtime notice %q at %s, want the watcher's", notice, when)
 	}
 	if got := e.AutoStatus().Snapshot()["shop"].Sends; got != 2 {
 		t.Errorf("daemon sends = %d, want 2", got)

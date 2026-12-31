@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nguyenngocanh94/mate/internal/consolecmd"
+	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/ui/console"
 )
@@ -65,8 +66,8 @@ func configuredReviewView(w *store.Workspace, rec *recordingColumns) console.Com
 
 func TestConsoleConfiguredReportCommand(t *testing.T) {
 	t.Parallel()
-	w, deps := consoleFixture(t, "shop")
-	spawnFakeCrew(t, w, deps, "shop", "k3")
+	w := liveCrewWorkspace(t, "shop")
+	recordCrew(t, w, "shop", "k3", nil)
 	rec := newRecordingColumns(t)
 	rec.tabs[consoleCommandRole(0)] = rec.tabs[roleReview]
 	cfg := consolecmd.Config{Bindings: []consolecmd.Binding{{
@@ -96,8 +97,8 @@ func TestConsoleConfiguredReportCommand(t *testing.T) {
 
 func TestExternalEditorWithoutHost(t *testing.T) {
 	t.Parallel()
-	w, deps := consoleFixture(t, "shop")
-	spawnFakeCrew(t, w, deps, "shop", "k3")
+	w := liveCrewWorkspace(t, "shop")
+	recordCrew(t, w, "shop", "k3", nil)
 	bin := filepath.Join(t.TempDir(), "gui launcher")
 	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -185,11 +186,11 @@ func TestConsoleCommandConfigurationAndTabs(t *testing.T) {
 // worktree is on disk.
 func TestWorktreeDirOpensTheCrewsWorktree(t *testing.T) {
 	t.Parallel()
-	w, deps := consoleFixture(t, "shop")
-	spawnFakeCrew(t, w, deps, "shop", "k3")
+	w := liveCrewWorkspace(t, "shop")
 	worktree := w.WorktreeDir("shop", "k3")
-	if st, err := os.Stat(worktree); err != nil || !st.IsDir() {
-		t.Fatalf("setup: the fake crew has no worktree at %s: %v", worktree, err)
+	recordCrew(t, w, "shop", "k3", map[string]string{spawn.MetaWorktree: recordedWorktree(t, w, "shop", "k3")})
+	if err := os.MkdirAll(worktree, 0o755); err != nil {
+		t.Fatal(err)
 	}
 	cfg := consolecmd.Config{Bindings: []consolecmd.Binding{
 		{Key: "e", Scope: "crew", Label: "code", Mode: "external", Command: []string{"/bin/echo", "{worktree_dir}"}},

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	goruntime "runtime"
 	"strings"
@@ -66,6 +68,49 @@ func TestReplyAndPeekReachADirectCrew(t *testing.T) {
 	}
 	if len(rt.Calls) != 0 {
 		t.Errorf("Herdr was asked: %q", rt.Calls)
+	}
+}
+
+// Nothing reaches a crew an older mate left in a Herdr pane: a reply says so
+// and writes nothing, a peek says how it is and what its status file has, and
+// there is nothing for Jev to read. A crew that is stopped has nobody to ask.
+func TestTheCrewsActionsOnACrewWithNoHost(t *testing.T) {
+	w := shopWorkspace(t)
+	ps := &lsofRunner{out: fmt.Sprintf("p%d\ncmate\nn/\n", os.Getpid())}
+	e := New(Options{Workspace: w, Harnesses: testHarnesses, Notice: jevSays("none"), Spawn: spawn.Deps{Harnesses: catalog.Default(), Processes: ps}})
+	defer e.Stop()
+	act := func(action coreapi.Action) (string, error) {
+		return e.Act(context.Background(), coreapi.ActionRequest{Action: action, Target: "shop", TargetKind: "crew", Crew: "k3", Input: "use blue"})
+	}
+	if err := w.WriteCrewMeta("shop", "k3", map[string]string{"harness": "claude", "state": "spawned", "agent": "crew-k3",
+		"pane": "w1:p1", "worktree": t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{"working: reading", "needs-decision: red or blue?"} {
+		if err := w.AppendStatus("shop", "k3", line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := act(coreapi.ActionPeek); err != nil || !strings.HasPrefix(got, "it ran in a Herdr pane, where it runs no more; `mate crew relaunch shop k3`") ||
+		!strings.HasSuffix(got, "\nlast status:\nworking: reading\nneeds-decision: red or blue?\n") {
+		t.Errorf("peek = %q, %v", got, err)
+	}
+	for _, action := range []coreapi.Action{coreapi.ActionReply, coreapi.ActionNotice} {
+		if got, err := act(action); err == nil || !strings.Contains(err.Error(), "in a Herdr pane") || !strings.Contains(err.Error(), "`mate crew relaunch shop k3`") {
+			t.Errorf("%s = %q, %v; want it refused with what to do", action, got, err)
+		}
+	}
+
+	if err := w.WriteCrewMeta("shop", "k3", map[string]string{"harness": "claude", "state": "spawned"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []coreapi.Action{coreapi.ActionReply, coreapi.ActionPeek, coreapi.ActionNotice} {
+		if got, err := act(action); err == nil || !strings.Contains(err.Error(), "names no agent") {
+			t.Errorf("%s of a stopped crew = %q, %v; want it refused", action, got, err)
+		}
+	}
+	if sent, _, err := w.ReadSent("shop", 0); err != nil || len(sent) != 0 {
+		t.Errorf("sent.log = %+v, %v; want nothing", sent, err)
 	}
 }
 

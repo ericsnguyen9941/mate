@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -27,8 +26,8 @@ import (
 )
 
 // consoleFixture is a workspace with one registered git project and a spawn
-// Deps over the fake Herdr adapter and a played Mate host (matehosttest): the
-// same code path cmdConsole builds, with the runtime and the host process
+// Deps over a played Mate host (matehosttest), beside a Herdr a test can see
+// was not asked: the same code path cmdConsole builds, with the host process
 // replaced. The workspace is under /tmp, since a Mate's socket lives in the
 // Mate directory. Nothing here stubs internal/spawn itself - the
 // point of these tests is that the Console's ActionFunc really does drive
@@ -285,7 +284,6 @@ func newRecordingColumns(t *testing.T) *recordingColumns {
 			roleTasks:  {col: host.Column{Role: roleTasks}, socket: filepath.Join(dir, "tasks.sock")},
 			rolePlan:   {col: host.Column{Role: rolePlan}, socket: filepath.Join(dir, "plan.sock")},
 		},
-		herdr:    "/opt/herdr",
 		mate:     "/opt/mate",
 		findTool: func(name string) string { return "/opt/" + name },
 	}
@@ -321,47 +319,22 @@ func (r *recordingColumns) of(role string) []panerun.Command {
 	return append([]panerun.Command(nil), r.shown[role]...)
 }
 
-// TestConsoleStageRefusesACrewWhoseHerdrIsGone: a Crew recorded in its meta
-// whose Herdr session is no longer running has nothing to attach to. `herdr
-// agent attach` against a dead server prints its own error and exits, which
-// the stage column would leave on screen while the Console believed the pane
-// was fine; the refusal is the status line's instead, and no column is
-// touched (measured 2026-09-30, after a Herdr server was lost to a machine
-// restart).
-func TestConsoleStageRefusesACrewWhoseHerdrIsGone(t *testing.T) {
-	t.Parallel()
-	w, deps := consoleFixture(t, "shop")
-	spawnFakeCrew(t, w, deps, "shop", "k3")
-	deps.Runtime.(*runtime.Fake).SessionNotRunning = true
-	rec := newRecordingColumns(t)
-	err := consoleStage(w, deps, rec.consoleColumns)(context.Background(), console.StageTarget{Kind: console.StageCrew, ID: "k3", ProjectID: "shop"})
-	if err == nil || !strings.Contains(err.Error(), "herdr is not running") {
-		t.Fatalf("error = %v, want the herdr-not-running refusal", err)
-	}
-	if len(rec.of(roleStage))+len(rec.of(roleReview)) != 0 {
-		t.Fatal("a dead Herdr still reached a column")
-	}
-}
-
 // TestConsoleStageRunsAMatesREPL (CON-224): a Mate has no TUI to attach, and
 // its host is not a pane the stage may lean on (CON-216). Enter on its row
 // runs its REPL in the stage as a client of the host instead, without asking
-// Herdr: a machine where no Herdr answers does not refuse it. The report tab
-// is `e`, so Enter neither opens nor closes it. A Mate that is stopped, and
+// Herdr. The report tab is `e`, so Enter neither opens nor closes it. A Mate that is stopped, and
 // one an older mate ran in a pane, are refused.
 func TestConsoleStageRunsAMatesREPL(t *testing.T) {
 	t.Parallel()
 	w, deps := consoleFixture(t, "shop")
 	action := engineAction(t, w, deps)
 	fake := deps.Runtime.(*runtime.Fake)
-	fake.SessionNotRunning = true
-	fake.SessionLookupErr = errors.New("exec: \"herdr\": executable file not found in $PATH")
 	if _, err := action(context.Background(), coreapi.ActionRequest{Action: coreapi.ActionStart, Target: "shop", TargetKind: "mate"}); err != nil {
 		t.Fatalf("start: %v", err)
 	}
 	rec := newRecordingColumns(t)
 	rec.env = []string{"PATH=/console/bin"}
-	fn := consoleStage(w, deps, rec.consoleColumns)
+	fn := consoleStage(w, rec.consoleColumns)
 	if fn == nil {
 		t.Fatal("consoleStage on columns is nil")
 	}
@@ -402,11 +375,9 @@ func TestConsoleStageRunsAMatesREPL(t *testing.T) {
 
 func TestConsoleStageNilHostIsNil(t *testing.T) {
 	t.Parallel()
-	w, deps := consoleFixture(t, "shop")
-	if consoleStage(w, deps, nil) != nil {
+	if consoleStage(nil, nil) != nil {
 		t.Fatal("consoleStage(nil) must be nil")
 	}
-
 }
 
 // TestConsoleStageRefusesAStoppedMateWithTheStoppedState: a project whose
@@ -414,9 +385,9 @@ func TestConsoleStageNilHostIsNil(t *testing.T) {
 // stopped state and the key that starts it, and the host is never asked.
 func TestConsoleStageRefusesAStoppedMateWithTheStoppedState(t *testing.T) {
 	t.Parallel()
-	w, deps := consoleFixture(t, "shop")
+	w := liveCrewWorkspace(t, "shop")
 	rec := newRecordingColumns(t)
-	fn := consoleStage(w, deps, rec.consoleColumns)
+	fn := consoleStage(w, rec.consoleColumns)
 	target := console.StageTarget{Kind: console.StageMate, ID: "mate:shop", ProjectID: "shop"}
 
 	// No meta at all.
@@ -443,43 +414,6 @@ func TestConsoleStageRefusesAStoppedMateWithTheStoppedState(t *testing.T) {
 	}
 }
 
-// TestConsoleStageShowsACrewFromItsMeta: a crew resolves out of
-// `crews/<id>.meta` into the Herdr agent it names; once torn
-// down it is refused as stopped without reaching the host.
-func TestConsoleStageShowsACrewFromItsMeta(t *testing.T) {
-	t.Parallel()
-	w, deps := consoleFixture(t, "shop")
-	res := spawnFakeCrew(t, w, deps, "shop", "k3")
-	rec := newRecordingColumns(t)
-	fn := consoleStage(w, deps, rec.consoleColumns)
-	target := console.StageTarget{Kind: console.StageCrew, ID: "k3", ProjectID: "shop"}
-
-	if err := fn(context.Background(), target); err != nil {
-		t.Fatalf("show a running crew: %v", err)
-	}
-	stage := rec.of(roleStage)
-	if len(stage) != 1 || stage[0].Argv[5] != res.Agent || stage[0].Argv[2] != w.Session() {
-		t.Fatalf("staged %+v, want exactly the crew's own agent %s", stage, res.Agent)
-	}
-	if len(rec.of(roleReview)) != 0 || rec.fronts != 0 {
-		t.Fatalf("review shown %d, fronts %d; Enter does not open the report", len(rec.of(roleReview)), rec.fronts)
-	}
-	if rec.layouts != 0 {
-		t.Fatalf("laid out %d times; the recorder's columns were all there", rec.layouts)
-	}
-
-	if _, err := spawn.StopCrew(context.Background(), w, deps, "shop", "k3", true); err != nil {
-		t.Fatalf("StopCrew: %v", err)
-	}
-	err := fn(context.Background(), target)
-	if err == nil || !strings.Contains(err.Error(), "stopped") || !strings.Contains(err.Error(), "k3") {
-		t.Fatalf("error = %v, want the stopped state naming the crew", err)
-	}
-	if len(rec.of(roleStage)) != 1 {
-		t.Fatal("the stopped crew still reached the stage")
-	}
-}
-
 // A column the captain closed is laid out again, once, and asked again.
 func TestConsoleStageRemakesAClosedColumn(t *testing.T) {
 	t.Parallel()
@@ -493,7 +427,7 @@ func TestConsoleStageRemakesAClosedColumn(t *testing.T) {
 	rec.stage = gone
 	// The layout "makes" the column again: its socket is the live one.
 	rec.h = layoutFunc(func() { rec.layouts++; _ = os.Symlink(live, gone) })
-	fn := consoleStage(w, deps, rec.consoleColumns)
+	fn := consoleStage(w, rec.consoleColumns)
 	if err := fn(context.Background(), console.StageTarget{Kind: console.StageMate, ProjectID: "shop"}); err != nil {
 		t.Fatalf("stage: %v", err)
 	}
@@ -524,7 +458,7 @@ func TestConsoleStageRemakesAColumnWhoseRunnerDied(t *testing.T) {
 	closed := 0
 	rec.startWait = 100 * time.Millisecond
 	rec.h = closeAware{layout: func() { rec.layouts++ }, close: func() { closed++; _ = os.Symlink(live, dead) }}
-	fn := consoleStage(w, deps, rec.consoleColumns)
+	fn := consoleStage(w, rec.consoleColumns)
 	if err := fn(context.Background(), console.StageTarget{Kind: console.StageMate, ProjectID: "shop"}); err != nil {
 		t.Fatalf("stage: %v", err)
 	}
@@ -549,8 +483,8 @@ func (c closeAware) Close(_ context.Context, roles ...string) error {
 // the stage layout is never asked.
 func TestConsoleReviewMakesTheTabForACrew(t *testing.T) {
 	t.Parallel()
-	w, deps := consoleFixture(t, "shop")
-	spawnFakeCrew(t, w, deps, "shop", "k3")
+	w := liveCrewWorkspace(t, "shop")
+	recordCrew(t, w, "shop", "k3", nil)
 	rec := newRecordingColumns(t)
 	absent := filepath.Join(rec.dir, "absent.sock")
 	live := rec.tabs[roleReview].socket
@@ -579,8 +513,8 @@ func TestConsoleReviewMakesTheTabForACrew(t *testing.T) {
 // and opened again. The stage column is left where it is.
 func TestConsoleReviewRemakesATabWhoseRunnerDied(t *testing.T) {
 	t.Parallel()
-	w, deps := consoleFixture(t, "shop")
-	spawnFakeCrew(t, w, deps, "shop", "k3")
+	w := liveCrewWorkspace(t, "shop")
+	recordCrew(t, w, "shop", "k3", nil)
 	rec := newRecordingColumns(t)
 	dead := filepath.Join(rec.dir, "dead-review.sock")
 	live := rec.tabs[roleReview].socket

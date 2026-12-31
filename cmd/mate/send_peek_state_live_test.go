@@ -10,40 +10,34 @@ import (
 	"time"
 
 	"github.com/nguyenngocanh94/mate/internal/brief/brieftest"
-	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/harness/codex"
-	"github.com/nguyenngocanh94/mate/internal/process"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/runtime/herdr"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
 // TestLiveSendPeekStateCrew is the docs/mvp.md task 13 live proof: a real
-// Codex crew in a real Herdr pane, driven end to end through the actual
-// `mate send`, `mate peek` and `mate state` commands (cmdSend,
-// cmdPeek, cmdState - the same functions main() dispatches to, over
-// spawn.LiveDeps()).
+// Codex crew in its host, driven end to end through the actual `mate send`,
+// `mate peek` and `mate state` commands (cmdSend, cmdPeek, cmdState - the
+// same functions main() dispatches to).
 //
 // The crew's brief asks it to report needs-decision, then wait for an
-// answer typed into its pane, then report done. That is exactly the
-// firstmate protocol docs/mvp.md section 4 describes and the one this
-// task's three commands exist to drive: `mate state` must read the
-// crew's own needs-decision as parked, `mate peek` must show the crew's
-// pane without waking it, and `mate send "A"` must be the thing that
+// answer, then hand back. That is the protocol docs/mvp.md section 4
+// describes and the one these three commands exist to drive: `mate state`
+// must read the crew's own needs-decision, `mate peek` must show what its
+// agent did without waking it, and `mate send "A"` must be the thing that
 // unblocks it.
-// Not parallel: a live test drives this machine's Herdr and harness CLIs.
+// Not parallel: a live test drives this machine's harness CLIs.
 func TestLiveSendPeekStateCrew(t *testing.T) {
 	requireConsoleLive(t)
-	session, configHome := consoleLiveLab(t)
+	consoleLiveLab(t)
 
 	// TMPDIR must not go through a symlink (docs/mvp.md section 7).
-	root := t.TempDir()
+	root := liveWorkspaceRoot(t)
 	w, err := store.Init(root, workspaceDefaults())
 	if err != nil {
 		t.Fatalf("store.Init: %v", err)
 	}
-	consoleUseLabSession(t, w, session)
+	crewsInHosts(t, w)
 	if w, err = store.Open(root); err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -57,26 +51,7 @@ func TestLiveSendPeekStateCrew(t *testing.T) {
 		t.Fatalf("AddProject: %v", err)
 	}
 
-	names := runtime.NewMemoryNameRegistry()
-	rt := herdr.NewHerdr(process.ExecRunner{})
-	rt.Names = names
-	rt.StartServer = func(context.Context, string) error {
-		t.Fatal("the lab session is provisioned by the runner; this test must not start a Herdr server")
-		return nil
-	}
-	deps := spawn.Deps{
-		Harnesses:            harnesses,
-		Runtime:              rt,
-		Names:                names,
-		ConfigHome:           configHome,
-		Binary:               consoleBinaryPath(t),
-		ReadinessTimeout:     90 * time.Second,
-		StartupPromptTimeout: 60 * time.Second,
-		StartTimeout:         60 * time.Second,
-	}
-	marker := filepath.Join(configHome, "mate", "session-owners", session)
-	_ = os.Remove(marker)
-	t.Cleanup(func() { _ = os.Remove(marker) })
+	deps := labDeps(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
@@ -96,40 +71,26 @@ func TestLiveSendPeekStateCrew(t *testing.T) {
 		defer stopCancel()
 		_, _ = spawn.StopCrew(stopCtx, w, deps, "shop", "k3", true)
 	})
-	t.Logf("spawned crew %s in pane %s (branch %s)", res.Agent, res.Pane, res.Branch)
+	t.Logf("spawned crew %s (branch %s)", res.Agent, res.Branch)
 	if res.DeliveryWarning != "" {
 		t.Logf("delivery warning: %s\n%s", res.DeliveryWarning, res.PaneTail)
 	}
 
-	handle := runtime.AgentHandle{
-		Session: runtime.SessionHandle{Name: session, ConfigHome: configHome},
-		Name:    res.Agent,
-		RawID:   "k3",
-		Kind:    codex.KindCodex,
-	}
-	needsDecision := waitForStatusLine(t, ctx, w, "needs-decision:", 120*time.Second, func() string {
-		screen, readErr := rt.ReadAgent(ctx, handle, harness.ReadRecentUnwrapped, 40)
-		if readErr != nil {
-			return "(pane not readable: " + readErr.Error() + ")"
-		}
-		return harness.StartupScreenTail(screen, 20)
-	})
+	tail := crewTail(ctx, w, "shop", "k3")
+	needsDecision := waitForStatusLine(t, ctx, w, "needs-decision:", 120*time.Second, tail)
 	t.Logf("crew reported:\n%s", needsDecision)
 
-	// `mate state` must read the crew's own needs-decision as parked -
-	// but only once the crew has actually stopped its turn. A busy pane
-	// outranks a needs-decision status line by design (crewstate.Decide),
-	// so right after the append the crew may still be mid-turn finishing
-	// up; poll until the pane goes idle before asserting parked.
-	line := waitForStateLine(t, root, "state: parked", 60*time.Second)
+	// `mate state` must read the crew's own needs-decision, whatever its
+	// agent does meanwhile.
+	line := waitForStateLine(t, root, "state: needs-decision", 60*time.Second)
 	t.Logf("mate state: %s", line)
 
-	// `mate peek` must show the crew's pane, without waking it.
+	// `mate peek` must show what the agent did, without waking it.
 	var peekOut, peekErr bytes.Buffer
 	if err := cmdPeek([]string{"shop", "k3", "--workspace", root}, &peekOut, &peekErr); err != nil {
 		t.Fatalf("mate peek: %v (stderr: %s)", err, peekErr.String())
 	}
-	t.Logf("mate peek:\n%s", harness.StartupScreenTail(peekOut.String(), 20))
+	t.Logf("mate peek:\n%s", peekOut.String())
 	if strings.TrimSpace(peekOut.String()) == "" {
 		t.Fatal("mate peek printed nothing")
 	}
@@ -149,26 +110,14 @@ func TestLiveSendPeekStateCrew(t *testing.T) {
 		t.Fatalf("sent.log = %+v, want one mate->crew:k3 \"A\" entry", sent)
 	}
 
-	done := waitForStatusLine(t, ctx, w, "wait-mate: chose A", 120*time.Second, func() string {
-		screen, readErr := rt.ReadAgent(ctx, handle, harness.ReadRecentUnwrapped, 40)
-		if readErr != nil {
-			return "(pane not readable: " + readErr.Error() + ")"
-		}
-		return harness.StartupScreenTail(screen, 20)
-	})
+	done := waitForStatusLine(t, ctx, w, "wait-mate: chose A", 120*time.Second, tail)
 	t.Logf("crew reported:\n%s", done)
 
-	// `mate state` must now say done, again allowing the pane a beat to
-	// leave its busy state before the done status line wins.
-	line = waitForStateLine(t, root, "state: done", 60*time.Second)
-	t.Logf("mate state (after done): %s", line)
+	line = waitForStateLine(t, root, "state: wait-mate", 60*time.Second)
+	t.Logf("mate state (after the hand-back): %s", line)
 
-	stopped, err := spawn.StopCrew(ctx, w, deps, "shop", "k3", true)
-	if err != nil {
-		t.Fatalf("StopCrew: %v", err)
-	}
-	if !stopped.TabClosed {
-		t.Fatal("StopCrew did not close the crew tab")
+	if stopped, err := spawn.StopCrew(ctx, w, deps, "shop", "k3", true); err != nil || !stopped.Confirmed {
+		t.Fatalf("StopCrew = %+v, %v; want the agent gone", stopped, err)
 	}
 }
 
@@ -195,7 +144,7 @@ func waitForStateLine(t *testing.T, root, want string, budget time.Duration) str
 }
 
 // waitForStatusLine polls the crew's status file until it contains want.
-func waitForStatusLine(t *testing.T, ctx context.Context, w *store.Workspace, want string, budget time.Duration, pane func() string) string {
+func waitForStatusLine(t *testing.T, ctx context.Context, w *store.Workspace, want string, budget time.Duration, agent func() string) string {
 	t.Helper()
 	deadline := time.Now().Add(budget)
 	var text string
@@ -213,7 +162,7 @@ func waitForStatusLine(t *testing.T, ctx context.Context, w *store.Workspace, wa
 			return text
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("crew k3 did not report %q within %s\nstatus file:\n%s\npane:\n%s", want, budget, text, pane())
+			t.Fatalf("crew k3 did not report %q within %s\nstatus file:\n%s\nagent:\n%s", want, budget, text, agent())
 		}
 		select {
 		case <-ctx.Done():

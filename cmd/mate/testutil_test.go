@@ -2,13 +2,19 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/nguyenngocanh94/mate/internal/brief/brieftest"
+	"github.com/nguyenngocanh94/mate/internal/crewhost"
+	"github.com/nguyenngocanh94/mate/internal/crewstate"
+	"github.com/nguyenngocanh94/mate/internal/harness/claude"
+	"github.com/nguyenngocanh94/mate/internal/matehost/matehosttest"
+	"github.com/nguyenngocanh94/mate/internal/platform"
 	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
@@ -38,10 +44,10 @@ func runGitOrFatal(t *testing.T, dir string, args ...string) {
 	}
 }
 
-// fakeSpawnDeps wires the fake Herdr adapter with instant sleeps and a
-// frozen clock, mirroring internal/spawn's own test fixture, so
-// send/peek/state can be driven against a real (fake) live crew without
-// ever calling spawn.LiveDeps().
+// fakeSpawnDeps are the deps of a test's spawns: a frozen clock, sleeps that
+// take no time, a machine on which nothing runs, and a Herdr (rt) that a test
+// can see was not asked. A crew started with them runs where crewtest.Play
+// puts it (directCrew).
 func fakeSpawnDeps(t *testing.T, rt *runtime.Fake) spawn.Deps {
 	t.Helper()
 	return spawn.Deps{
@@ -56,6 +62,7 @@ func fakeSpawnDeps(t *testing.T, rt *runtime.Fake) spawn.Deps {
 		Sleep:                func(context.Context, time.Duration) error { return nil },
 		Now:                  func() time.Time { return time.Date(2026, 9, 17, 10, 0, 0, 0, time.UTC) },
 		NewSessionID:         func() string { return "11111111-2222-3333-4444-555555555555" },
+		Processes:            matehosttest.Machine(),
 	}
 }
 
@@ -80,25 +87,63 @@ func liveCrewWorkspace(t *testing.T, project string) *store.Workspace {
 	return w
 }
 
-// spawnFakeCrew spawns a crew over the fake Herdr adapter, giving a test a
-// real live AgentHandle (agent name, pane, session) to script pane output
-// for, without any of send/peek/state going near spawn.LiveDeps().
-func spawnFakeCrew(t *testing.T, w *store.Workspace, deps spawn.Deps, project, crew string) spawn.CrewResult {
+// recordCrew writes the record of a direct crew of project, more over it (""
+// takes a key out), and makes its directory. No host runs for it: enough for whatever reads a crew's
+// files, and cheaper than one that works (directCrew).
+func recordCrew(t *testing.T, w *store.Workspace, project, crew string, more map[string]string) {
 	t.Helper()
-	res, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
-		Project:   project,
-		Crew:      crew,
-		BriefText: brieftest.Ship("do the thing"),
-	})
-	if err != nil {
-		t.Fatalf("SpawnCrew: %v", err)
+	meta := map[string]string{
+		spawn.MetaHarness: string(claude.KindClaude), spawn.MetaAgent: "crew-" + crew, spawn.MetaState: string(crewstate.StateSpawned),
+		store.MetaCrewRunner: store.CrewRunnerDirect, spawn.MetaTask: "do the thing",
 	}
-	return res
+	maps.Copy(meta, more)
+	maps.DeleteFunc(meta, func(_, value string) bool { return value == "" })
+	if err := w.WriteCrewMeta(project, crew, meta); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(w.CrewDir(project, crew), 0o755); err != nil {
+		t.Fatal(err)
+	}
 }
 
-// stopFakeCrew stops a crew over the fake Herdr adapter, the same call
-// `mate crew stop` makes, so a test can put a crew into the "no agent
-// recorded" state send/peek/state all have to handle.
+// recordPaneCrew writes the record an older mate left of a crew it ran in a
+// Herdr pane and nobody stopped.
+func recordPaneCrew(t *testing.T, w *store.Workspace, project, crew string) {
+	t.Helper()
+	recordCrew(t, w, project, crew, map[string]string{store.MetaCrewRunner: "", spawn.MetaPane: "w1:p2", spawn.MetaTab: "w1:t2",
+		spawn.MetaSession: "mate-lab", spawn.MetaWorktree: recordedWorktree(t, w, project, crew)})
+}
+
+// recordedWorktree is a crew's worktree as its record names it, from the
+// workspace's root.
+func recordedWorktree(t *testing.T, w *store.Workspace, project, crew string) string {
+	t.Helper()
+	rel, err := filepath.Rel(w.Root(), w.WorktreeDir(project, crew))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filepath.ToSlash(rel)
+}
+
+// holdCrew plays a host that has crew k3 of shop and answers nobody: it runs,
+// as far as anyone can tell, and whatever is said to it is lost.
+func holdCrew(t *testing.T, w *store.Workspace) {
+	t.Helper()
+	recordCrew(t, w, "shop", "k3", nil)
+	f, err := os.Create(filepath.Join(w.CrewDir("shop", "k3"), crewhost.LockName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+	if _, err := fmt.Fprintf(f, "{\"pid\":%d}\n", os.Getpid()); err != nil {
+		t.Fatal(err)
+	}
+	if err := platform.Lock(f); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// stopFakeCrew stops a crew as `mate crew stop --discard` does.
 func stopFakeCrew(t *testing.T, w *store.Workspace, deps spawn.Deps, project, crew string) (spawn.StopResult, error) {
 	t.Helper()
 	return spawn.StopCrew(context.Background(), w, deps, project, crew, true)

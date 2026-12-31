@@ -53,7 +53,6 @@ func TestSpawnReportSaysWhyADirectProjectGotAPane(t *testing.T) {
 // Herdr that must not be asked about it.
 func directCrew(t *testing.T) (*store.Workspace, spawn.Deps, *crewtest.Hosts, *runtime.Fake) {
 	t.Helper()
-	t.Setenv(claude.ClaudeConfigDirEnv, "")
 	w := crewtest.Workspace(t, "shop")
 	rt := runtime.NewFake()
 	deps := fakeSpawnDeps(t, rt)
@@ -70,21 +69,40 @@ func noHerdrCalls(t *testing.T, rt *runtime.Fake) {
 }
 
 func TestSendAndBriefAppendReachABusyDirectCrew(t *testing.T) {
+	t.Parallel()
 	w, deps, hosts, rt := directCrew(t)
 	crewtest.Say(t, w.CrewDir("shop", "k3"), "work on", crewhost.StatusWorking)
-	report, err := sendToCrew(context.Background(), w, deps, "shop", "k3", "use blue", store.SourceMate, send.Options{Marker: true})
-	if err != nil || !report.Delivered() {
-		t.Fatalf("report = %+v, %v", report, err)
+	said, err := sendToCrew(context.Background(), w, "shop", "k3", "use blue", store.SourceMate, true)
+	if err != nil || said.Delivery != crewhost.Took {
+		t.Fatalf("said = %+v, %v", said, err)
 	}
-	if got := sendSummaryLine(report); got != "sent to crew-k3 (the agent has it)" {
+	if got := sendSummaryLine(said); got != "sent to crew-k3 (the agent has it)" {
 		t.Errorf("summary = %q", got)
 	}
-	res, err := briefAppend(context.Background(), w, deps, "shop", "k3", "Make it red.", store.SourceMate, time.Now(), false)
-	if err != nil || !res.Appended || !res.Report.Delivered() {
+	at := time.Date(2026, 9, 24, 9, 30, 0, 0, time.UTC)
+	res, err := briefAppend(context.Background(), w, deps, "shop", "k3", "Cả trang liên hệ nữa.\n", store.SourceMate, at, false)
+	if err != nil || !res.Appended || res.Said.Delivery != crewhost.Took {
 		t.Fatalf("brief append = %+v, %v", res, err)
 	}
-	if told := hosts.Told(); !strings.HasSuffix(told[len(told)-2], "use blue") || told[len(told)-1] != res.Line {
-		t.Errorf("told = %q, want the line and %q", told, res.Line)
+	if told := hosts.Told(); told[len(told)-2] != send.Marker+"use blue" || told[len(told)-1] != res.Line {
+		t.Errorf("told = %q, want the marked line and %q", told, res.Line)
+	}
+	// The words are the last of the captain's, in the app's own copy of the
+	// brief, and the crew is told where to read them.
+	if data, err := os.ReadFile(w.CrewBrief("shop", "k3")); err != nil || !strings.Contains(string(data), "work\n\n(added 2026-09-24 09:30 UTC)\nCả trang liên hệ nữa.\n\n## What we already know") {
+		t.Errorf("words not appended under ## Captain's words: %v\n%s", err, data)
+	}
+	if !strings.Contains(res.Line, w.CrewBrief("shop", "k3")) || strings.Contains(res.Line, "\n") {
+		t.Errorf("line = %q, want one that names the brief", res.Line)
+	}
+	entries, _, err := w.ReadSent("shop", 0)
+	if err != nil || len(entries) != 2 || entries[0].Text != "use blue" || entries[1].Text != res.Line {
+		t.Errorf("sent.log = %+v, %v; want both lines, without the marker", entries, err)
+	}
+	for _, e := range entries {
+		if e.Source != store.SourceMate || e.Target != store.CrewTarget("k3") {
+			t.Errorf("sent.log entry = %+v, want mate -> crew:k3", e)
+		}
 	}
 	noHerdrCalls(t, rt)
 
@@ -101,36 +119,8 @@ func TestSendAndBriefAppendReachABusyDirectCrew(t *testing.T) {
 	}
 }
 
-// A message to a crew that handed back opens a fresh session, as in a pane.
-func TestAMessageToARestingDirectCrewOpensAFreshSession(t *testing.T) {
-	w, deps, hosts, rt := directCrew(t)
-	if err := w.AppendStatus("shop", "k3", "wait-mate: ready in branch mate/k3"); err != nil {
-		t.Fatal(err)
-	}
-	meta, err := w.ReadCrewMeta("shop", "k3")
-	if err != nil {
-		t.Fatal(err)
-	}
-	resting, verb, err := restingCrew(w, "shop", "k3", meta)
-	if err != nil || !resting {
-		t.Fatalf("resting = %v, %v", resting, err)
-	}
-	res, err := freshSession(context.Background(), w, deps, "shop", "k3", "fix F1", store.SourceMate)
-	if err != nil || res.Ordinal != 2 || res.PID == "" {
-		t.Fatalf("fresh session = %+v, %v", res, err)
-	}
-	var out bytes.Buffer
-	writeFreshSessionReport(&out, "shop", "k3", verb, store.SourceMate, res)
-	if !strings.Contains(out.String(), "with no terminal, host pid") {
-		t.Errorf("report = %q", out.String())
-	}
-	if len(hosts.Ran()) != 2 {
-		t.Errorf("agents = %q", hosts.Ran())
-	}
-	noHerdrCalls(t, rt)
-}
-
 func TestStateAndPeekOfADirectCrew(t *testing.T) {
+	t.Parallel()
 	w, deps, hosts, rt := directCrew(t)
 	dir := w.CrewDir("shop", "k3")
 	line := func() string {
@@ -167,6 +157,14 @@ func TestStateAndPeekOfADirectCrew(t *testing.T) {
 	if got := peek(); !strings.Contains(got, "> work on") || !strings.Contains(got, "now: busy") {
 		t.Errorf("peek = %q", got)
 	}
+	// It asked, and that it works again does not answer the question: how
+	// its agent is never overrides the record.
+	if err := w.AppendStatus("shop", "k3", "needs-decision: pick a db"); err != nil {
+		t.Fatal(err)
+	}
+	if got := line(); !strings.HasPrefix(got, "state: needs-decision · health: busy (a turn runs") {
+		t.Errorf("busy with a question: %q", got)
+	}
 	if err := w.AppendStatus("shop", "k3", "working: on it"); err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +172,7 @@ func TestStateAndPeekOfADirectCrew(t *testing.T) {
 	if got := line(); got != "state: working · health: agent-gone (the crew's host is gone)" {
 		t.Errorf("gone: %q", got)
 	}
-	if got := peek(); !strings.HasPrefix(got, "agent absent; its last lines:\n") || !strings.Contains(got, "> work on") || !strings.HasSuffix(got, "last status:\nworking: on it\n") {
+	if got := peek(); !strings.HasPrefix(got, "agent absent; its last lines:\n") || !strings.Contains(got, "> work on") || !strings.HasSuffix(got, "last status:\nneeds-decision: pick a db\nworking: on it\n") {
 		t.Errorf("peek of a dead host = %q", got)
 	}
 	noHerdrCalls(t, rt)
@@ -208,6 +206,7 @@ func (s *screenLog) await(t *testing.T, want string) {
 }
 
 func TestFollowShowsADirectCrewAsItWorksUntilItIsClosed(t *testing.T) {
+	t.Parallel()
 	w, deps, hosts, rt := directCrew(t)
 	dir := w.CrewDir("shop", "k3")
 	crewtest.AwaitStatus(t, dir, crewhost.StatusIdle)
@@ -249,8 +248,9 @@ func TestFollowRefusesWhatItCannotShow(t *testing.T) {
 	t.Parallel()
 	w := liveCrewWorkspace(t, "shop")
 	for want, meta := range map[string]map[string]string{
-		"runs on node box": {"runner": "direct", "node": "box", spawn.MetaAgent: "crew-k3"},
-		"has a pane":       {spawn.MetaAgent: "crew-k3", spawn.MetaPane: "p1"},
+		"runs on node box":               {"runner": "direct", "node": "box", spawn.MetaAgent: "crew-k3"},
+		"was started in a Herdr pane by": {spawn.MetaAgent: "crew-k3", spawn.MetaPane: "p1"},
+		"is stopped":                     {spawn.MetaHarness: "claude"},
 	} {
 		if err := w.WriteCrewMeta("shop", "k3", meta); err != nil {
 			t.Fatal(err)
@@ -270,36 +270,41 @@ func TestFollowRefusesWhatItCannotShow(t *testing.T) {
 
 func TestTheConsoleShowsADirectCrewByItsLog(t *testing.T) {
 	t.Parallel()
-	w, deps := consoleFixture(t, "shop")
-	if err := w.WriteCrewMeta("shop", "k3", map[string]string{"runner": "direct", spawn.MetaAgent: "crew-k3", "pid": "4242"}); err != nil {
-		t.Fatal(err)
-	}
+	w := liveCrewWorkspace(t, "shop")
+	recordCrew(t, w, "shop", "k3", nil)
 	rec := newRecordingColumns(t)
 	rec.env = []string{"PATH=/console/bin"}
 	target := console.StageTarget{Kind: console.StageCrew, ProjectID: "shop", ID: "k3"}
-	if err := consoleStage(w, deps, rec.consoleColumns)(context.Background(), target); err != nil {
+	if err := consoleStage(w, rec.consoleColumns)(context.Background(), target); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"/opt/mate", "peek", "shop", "k3", "--follow", "--lines", "200", "--workspace", w.Root()}
 	if stage := rec.of(roleStage); len(stage) != 1 || !slices.Equal(stage[0].Argv, want) || !slices.Equal(stage[0].Env, rec.env) {
 		t.Fatalf("stage shown %+v, want %q", stage, want)
 	}
-	noHerdrCalls(t, deps.Runtime.(*runtime.Fake))
 }
 
-func TestTheConsoleCannotAttachToADirectCrewAndSaysHowToReadIt(t *testing.T) {
+func TestTheConsoleSaysWhyItCannotShowACrew(t *testing.T) {
 	t.Parallel()
 	w := liveCrewWorkspace(t, "shop")
-	target := console.StageTarget{Kind: console.StageCrew, ProjectID: "shop", ID: "k3"}
-	for want, meta := range map[string]map[string]string{
-		"read it with mate peek shop k3": {"runner": "direct", spawn.MetaAgent: "crew-k3", "pid": "4242"},
-		"is stopped":                     {"runner": "direct"},
-	} {
-		if err := w.WriteCrewMeta("shop", "k3", meta); err != nil {
-			t.Fatal(err)
-		}
-		if _, _, err := stageRef(w, target); err == nil || !strings.Contains(err.Error(), want) {
+	rec := newRecordingColumns(t)
+	stage := consoleStage(w, rec.consoleColumns)
+	refused := func(want string, target console.StageTarget) {
+		t.Helper()
+		if err := stage(context.Background(), target); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("err = %v, want %q", err, want)
 		}
+	}
+	k3 := console.StageTarget{Kind: console.StageCrew, ProjectID: "shop", ID: "k3"}
+	recordCrew(t, w, "shop", "k3", map[string]string{spawn.MetaAgent: ""})
+	refused("crew k3 of shop is stopped", k3)
+	recordPaneCrew(t, w, "shop", "k3")
+	refused("crew k3 of shop was started in a Herdr pane by an older mate, and nothing here can show it; `mate crew relaunch shop k3`", k3)
+	recordCrew(t, w, "shop", "k3", map[string]string{store.MetaNode: "box"})
+	refused("runs on node box", k3)
+	refused("names no crew", console.StageTarget{Kind: console.StageCrew, ProjectID: "shop"})
+	refused("names no Project", console.StageTarget{Kind: console.StageCrew, ID: "k3"})
+	if rec.layouts != 0 || len(rec.of(roleStage)) != 0 {
+		t.Errorf("laid out %d times, stage shown %+v; want the stage left alone", rec.layouts, rec.of(roleStage))
 	}
 }

@@ -5,32 +5,26 @@ import (
 	"errors"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/nguyenngocanh94/mate/internal/crewstate"
-	"github.com/nguyenngocanh94/mate/internal/harness"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/watch"
 )
 
-// directFixture is the shop fixture with a direct crew, d1, whose host the
-// test plays, beside k3 in its Herdr pane.
+// directFixture is the shop fixture with a second crew, d1, whose host the
+// test plays, beside k3, which waits for the Mate.
 type directFixture struct {
 	*fixture
-	mu    sync.Mutex
-	hosts map[string]func(ctx context.Context) (watch.DirectState, error)
 	// patience is how long a round waits for the hosts.
 	patience time.Duration
 }
 
 func newDirectFixture(t *testing.T) *directFixture {
 	t.Helper()
-	f := &directFixture{fixture: newFixture(t), hosts: map[string]func(context.Context) (watch.DirectState, error){},
-		patience: testHerdrTimeout}
+	f := &directFixture{fixture: newFixture(t), patience: 50 * time.Millisecond}
 	// Only d1 speaks, unless a test says otherwise.
 	f.appendStatus("k3", "wait-mate: done")
 	f.recordDirect("d1", nil)
@@ -42,39 +36,12 @@ func newDirectFixture(t *testing.T) *directFixture {
 func (f *directFixture) directDeps() watch.Deps {
 	deps := f.deps()
 	deps.HostTimeout = f.patience
-	// Every question to Herdr about a crew begins with its handle.
-	pane := deps.Handle
-	deps.Handle = func(ctx context.Context, project, crew string) (runtime.AgentHandle, harness.ScreenProfile, error) {
-		if strings.HasPrefix(crew, "d") {
-			f.t.Errorf("Herdr was asked about the direct crew %s", crew)
-		}
-		return pane(ctx, project, crew)
-	}
-	deps.Direct = func(ctx context.Context, project, crew string) (watch.DirectState, error) {
-		f.mu.Lock()
-		host := f.hosts[crew]
-		f.mu.Unlock()
-		if host == nil {
-			return watch.DirectState{}, errors.New("no host of " + project + "/" + crew)
-		}
-		return host(ctx)
-	}
 	return deps
 }
 
 func (f *directFixture) recordDirect(crew string, more map[string]string) {
 	f.t.Helper()
-	meta := map[string]string{"harness": "claude", "runner": "direct", "agent": "crew-" + crew, "pid": "100", "state": "spawned"}
-	for k, v := range more {
-		meta[k] = v
-	}
-	f.writeMeta(crew, meta)
-}
-
-func (f *directFixture) host(crew string, answer func(context.Context) (watch.DirectState, error)) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.hosts[crew] = answer
+	f.writeMeta(crew, directMeta(crew, more))
 }
 
 func (f *directFixture) says(s watch.DirectState) {
@@ -83,17 +50,14 @@ func (f *directFixture) says(s watch.DirectState) {
 
 // is has d1's agent begin kind now, with a line.
 func (f *directFixture) is(kind crewstate.HealthKind, detail string) watch.DirectState {
-	s := watch.DirectState{Alive: true, Health: crewstate.Health{Kind: kind, Detail: detail, Source: "host"},
-		Since: f.clock.Now(), LastLineAt: f.clock.Now()}
-	f.says(s)
-	return s
+	return f.crewIs("d1", kind, detail)
 }
 
 func (f *directFixture) idle() watch.DirectState {
 	return f.is(crewstate.HealthIdle, "its last turn ended")
 }
 
-func (f *directFixture) dies() { f.says(watch.DirectState{}) }
+func (f *directFixture) dies() { f.crewDies("d1") }
 
 func (f *directFixture) after(d time.Duration) {
 	f.t.Helper()
@@ -256,13 +220,26 @@ func TestWatchOpensStaleForAnIdleDirectCrew(t *testing.T) {
 }
 
 func TestWatchDoesNotOpenStaleForAnIdleDirectCrewThatWaits(t *testing.T) {
-	for _, line := range []string{"needs-decision: red or blue?", "wait-mate: done"} {
+	for _, line := range []string{"needs-decision: red or blue?", "wait-mate: done", "done: shipped"} {
 		f := newDirectFixture(t)
 		f.appendStatus("d1", line)
 		f.poll()
 		f.after(time.Hour)
 		f.assertIncidents()
 	}
+}
+
+// Answered, and back at work: silence means something again.
+func TestWatchOpensStaleAfterAWaitingCrewGoesBackToWorking(t *testing.T) {
+	f := newDirectFixture(t)
+	f.appendStatus("d1", "needs-decision: which database?")
+	f.poll()
+	f.after(30 * time.Minute)
+	f.assertIncidents()
+	f.appendStatus("d1", "working: on it")
+	f.poll()
+	f.after(4 * time.Minute)
+	f.assertIncidents("d1 stale open")
 }
 
 func TestWatchResolvesADirectCrewsStaleOnAStatusLine(t *testing.T) {
@@ -352,6 +329,26 @@ func TestWatchTakesADirectCrewsCeilingFromProjectYAML(t *testing.T) {
 	f.is(crewstate.HealthBusy, "a turn runs")
 	f.poll()
 	f.after(9 * time.Minute)
+	f.assertIncidents()
+	f.after(2 * time.Minute)
+	f.assertIncidents("d1 stale open")
+}
+
+// A stale_working_after that does not parse keeps the default rather than
+// lifting the ceiling.
+func TestWatchKeepsTheDefaultCeilingWhenProjectYAMLHasNoneItCanRead(t *testing.T) {
+	f := newDirectFixture(t)
+	cfg, err := f.ws.LoadProject("shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.StaleWorkingAfter = "soon"
+	if err := f.ws.SaveProject("shop", cfg); err != nil {
+		t.Fatal(err)
+	}
+	f.is(crewstate.HealthBusy, "a turn runs")
+	f.poll()
+	f.after(watch.DefaultStaleWorkingAfter - time.Minute)
 	f.assertIncidents()
 	f.after(2 * time.Minute)
 	f.assertIncidents("d1 stale open")
@@ -522,48 +519,7 @@ func TestWatchSaysAnewWhyADirectCrewIsStaleWhenItsHostHangs(t *testing.T) {
 	f.lastText("no status line and no turn for 7m10s")
 }
 
-// ---------- one runtime does not hold the other ----------
-
-func TestWatchObservesADirectCrewWhileHerdrIsGone(t *testing.T) {
-	f := newDirectFixture(t)
-	f.appendStatus("k3", "working: reading the tests")
-	f.poll()
-	for _, call := range []string{"dead", "hung"} {
-		rt := newHangingRuntime(f.rt)
-		deps := f.directDeps()
-		deps.Runtime, deps.HerdrTimeout = rt, testHerdrTimeout
-		deps.Session = func(context.Context) error { return errors.New("herdr is not running") }
-		if call == "hung" {
-			rt.hang(rt.inspect, "crew-k3", true)
-			deps.Session = nil
-		} else {
-			f.rt.InspectErr = errors.New("connection refused")
-		}
-		f.w = watch.New(f.ws, deps)
-		d := &deadlineFixture{fixture: f.fixture}
-		began := len(f.incidents())
-		f.idle()
-		d.boundedPoll()
-		f.clock.advance(4 * time.Minute)
-		d.boundedPoll()
-
-		if got := f.incidents()[began:]; len(got) != 1 || got[0].Crew != "d1" || got[0].Kind != "stale" || !got[0].Open() {
-			t.Fatalf("%s: incidents = %+v, want d1 stale alone", call, got)
-		}
-		if h, ok := f.health("d1"); !ok || !h.AgentPresent || !h.ObservedAt.Equal(f.clock.Now()) {
-			t.Errorf("%s: health of d1 = %+v (ok=%v), want one of this round", call, h, ok)
-		}
-		if _, ok := f.health("k3"); ok {
-			t.Errorf("%s: k3 has a health nobody could read", call)
-		}
-		if notice, _ := f.w.RuntimeNotice(); notice == "" || strings.Contains(notice, "d1") {
-			t.Errorf("%s: notice = %q, want one that is not about d1", call, notice)
-		}
-		f.idle()
-		f.clock.advance(5 * time.Second)
-		d.boundedPoll()
-	}
-}
+// ---------- one host does not hold another ----------
 
 func TestWatchWaitsOnceForHostsThatHang(t *testing.T) {
 	f := newDirectFixture(t)
@@ -599,8 +555,5 @@ func TestWatchWaitsOnceForHostsThatHang(t *testing.T) {
 		if slices.Contains(hung, e.Crew) {
 			t.Errorf("a host that hangs opened %s", e.Kind)
 		}
-	}
-	if notice, _ := f.w.RuntimeNotice(); notice != "" {
-		t.Errorf("notice = %q: Herdr answered", notice)
 	}
 }

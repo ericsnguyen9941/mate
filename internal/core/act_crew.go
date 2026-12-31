@@ -15,8 +15,7 @@ import (
 // it. They ran in cmd/mate's consoleAction until CON-215's B5. Every one
 // returns the one line a UI shows after it and propagates a failure
 // verbatim - a spawn error already says which step refused and what it
-// observed, and rewording it here would lose the Herdr detail the operator
-// needs.
+// observed, and rewording it here would lose the detail the operator needs.
 
 // stopCrew is the Crew row's `Stop crew…` entry (mvp.md task 16). It
 // calls the same function `mate crew stop` calls and reports in the same
@@ -44,7 +43,7 @@ func (e *Engine) stopCrew(ctx context.Context, req coreapi.ActionRequest) (strin
 // calls the same function `mate crew relaunch` calls, so a UI and the
 // command line report one event in the same words, and it passes no note:
 // a UI has no place to type one, and the crew's `.status` file already
-// carries what it said before the pane died.
+// carries what it said before its agent ended.
 func (e *Engine) relaunchCrew(ctx context.Context, req coreapi.ActionRequest) (string, error) {
 	ws, deps := e.o.Workspace, e.o.Spawn
 	if req.Target == "" || req.Crew == "" {
@@ -67,7 +66,7 @@ func (e *Engine) relaunchCrew(ctx context.Context, req coreapi.ActionRequest) (s
 // terminal show one text and cannot drift: a reader who runs the command
 // after reading the overlay sees what they already saw.
 //
-// It uses no Options.Spawn because it asks Herdr nothing. A diff is git and
+// It uses no Options.Spawn because it asks no agent. A diff is git and
 // the workspace's own files, and a crew whose agent is gone still has a
 // branch worth reading.
 func (e *Engine) crewDiff(ctx context.Context, req coreapi.ActionRequest) (string, error) {

@@ -11,13 +11,9 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/brief/brieftest"
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
 	"github.com/nguyenngocanh94/mate/internal/gitx"
-	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 	"github.com/nguyenngocanh94/mate/internal/harness/codex"
-	"github.com/nguyenngocanh94/mate/internal/process"
 	"github.com/nguyenngocanh94/mate/internal/query"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/runtime/herdr"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
@@ -29,14 +25,14 @@ import (
 // mergeLiveWorkspace is the fixture both tests start from: a lab-session
 // workspace with one real git project on `main`, carrying one commit so a
 // branch can be taken from it.
-func mergeLiveWorkspace(t *testing.T, session string) *store.Workspace {
+func mergeLiveWorkspace(t *testing.T) *store.Workspace {
 	t.Helper()
 	root := liveWorkspaceRoot(t)
 	w, err := store.Init(root, workspaceDefaults())
 	if err != nil {
 		t.Fatalf("store.Init: %v", err)
 	}
-	consoleUseLabSession(t, w, session)
+	crewsInHosts(t, w)
 	if w, err = store.Open(root); err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -56,54 +52,10 @@ func mergeLiveWorkspace(t *testing.T, session string) *store.Workspace {
 	return w
 }
 
-// mergeLiveDeps is the real Herdr adapter, wired the way every other live
-// test in this package wires it: the lab session is the runner's, so this
-// must never start a server of its own.
-func mergeLiveDeps(t *testing.T, session, configHome string) (spawn.Deps, *herdr.Herdr) {
-	t.Helper()
-	names := runtime.NewMemoryNameRegistry()
-	rt := herdr.NewHerdr(process.ExecRunner{})
-	rt.Names = names
-	rt.StartServer = func(context.Context, string) error {
-		t.Fatal("the lab session is provisioned by the runner; this test must not start a Herdr server")
-		return nil
-	}
-	deps := spawn.Deps{
-		Harnesses:            harnesses,
-		Runtime:              rt,
-		Names:                names,
-		ConfigHome:           configHome,
-		Binary:               consoleBinaryPath(t),
-		ReadinessTimeout:     90 * time.Second,
-		StartupPromptTimeout: 60 * time.Second,
-		StartTimeout:         60 * time.Second,
-	}
-	marker := filepath.Join(configHome, "mate", "session-owners", session)
-	_ = os.Remove(marker)
-	t.Cleanup(func() { _ = os.Remove(marker) })
-	return deps, rt
-}
-
 // shipBrief is the task both crews are given: one committed line, then hand
 // back. The brief template already tells a Crew to commit on its branch and
 // to append `wait-mate: ready in branch <branch>` when it has (assets/crew).
 const shipBrief = "Append the single line `merged by mate` to README.md in this worktree and commit it. Change nothing else."
-
-// crewPaneTail reads a crew's pane so a timeout says what the agent was
-// doing, not only that nothing arrived.
-func crewPaneTail(ctx context.Context, rt *herdr.Herdr, session, configHome, agent, crew string) func() string {
-	handle := runtime.AgentHandle{
-		Session: runtime.SessionHandle{Name: session, ConfigHome: configHome},
-		Name:    agent, RawID: crew, Kind: codex.KindCodex,
-	}
-	return func() string {
-		screen, err := rt.ReadAgent(ctx, handle, harness.ReadRecentUnwrapped, 40)
-		if err != nil {
-			return "(pane not readable: " + err.Error() + ")"
-		}
-		return harness.StartupScreenTail(screen, 20)
-	}
-}
 
 // assertMergedAndFinished is the end state both tests assert, and it is the
 // whole claim of task 22: the crew's commit is on the project's default
@@ -172,13 +124,13 @@ func assertMergedAndFinished(t *testing.T, w *store.Workspace, project, crew, br
 // The merge is driven through the engine's Act - the exact ActionFunc cmdConsole
 // installs - with the request the menu's merge entry builds, so what is
 // proved is the path a keystroke takes, not a second implementation of it.
-// Not parallel: a live test drives this machine's Herdr and harness CLIs.
+// Not parallel: a live test drives this machine's harness CLIs.
 func TestLiveMergeFromConsoleFinishesTheCrew(t *testing.T) {
 	requireConsoleLive(t)
-	session, configHome := consoleLiveLab(t)
+	consoleLiveLab(t)
 
-	w := mergeLiveWorkspace(t, session)
-	deps, rt := mergeLiveDeps(t, session, configHome)
+	w := mergeLiveWorkspace(t)
+	deps := labDeps(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
@@ -194,11 +146,8 @@ func TestLiveMergeFromConsoleFinishesTheCrew(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SpawnCrew: %v", err)
 	}
-	t.Logf("spawned crew %s in pane %s (branch %s)", crewRes.Agent, crewRes.Pane, crewRes.Branch)
-	if crewRes.DeliveryWarning != "" {
-		t.Logf("brief delivery warning: %s\n%s", crewRes.DeliveryWarning, crewRes.PaneTail)
-	}
-	tail := crewPaneTail(ctx, rt, session, configHome, crewRes.Agent, "k3")
+	t.Logf("spawned crew %s (branch %s)", crewRes.Agent, crewRes.Branch)
+	tail := crewTail(ctx, w, "shop", "k3")
 
 	done := waitForBoxEntry(t, ctx, w, "shop", 5*time.Minute, tail, func(e query.BoxEntry) bool {
 		return e.Kind == query.BoxStatus && e.Verb == "wait-mate"
@@ -220,7 +169,7 @@ func TestLiveMergeFromConsoleFinishesTheCrew(t *testing.T) {
 		}
 	}
 	if crew.Status != query.CrewWaitMate {
-		t.Fatalf("console snapshot shows crew k3 as %q, want wait-mate - the merge entry would not be offered\npane:\n%s",
+		t.Fatalf("console snapshot shows crew k3 as %q, want wait-mate - the merge entry would not be offered\nagent:\n%s",
 			crew.Status, tail())
 	}
 
@@ -229,7 +178,7 @@ func TestLiveMergeFromConsoleFinishesTheCrew(t *testing.T) {
 		Action: coreapi.ActionMerge, Target: "shop", TargetKind: "crew", Crew: "k3",
 	})
 	if err != nil {
-		t.Fatalf("console merge action: %v\npane:\n%s", err, tail())
+		t.Fatalf("console merge action: %v\nagent:\n%s", err, tail())
 	}
 	t.Logf("merge action: %s", line)
 	for _, want := range []string{"shop/k3: merged", "into main", "crew finished, worktree and branch removed"} {
@@ -247,16 +196,16 @@ func TestLiveMergeFromConsoleFinishesTheCrew(t *testing.T) {
 // `mate merge --review` - which closes the crew as part of the merge
 // (docs/mvp.md M19: no `yolo`, the review is the gate).
 //
-// The wiring is task 19/20's (consolePilot's daemon over the real Herdr
-// adapter). Nothing in this test merges anything: the only way `main` can
+// The wiring is task 19/20's (consolePilot's daemon). Nothing in
+// this test merges anything: the only way `main` can
 // carry the crew's commit at the end is that the Mate ran the command.
-// Not parallel: a live test drives this machine's Herdr and harness CLIs.
+// Not parallel: a live test drives this machine's harness CLIs.
 func TestLiveMateMergesReviewedWork(t *testing.T) {
 	requireConsoleLive(t)
-	session, configHome := consoleLiveLab(t)
+	consoleLiveLab(t)
 
-	w := mergeLiveWorkspace(t, session)
-	deps, rt := mergeLiveDeps(t, session, configHome)
+	w := mergeLiveWorkspace(t)
+	deps := labDeps(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
@@ -292,11 +241,8 @@ func TestLiveMateMergesReviewedWork(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SpawnCrew: %v", err)
 	}
-	t.Logf("spawned crew %s in pane %s (branch %s)", crewRes.Agent, crewRes.Pane, crewRes.Branch)
-	if crewRes.DeliveryWarning != "" {
-		t.Logf("brief delivery warning: %s\n%s", crewRes.DeliveryWarning, crewRes.PaneTail)
-	}
-	tail := crewPaneTail(ctx, rt, session, configHome, crewRes.Agent, "k3")
+	t.Logf("spawned crew %s (branch %s)", crewRes.Agent, crewRes.Branch)
+	tail := crewTail(ctx, w, "shop", "k3")
 
 	done := waitForBoxEntry(t, ctx, w, "shop", 4*time.Minute, tail, func(e query.BoxEntry) bool {
 		return e.Kind == query.BoxStatus && e.Verb == "wait-mate"
@@ -350,9 +296,9 @@ func waitForCrewState(t *testing.T, ctx context.Context, w *store.Workspace, pro
 		}
 		select {
 		case <-ctx.Done():
-			t.Fatalf("context ended waiting for crew %s to reach %s (it reads %q)\nmate pane:\n%s", crew, want, last, tail())
+			t.Fatalf("context ended waiting for crew %s to reach %s (it reads %q)\nMate:\n%s", crew, want, last, tail())
 		case <-time.After(5 * time.Second):
 		}
 	}
-	t.Fatalf("crew %s never reached %s within %s (it reads %q)\nmate pane:\n%s", crew, want, within, last, tail())
+	t.Fatalf("crew %s never reached %s within %s (it reads %q)\nMate:\n%s", crew, want, within, last, tail())
 }
