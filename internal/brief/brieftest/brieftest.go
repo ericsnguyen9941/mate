@@ -27,7 +27,7 @@ func Ship(instruction string) string {
 - Out of scope: anything the words above do not ask for.
 
 ## Acceptance
-- The words above are done exactly as written. verify: read your own hand-back and the status file.
+- The words above are done exactly as written. verify: read your own pane and the status file.
 
 ## Open decisions
 none
