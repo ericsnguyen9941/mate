@@ -7,8 +7,8 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
-// baseDeps supplies the runtime and harness registry for this binary.
-func baseDeps(opts ...spawn.LiveOption) spawn.Deps { return spawn.LiveDeps(harnesses, opts...) }
+// baseDeps are the live collaborators of spawn over this binary's harnesses.
+func baseDeps() spawn.Deps { return spawn.LiveDeps(harnesses) }
 
 // liveDeps is baseDeps for the commands that still name the workspace and
 // where they report; neither is read.
