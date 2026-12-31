@@ -67,8 +67,7 @@ func load(ctx context.Context, ws Workspace, harnesses Harnesses, commands []Com
 	snap := Snapshot{
 		// The workspace has no id of its own (mvp.md section 3): the
 		// directory is the only name there is, so the breadcrumb shows
-		// that rather than the derived Herdr session name, which names a
-		// runtime handle and not this workspace.
+		// that rather than the derived `session` of workspace.yaml.
 		WorkspaceID: filepath.Base(root),
 		Workspace: KnownField(WorkspaceValue{
 			Name:        filepath.Base(root),
@@ -441,8 +440,8 @@ func loadCrew(ws Workspace, project, id string, repos Field[[]RepoValue], view b
 		Repo:      UnknownField[RepoValue]("crews/" + id + ".meta could not be read"),
 		LastEvent: AbsentField[EventValue]("mate records no event log yet"),
 		Error:     AbsentField[ErrorReason](notAnErrorState),
-		// This package reads files; an observation comes from Herdr. A
-		// snapshot loaded without an observer running therefore carries no
+		// This package reads files; an observation comes from the Crew's
+		// host. A snapshot loaded without an observer running therefore carries no
 		// health, and says so - the Console's wiring fills this in from
 		// internal/watch when one is running (CrewNode.Health).
 		Health: AbsentField[CrewHealth](noObserver),

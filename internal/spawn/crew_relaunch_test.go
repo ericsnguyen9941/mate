@@ -247,3 +247,26 @@ func TestRelaunchCrewResumesTheCodexSession(t *testing.T) {
 		t.Fatalf("result = %+v, want resumed from %s", again, res.SessionID)
 	}
 }
+
+// A conversation that is not on this machine is not asked for, and the crew is
+// told that it starts a new one.
+func TestRelaunchCrewGoesFreshWhenTheCodexRolloutIsGone(t *testing.T) {
+	t.Parallel()
+	w := crewWorkspace(t, "shop")
+	deps, hosts, _ := codexDeps(t)
+	res := lostCrew(t, w, deps, hosts, codex.KindCodex)
+	again, err := spawn.RelaunchCrew(context.Background(), w, deps, "shop", "k3", "", spawn.RelaunchOptions{Resume: true})
+	if err != nil {
+		t.Fatalf("RelaunchCrew: %v", err)
+	}
+	if again.Resumed || again.ResumeNote == "" || len(hosts.Starts()) != 2 {
+		t.Errorf("result = %+v after %d starts, want one fresh start with a note", again, len(hosts.Starts()))
+	}
+	if argv := lastLaunch(t, w, "shop", "k3").Args; slices.Contains(argv, "resume") {
+		t.Errorf("argv %v must not resume", argv)
+	}
+	told := hosts.Told()
+	if last := told[len(told)-1]; !strings.Contains(last, res.BriefPath) || !strings.Contains(last, "earlier conversation is not available") {
+		t.Errorf("told = %q, want the brief pointer with the note", last)
+	}
+}

@@ -118,7 +118,7 @@ func crewActions(c CrewNode) []ActionAvailability {
 	// over and a relaunch would resurrect a decision nobody made - and so is
 	// one with no branch to relaunch into. It is not tied to the binding: a
 	// recorded binding does not prove the agent is alive, and the case this
-	// exists for is the one where Herdr no longer answers at all.
+	// exists for is the one where it is not.
 	restart, restartReason := c.Worktree.IsKnown() && c.Worktree.Value.Branch != "",
 		"this Crew records no branch to relaunch into; spawn a new crew"
 	switch {
