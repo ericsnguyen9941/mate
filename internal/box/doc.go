@@ -1,6 +1,6 @@
 // Package box merges a project's communication - crew status lines,
 // sent.log, and observer incidents - into one time-ordered view. It is pure:
-// it reads through internal/store and returns values, makes no Herdr calls,
+// it reads through internal/store and returns values, asks no agent's host,
 // and writes nothing. The console (task 15) renders a View for the human;
 // the observer (task 18) polls LoadSince for the same data.
 //

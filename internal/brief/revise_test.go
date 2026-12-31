@@ -19,7 +19,7 @@ func TestReviseTaskPreservesContractAndWorkerInstructions(t *testing.T) {
 	suffix := "# Setup\r\nKeep isolation.\r\n# Captain's standing crew rules\r\nKeep these.\r\n"
 	current := prefix + task + "\n" + suffix
 	revision := strings.Replace(task, "## Build\nShow screen states.", "## Build\nShow empty and error states; keep retry manual.", 1)
-	revision = strings.Replace(revision, "- The words above are done exactly as written. verify: read your own pane and the status file.", "- Only reachable states render. verify: exercise the empty and error paths.", 1)
+	revision = strings.Replace(revision, "- The words above are done exactly as written. verify: read your own hand-back and the status file.", "- Only reachable states render. verify: exercise the empty and error paths.", 1)
 	revision = strings.Replace(revision, "- Include loading when no user path reaches it? decides: captain", "none", 1)
 	got, err := brief.ReviseTask(current, revision, brief.Ship)
 	if err != nil {

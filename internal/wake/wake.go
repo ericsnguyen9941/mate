@@ -9,7 +9,7 @@
 //
 // The package reads the workspace through internal/store and the view the
 // digest is built from (internal/box), so a wake never disagrees with the
-// digest that caused it. It asks Herdr nothing.
+// digest that caused it. It asks no agent's host.
 package wake
 
 import (
@@ -183,9 +183,9 @@ func writeWakeItem(ctx context.Context, out *strings.Builder, w *store.Workspace
 	case autopilot.ItemNoTurn:
 		// The observer's text is "no turn in the ledger <d> after launch".
 		// The crew is not blocked, it never started: look once, and
-		// relaunch it if that shows nothing or a sign-in screen.
+		// relaunch it if that shows nothing or only a sign-in.
 		fmt.Fprintf(out, "no turn %s: %s, open for %s\n", crew, it.Text, formatAge(it.QuietFor))
-		fmt.Fprintf(out, "  next: mate peek %s; if it shows nothing or a sign-in screen, mate crew relaunch %s\n", crew, crew)
+		fmt.Fprintf(out, "  next: mate peek %s; if it shows nothing or only a sign-in, mate crew relaunch %s\n", crew, crew)
 	case autopilot.ItemBudget:
 		// The observer's text is "<used> tokens of <budget> tokens"; the
 		// half-budget one (CON-76) carries box.BudgetHalfPrefix and the

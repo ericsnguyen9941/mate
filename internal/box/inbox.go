@@ -14,7 +14,7 @@ import (
 // only the surfaces that ask a reader to *do* something use it.
 // `wait-mate` is not in it while the project is in auto mode (decision
 // 2026-09-18, mvp.md section 4b): it is the crew's report, the crews table's
-// STATE column already carries it, the user can type into the crew's pane at
+// STATE column already carries it, the user can write to the crew at
 // any time without being told to, and the digest tells the Mate. In manual
 // mode no digest is sent, so a crew's latest `wait-mate` is an item too
 // (mvp.md M18): at least one of the captain and the Mate is always told.
@@ -118,7 +118,7 @@ func Inbox(v View) []Item {
 	for _, e := range v.Entries {
 		if e.Crew != "" && v.Closed[e.Crew] {
 			// A closed crew's open question is moot: the Mate or the
-			// captain ended the task, and there is no pane to answer into.
+			// captain ended the task, and there is nobody to answer.
 			continue
 		}
 		item, ok := inboxItem(e, v.Manual)
