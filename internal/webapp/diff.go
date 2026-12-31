@@ -299,7 +299,10 @@ func withComments(text string, records []json.RawMessage) (string, bool) {
 	if len(records) == 0 {
 		return text, true
 	}
-	parts := []string{strings.TrimSpace(contextLink.ReplaceAllString(text, "$1"))}
+	var parts []string
+	if strings.TrimSpace(contextLink.ReplaceAllString(text, "")) != "" { // else there are only the notes
+		parts = append(parts, strings.TrimSpace(contextLink.ReplaceAllString(text, "$1")))
+	}
 	for _, raw := range records {
 		var c comment
 		if json.Unmarshal(raw, &c) != nil || c.Kind != "review-comment" {
@@ -319,5 +322,5 @@ func withComments(text string, records []json.RawMessage) (string, bool) {
 		}
 		parts = append(parts, part)
 	}
-	return strings.TrimSpace(strings.Join(parts, "\n\n")), true
+	return strings.Join(parts, "\n\n"), true
 }

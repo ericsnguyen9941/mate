@@ -198,6 +198,9 @@ func TestNotesOnLinesGoAsWords(t *testing.T) {
 	if !ok || got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
+	if got, _ := withComments("[a.go L3](t3-context://v1/review-comment/a) ", []json.RawMessage{note}); !strings.HasPrefix(got, "a.go, L3:") {
+		t.Errorf("a note alone: %q", got)
+	}
 	if _, ok := withComments("x", []json.RawMessage{note, json.RawMessage(`{"kind":"image"}`)}); ok {
 		t.Error("something mate cannot send was passed over")
 	}
