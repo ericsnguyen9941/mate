@@ -11,8 +11,8 @@ import (
 
 // The bodies of a Crew's, the box's and Jev's actions are cmd/mate's tests'
 // (console_box_test.go, console_crew_stop_test.go, console_notice_test.go
-// and the live tests), which press them through Engine.Act over the fake
-// Herdr. These are what the engine adds: the refusals before any Herdr.
+// and the live tests), which press them through Engine.Act. These are what the
+// engine adds: the refusals before anything is asked.
 
 // jevSays is a Jev that names every screen label.
 type jevSays string

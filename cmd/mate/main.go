@@ -3,7 +3,7 @@
 // `mate` and `mate <workspace-dir>` run the workspace's core in the
 // foreground and print its Office and City URLs; `mate console` opens the
 // console. Most other subcommands are the agent-facing CLI that Mates and
-// Crews call from inside their Herdr panes.
+// Crews call from their own shells.
 package main
 
 import (

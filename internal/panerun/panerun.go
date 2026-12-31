@@ -2,8 +2,8 @@
 // sibling host panes (docs/mvp.md M13): the agent stage and the file
 // review. The host creates each pane once, running `mate pane serve`, and
 // the Console then tells the pane what to show over a unix socket. The
-// runner swaps its one child program in place - `herdr agent attach` for
-// the stage, `fresh <worktree>` for the review - so a switch never
+// runner swaps its one child program in place - `mate peek --follow` for a
+// crew on the stage, `fresh <worktree>` for the review - so a switch never
 // closes or re-splits a pane, and the column widths the host set at the
 // start stay as they are.
 //

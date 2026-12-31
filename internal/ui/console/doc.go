@@ -1,12 +1,12 @@
 // Package console is the G6 Console: a Bubble Tea model that renders the
 // Workspace -> Project -> {Mate, Crew} navigation tree and acts on it. It is
-// a controller only. An agent's own terminal is never drawn here: Enter on a
-// Mate or Crew row asks the host terminal (Ghostty, WezTerm) to show
-// `herdr agent attach` in the next pane (docs/mvp.md M10), and the Console
-// stays on the tree.
+// a controller only. An agent's own work is never drawn here: Enter on a Mate
+// row asks the host terminal (Ghostty, WezTerm) to run the Mate's REPL in the
+// next pane, on a Crew row to follow what its agent does there
+// (docs/mvp.md M10), and the Console stays on the tree.
 //
-// This package must never import internal/persistence, internal/runtime or
-// internal/host, and must never call Herdr. It reaches the core only
+// This package must never import internal/persistence, internal/spawn or
+// internal/host, and must never ask an agent's host itself. It reaches the core only
 // through internal/coreapi's contract, never internal/core, its socket
 // client or the dashboard. It only knows internal/query's read types and
 // caller-supplied seams: coreapi.LoadFunc (how to re-read the tree),
@@ -14,8 +14,8 @@
 // coreapi's actions), StageFunc (stage.go: show an agent in the
 // next pane), CommandViewFunc (a tool key of Snapshot.Commands - `e`, the crew's
 // report - in a tab beside the Console) and ClipboardFunc (OSC 52 for y). The CLI layer in cmd/mate is
-// the only place those seams are built, which is where the persistence,
-// runtime and host access actually happens (G6 gate, see
+// the only place those seams are built, which is where the access to the
+// store, the agents and the host terminal actually happens (G6 gate, see
 // docs/phase1/roadmap.md's G6 section and internal/query/types.go).
 // boundary_test.go enforces that rather than trusting this paragraph.
 //

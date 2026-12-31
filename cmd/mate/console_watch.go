@@ -9,9 +9,7 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/core"
 	"github.com/nguyenngocanh94/mate/internal/crewstate"
 	"github.com/nguyenngocanh94/mate/internal/db"
-	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/loopstat"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
@@ -21,42 +19,17 @@ import (
 
 // The observer's wiring (mvp.md task 18). It lives here, beside the
 // Console's other seams, for the same reason they do: internal/query is
-// file-only and internal/ui/console may reach neither Herdr nor
+// file-only and internal/ui/console may reach neither a crew's host nor
 // internal/watch (its boundary test), so the one place that can build an
-// observer over the live runtime is this package. What the observer saw is
+// observer over the live hosts is this package. What the observer saw is
 // put into the snapshot by internal/core (CON-208).
 
-// consoleWatcher builds the observer for an open workspace.
+// consoleWatcherWithTimeline is the observer for a workspace, and the M5
+// timeline: the observer is the single writer of `.mate/mate.db`, recording
+// at the end of every poll what the files say.
 //
-// It opens its own *store.Workspace over the same directory rather than
-// sharing the Console's. A Workspace caches workspace.yaml and rewrites that
-// cache on every LoadConfig - which query.Load does on every refresh, on the
-// UI goroutine - while the observer polls on its own. Two handles over the
-// same files cost one more yaml read per poll and remove the shared mutable
-// state entirely; the files themselves are read and appended under flock.
-//
-// It records no timeline: a database handle holds an advisory lock for as
-// long as it is open, so the one place that opens it is the one place that
-// can close it. engineOptions uses consoleWatcherWithTimeline for that
-// reason, and the engine it builds closes the handle (internal/core).
-func consoleWatcher(dir string, deps spawn.Deps) (*watch.Watcher, error) {
-	ws, err := store.Open(dir)
-	if err != nil {
-		return nil, err
-	}
-	deps = roundDeps(deps)
-	return watch.New(ws, watch.Deps{
-		Runtime:  deps.Runtime,
-		Handle:   consoleCrewHandle(ws, deps),
-		Session:  consoleSession(ws, deps),
-		Direct:   spawn.CrewHostWatch(ws),
-		Observer: deps.Observer,
-	}), nil
-}
-
-// consoleWatcherWithTimeline is consoleWatcher plus the M5 timeline: the
-// observer becomes the single writer of `.mate/mate.db`, recording at the
-// end of every poll what the files say.
+// It opens its own *store.Workspace over the same directory: a Workspace
+// caches workspace.yaml, and the observer polls on a goroutine of its own.
 //
 // The returned handle owns the database and its advisory lock; the
 // caller closes it when the workspace closes. Since CON-162 a second
@@ -78,7 +51,6 @@ func consoleWatcherWithTimeline(dir string, deps spawn.Deps) (*watch.Watcher, *d
 // handle, whose workspace.yaml the engine keeps current: a round then does
 // not read the file again (watch.Deps.SharedConfig, CON-270).
 func engineWatcher(ws *store.Workspace, deps spawn.Deps, stats *loopstat.Recorder, shared bool) (*watch.Watcher, *db.DB, *timeline.Ingester, error) {
-	deps = roundDeps(deps)
 	// The round first: `mate core stats` lists the loops as they were named.
 	round := stats.Loop(core.LoopObserver)
 	var watcher *watch.Watcher
@@ -88,19 +60,15 @@ func engineWatcher(ws *store.Workspace, deps spawn.Deps, stats *loopstat.Recorde
 			return nil, nil, nil, err
 		}
 		watcher = watch.New(ws, watch.Deps{
-			Runtime:  deps.Runtime,
-			Handle:   consoleCrewHandle(ws, deps),
-			Session:  consoleSession(ws, deps),
-			Direct:   spawn.CrewHostWatch(ws),
-			Observer: deps.Observer,
-			Pass:     round,
+			Direct: spawn.CrewHostWatch(ws),
+			Pass:   round,
 
 			SharedConfig: shared,
 		})
 		return watcher, nil, nil, nil
 	}
 	ingest := timeline.New(ws, handle, timeline.Deps{
-		SessionRef: consoleSessionRef(ws, deps),
+		SessionRef: consoleSessionRef(ws),
 		Harnesses:  deps.Harnesses,
 		// The readings of the round that has just finished: Poll swaps the
 		// health snapshot in before it calls the ingest, and the closure
@@ -113,11 +81,7 @@ func engineWatcher(ws *store.Workspace, deps spawn.Deps, stats *loopstat.Recorde
 		},
 	})
 	watcher = watch.New(ws, watch.Deps{
-		Runtime:  deps.Runtime,
-		Handle:   consoleCrewHandle(ws, deps),
-		Session:  consoleSession(ws, deps),
 		Direct:   spawn.CrewHostWatch(ws),
-		Observer: deps.Observer,
 		Timeline: timedIngest{ingest, stats.Loop(core.LoopIngest)},
 		// The same *timeline.Ingester is also the budget check (mvp.md M5
 		// task 27): it already holds the writable db.DB and the workspace
@@ -131,22 +95,6 @@ func engineWatcher(ws *store.Workspace, deps spawn.Deps, stats *loopstat.Recorde
 		SharedConfig: shared,
 	})
 	return watcher, handle, ingest, nil
-}
-
-// roundDeps is deps with a runtime that answers each watcher round from one
-// Herdr inventory (runtime.RoundCache, CON-264). Everything the watcher's
-// round asks Herdr goes through it: the crew handles (spawn.CrewHandle's
-// session lookup), the session check, each crew's agent, and the timeline
-// ingest's session ref, which runs at the end of the same Poll - so a round
-// is one `session list` and one `agent list` however many crews are open,
-// and the ingest asks nothing the watcher has not. Poll begins the round
-// (watch.Rounds). Only the watcher's own copy of deps holds it; the
-// snapshot, sends and spawns ask Herdr directly, as before.
-func roundDeps(deps spawn.Deps) spawn.Deps {
-	if deps.Runtime != nil {
-		deps.Runtime = runtime.NewRoundCache(deps.Runtime)
-	}
-	return deps
 }
 
 // timedIngest is the observer's ingest, each pass recorded in stat
@@ -180,63 +128,27 @@ func roundScope(round watch.Round) timeline.Scope {
 	return timeline.Scope{Sweep: round.Sweep, Projects: round.Projects}
 }
 
-// consoleSessionRef is timeline.SessionRefFunc over the Herdr adapter: the
-// `agent_session.value` Herdr records for a crew's agent, which for Codex is
-// the rollout id and for Claude is nothing at all (measured 2026-09-20,
-// Herdr 0.8.2). It lives here for the reason consoleCrewHandle does:
-// internal/timeline may not reach Herdr. A direct crew's own host says it.
-func consoleSessionRef(ws *store.Workspace, deps spawn.Deps) timeline.SessionRefFunc {
+// consoleSessionRef is timeline.SessionRefFunc over the crews' hosts: the
+// session a crew's own host says its agent is in, "" for a crew an older mate
+// left in a Herdr pane. It lives here because internal/timeline may not reach
+// a host.
+func consoleSessionRef(ws *store.Workspace) timeline.SessionRefFunc {
 	return func(ctx context.Context, project, crew string) (string, error) {
-		if meta, err := ws.ReadCrewMeta(project, crew); err == nil && store.CrewDirect(meta) {
-			return spawn.CrewHostSession(ctx, ws, project, crew, meta), nil
-		}
-		handle, _, err := spawn.CrewHandle(ctx, ws, deps, project, crew)
-		if err != nil {
+		meta, err := ws.ReadCrewMeta(project, crew)
+		if err != nil || !store.CrewDirect(meta) {
 			return "", err
 		}
-		observed, err := deps.Runtime.InspectAgent(ctx, handle)
-		if err != nil {
-			return "", err
-		}
-		return observed.SessionRef, nil
-	}
-}
-
-// consoleCrewHandle is watch.HandleFunc over spawn.CrewHandle: the recorded
-// `crews/<id>.meta` resolved against the session Herdr currently answers
-// for, with the screen profile of the harness it records. The observer takes
-// it as a function so it imports nothing that could start or stop an agent.
-func consoleCrewHandle(ws *store.Workspace, deps spawn.Deps) watch.HandleFunc {
-	return func(ctx context.Context, project, crew string) (runtime.AgentHandle, harness.ScreenProfile, error) {
-		handle, kind, err := spawn.CrewHandle(ctx, ws, deps, project, crew)
-		if err != nil {
-			return runtime.AgentHandle{}, nil, err
-		}
-		screens, err := deps.Harnesses.Screen(kind)
-		if err != nil {
-			return runtime.AgentHandle{}, nil, err
-		}
-		return handle, screens, nil
-	}
-}
-
-// consoleSession is watch.SessionFunc over the same session check the stage
-// preflight uses: the observer hears that Herdr is gone whether or not any
-// crew is open to resolve a handle for.
-func consoleSession(ws *store.Workspace, deps spawn.Deps) watch.SessionFunc {
-	return func(ctx context.Context) error {
-		return herdrSession(ctx, ws, deps)
+		return spawn.CrewHostSession(ctx, ws, project, crew, meta), nil
 	}
 }
 
 // healthReadings turns the observer's snapshot into what the timeline ingest
-// reads. It lives here rather than in internal/watch for the reason
-// consoleCrewHandle does: the observer's own imports stay to what it needs to
-// watch, and this package is the one place that already holds both halves.
+// reads. It lives here rather than in internal/watch because the observer's
+// own imports stay to what it needs to watch, and this package is the one
+// place that already holds both halves.
 //
 // The composer word travels as crewstate's, the spelling `mate state` and
-// the console already share, so internal/timeline needs neither internal/send
-// nor the Herdr adapter it pulls in.
+// the console already share.
 func healthReadings(snapshot map[watch.CrewRef]watch.Health) []timeline.HealthReading {
 	out := make([]timeline.HealthReading, 0, len(snapshot))
 	for ref, h := range snapshot {

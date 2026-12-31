@@ -2,13 +2,13 @@
 // the seven states, who is allowed to set each one, and the fixed order a
 // displayed state is resolved in. It also decides the second column
 // `mate state <project> <crew>` prints - health, which is an observation
-// of the pane and not a state at all.
+// of the agent and not a state at all.
 //
 // Everything here is pure. Declare takes the three recorded facts (the
 // crew's `.meta`, whether the observer has an open incident for it, the
 // verb of its last `.status` line) and returns the one state; Observe takes
 // what a caller saw of the runtime and returns the health line. Neither
-// reads a file, a pane or Herdr, which is what lets the rules be tested as
+// reads a file or asks a host, which is what lets the rules be tested as
 // a table and lets every caller - the CLI, internal/query, a test - agree
 // on one answer.
 //
@@ -16,7 +16,7 @@
 // vocabulary for a status verb and for a composer reading is spelled out
 // here rather than imported from internal/box and internal/send, so that
 // crewstate stays a leaf a CLI, a read model and a console can all depend
-// on without pulling in file merging or Herdr. The callers translate; the
+// on without pulling in file merging or a host's protocol. The callers translate; the
 // table stays free of both.
 package crewstate
 
@@ -201,8 +201,8 @@ func Declare(d Declaration) State {
 	return StateSpawned
 }
 
-// Composer is what a caller's composer classifier said about the crew's
-// pane. It mirrors internal/send's four values without importing it.
+// Composer is whether a crew's agent works, as its host says it. It mirrors
+// internal/send's four values without importing it.
 type Composer string
 
 const (
@@ -213,62 +213,48 @@ const (
 )
 
 // HealthKind is the one-word observation beside the state. It is never a
-// state: it says what the runtime looks like right now, and a crew can be
-// `wait-mate` with a busy pane or `working` with an idle one without either
-// column being wrong (mvp.md section 4b, and decision 8 - Herdr's own
-// agent_status is not allowed to fill both columns).
+// state: it says what the agent does right now, and a crew can be `wait-mate`
+// with a busy agent or `working` with an idle one without either column being
+// wrong (mvp.md section 4b, and decision 8).
 type HealthKind string
 
 const (
-	// HealthBusy: the composer is mid-turn.
+	// HealthBusy: a turn or a background task runs.
 	HealthBusy HealthKind = "busy"
-	// HealthIdle: the composer is empty and waiting for a line.
+	// HealthIdle: the last turn ended, and the agent waits for a line.
 	HealthIdle HealthKind = "idle"
-	// HealthPending: unsubmitted text is sitting in the composer, so
-	// somebody is typing there.
-	HealthPending HealthKind = "pending"
-	// HealthUnrecognised: nothing on screen looks like a composer - a
-	// dialog, a scrolled transcript, a harness still starting.
+	// HealthUnrecognised: an agent still starting, or one nobody can tell
+	// about.
 	HealthUnrecognised HealthKind = "unrecognised"
-	// HealthNeeds: a crew with no terminal waits for something only a person
-	// can fix - a sign-in, a quota, an answer.
+	// HealthNeeds: the agent waits for something only a person can fix - a
+	// sign-in, a quota, an answer.
 	HealthNeeds HealthKind = "needs"
-	// HealthAgentGone: the meta names an agent Herdr no longer has.
+	// HealthAgentGone: the meta names an agent that runs no more.
 	HealthAgentGone HealthKind = "agent-gone"
 	// HealthNoAgent: the meta names no agent at all - nothing was ever
 	// started, or `crew stop` cleared it.
 	HealthNoAgent HealthKind = "no-agent"
 )
 
-// Observation is what the caller saw of the runtime.
+// Observation is what the caller saw of a crew's agent.
 type Observation struct {
 	// AgentRecorded is whether `.meta` names an agent.
 	AgentRecorded bool
-	// AgentFound is whether Herdr still has that agent. Only meaningful
-	// when AgentRecorded is true.
+	// AgentFound is whether its host runs. Only meaningful when
+	// AgentRecorded is true.
 	AgentFound bool
-	// Composer is the pane's classification. Only meaningful when
-	// AgentFound is true.
-	Composer Composer
-	// Evidence is the line the classifier recognised, carried through so
-	// the health column can show what it was read from.
-	Evidence string
-	// Source names the observer that read the pane ("fixture", "jev").
-	// Only meaningful when AgentFound is true.
-	Source string
-	// Direct is a crew with no pane: AgentFound is whether its host runs,
-	// and Host the health that host reported, in place of a Composer.
-	Direct bool
-	Host   Health
+	// Host is the health that host reported. Only meaningful when AgentFound
+	// is true.
+	Host Health
 }
 
 // Health is the observation half of the `mate state` line.
 type Health struct {
 	Kind   HealthKind
 	Detail string
-	// Source is the observer that read the pane, or "host" for a crew with
-	// none, empty when nothing was read (no agent recorded, or the agent is
-	// gone).
+	// Source is who said it: "host", or "processes" for a crew an older mate
+	// left in a Herdr pane; empty when nobody was asked (no agent recorded,
+	// or the agent is gone).
 	Source string
 }
 
@@ -280,39 +266,15 @@ func (h Health) String() string {
 }
 
 // Observe turns what the caller saw into one health reading, in order: no
-// agent recorded, agent recorded but gone, then the composer.
+// agent recorded, agent recorded but gone, then its host's word.
 func Observe(o Observation) Health {
-	if !o.AgentRecorded {
+	switch {
+	case !o.AgentRecorded:
 		return Health{Kind: HealthNoAgent, Detail: "no agent is recorded for this crew"}
+	case !o.AgentFound:
+		return Health{Kind: HealthAgentGone, Detail: "the crew's host is gone"}
 	}
-	if o.Direct {
-		if !o.AgentFound {
-			return Health{Kind: HealthAgentGone, Detail: "the crew's host is gone"}
-		}
-		return o.Host
-	}
-	if !o.AgentFound {
-		return Health{Kind: HealthAgentGone, Detail: "the recorded agent is not in herdr"}
-	}
-	h := Health{Source: o.Source}
-	switch o.Composer {
-	case ComposerBusy:
-		h.Kind, h.Detail = HealthBusy, o.Evidence
-	case ComposerEmpty:
-		h.Kind, h.Detail = HealthIdle, "composer empty"
-	case ComposerPending:
-		h.Kind, h.Detail = HealthPending, detailOr(o.Evidence, "unsubmitted text in the composer")
-	default:
-		h.Kind, h.Detail = HealthUnrecognised, detailOr(o.Evidence, "no composer recognised on screen")
-	}
-	return h
-}
-
-func detailOr(evidence, fallback string) string {
-	if strings.TrimSpace(evidence) == "" {
-		return fallback
-	}
-	return evidence
+	return o.Host
 }
 
 // Input is everything Decide needs: the recorded facts behind the state and
@@ -323,7 +285,7 @@ type Input struct {
 }
 
 // Result is one verdict: `state: <state> · health: <health>`, followed by
-// ` · via <observer>` when a pane was read.
+// ` · via <source>` when somebody was asked.
 type Result struct {
 	State  State
 	Health Health
@@ -340,7 +302,7 @@ func (r Result) Line() string {
 
 // Decide is Declare and Observe together, which is exactly what
 // `mate state` prints. The two halves never consult each other: a state
-// is what the record says and health is what the pane looks like, and
+// is what the record says and health is what the agent does, and
 // letting one correct the other is how the two columns stop meaning
 // anything.
 func Decide(in Input) Result {

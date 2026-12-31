@@ -64,12 +64,12 @@ CODEX_HOME={{CODEX_HOME}}
 }
 --- end {{WORKSPACE}}/.mate/projects/shop/mate/.claude/settings.json ---
 
---- created {{WORKSPACE}}/.mate/projects/shop/mate/.claude/skills/crew-recovery/SKILL.md mode=-rw-r--r-- bytes=12606 ---
-(rendered asset) sha256=291394b9afdf55f8bcb295417ad36f0f0d206aae9849060e31da6b969377dacb
+--- created {{WORKSPACE}}/.mate/projects/shop/mate/.claude/skills/crew-recovery/SKILL.md mode=-rw-r--r-- bytes=10129 ---
+(rendered asset) sha256=6aff47e55394f01a7597d2f8a955830a6065af67430869f11d9c35044120bc6a
 --- end {{WORKSPACE}}/.mate/projects/shop/mate/.claude/skills/crew-recovery/SKILL.md ---
 
---- created {{WORKSPACE}}/.mate/projects/shop/mate/.claude/skills/mate-commands/SKILL.md mode=-rw-r--r-- bytes=16015 ---
-(rendered asset) sha256=048e97d1d773277ba3e3cecfcf4c09d0ef40b29490dc8ad718c304caf4eca8d6
+--- created {{WORKSPACE}}/.mate/projects/shop/mate/.claude/skills/mate-commands/SKILL.md mode=-rw-r--r-- bytes=16080 ---
+(rendered asset) sha256=a2320463ed2eb281195d605730d12c5144f55d539e2986d6c29118175cb61a25
 --- end {{WORKSPACE}}/.mate/projects/shop/mate/.claude/skills/mate-commands/SKILL.md ---
 
 --- created {{WORKSPACE}}/.mate/projects/shop/mate/.claude/skills/new-task/SKILL.md mode=-rw-r--r-- bytes=21748 ---

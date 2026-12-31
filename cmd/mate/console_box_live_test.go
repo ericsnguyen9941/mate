@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,13 +11,8 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/brief/brieftest"
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
-	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/harness/codex"
-	"github.com/nguyenngocanh94/mate/internal/process"
 	"github.com/nguyenngocanh94/mate/internal/query"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/runtime/herdr"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
@@ -32,7 +26,7 @@ import (
 //  1. a real Claude Mate and a real Codex crew
 //  2. the crew writes `needs-decision:` and stops its turn
 //  3. the box - the same query.BoxView the rail draws - shows that entry
-//  4. the reply action types "A" into the crew's own pane
+//  4. the reply action says "A" to the crew itself
 //  5. the crew continues and writes `wait-mate: chose A`
 //  6. the resolve action hands the `resolve:` line - the question, the
 //     status file and the `mate send` that answers the crew - to the Mate
@@ -40,20 +34,20 @@ import (
 //     records a mate line - which it only can after reading the file the
 //     resolve line pointed it at
 //
-// Everything runs through the seams cmdConsole wires (the engine's Act over the
-// real Herdr adapter). The Bubble Tea Program is not run - it needs a
-// terminal - but no part of the path being proved lives inside it.
-// Not parallel: a live test drives this machine's Herdr and harness CLIs.
+// Everything runs through the seams cmdConsole wires (the engine's Act).
+// The Bubble Tea Program is not run - it needs a terminal - but no part of the
+// path being proved lives inside it.
+// Not parallel: a live test drives this machine's harness CLIs.
 func TestLiveConsoleBoxRoundTrip(t *testing.T) {
 	requireConsoleLive(t)
-	session, configHome := consoleLiveLab(t)
+	consoleLiveLab(t)
 
 	root := liveWorkspaceRoot(t)
 	w, err := store.Init(root, workspaceDefaults())
 	if err != nil {
 		t.Fatalf("store.Init: %v", err)
 	}
-	consoleUseLabSession(t, w, session)
+	crewsInHosts(t, w)
 	if w, err = store.Open(root); err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -67,26 +61,7 @@ func TestLiveConsoleBoxRoundTrip(t *testing.T) {
 		t.Fatalf("AddProject: %v", err)
 	}
 
-	names := runtime.NewMemoryNameRegistry()
-	rt := herdr.NewHerdr(process.ExecRunner{})
-	rt.Names = names
-	rt.StartServer = func(context.Context, string) error {
-		t.Fatal("the lab session is provisioned by the runner; this test must not start a Herdr server")
-		return nil
-	}
-	deps := spawn.Deps{
-		Harnesses:            harnesses,
-		Runtime:              rt,
-		Names:                names,
-		ConfigHome:           configHome,
-		Binary:               consoleBinaryPath(t),
-		ReadinessTimeout:     90 * time.Second,
-		StartupPromptTimeout: 60 * time.Second,
-		StartTimeout:         60 * time.Second,
-	}
-	marker := filepath.Join(configHome, "mate", "session-owners", session)
-	_ = os.Remove(marker)
-	t.Cleanup(func() { _ = os.Remove(marker) })
+	deps := labDeps(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
@@ -119,28 +94,15 @@ func TestLiveConsoleBoxRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SpawnCrew: %v", err)
 	}
-	t.Logf("spawned crew %s in pane %s (branch %s)", crewRes.Agent, crewRes.Pane, crewRes.Branch)
-	if crewRes.DeliveryWarning != "" {
-		t.Logf("brief delivery warning: %s\n%s", crewRes.DeliveryWarning, crewRes.PaneTail)
-	}
+	t.Logf("spawned crew %s (branch %s)", crewRes.Agent, crewRes.Branch)
 
-	crewHandle := runtime.AgentHandle{
-		Session: runtime.SessionHandle{Name: session, ConfigHome: configHome},
-		Name:    crewRes.Agent, RawID: "k3", Kind: codex.KindCodex,
-	}
-	paneTail := func() string {
-		screen, readErr := rt.ReadAgent(ctx, crewHandle, harness.ReadRecentUnwrapped, 40)
-		if readErr != nil {
-			return "(pane not readable: " + readErr.Error() + ")"
-		}
-		return harness.StartupScreenTail(screen, 20)
-	}
+	crewTail := crewTail(ctx, w, "shop", "k3")
 
 	// 3. The needs-decision entry, read the way the rail reads it. Waiting
 	// on the box rather than on the raw file is the point: what the reader
 	// sees is query.BoxView, and an entry that does not reach it is not in
 	// the rail whatever the file says.
-	ask := waitForBoxEntry(t, ctx, w, "shop", 180*time.Second, paneTail, func(e query.BoxEntry) bool {
+	ask := waitForBoxEntry(t, ctx, w, "shop", 180*time.Second, crewTail, func(e query.BoxEntry) bool {
 		return e.Kind == query.BoxStatus && e.Verb == "needs-decision"
 	})
 	t.Logf("box shows: %s %s %s (attention=%v, resolve=%q)", e2s(ask), ask.Verb, ask.Text, ask.Attention, ask.Resolve)
@@ -152,23 +114,13 @@ func TestLiveConsoleBoxRoundTrip(t *testing.T) {
 		t.Fatalf("resolve line = %q, want %q", ask.Resolve, wantResolve)
 	}
 
-	// 4. The `r` key's action: one line into the crew's own composer. The
-	// crew's turn does not necessarily end the instant it appends the
-	// status line - Codex can keep working for a few more seconds - so a
-	// busy composer here is retried rather than treated as a failure; the
-	// action itself never types over a busy pane (send.ErrAgentBusy).
-	var replyOut string
-	replyDeadline := time.Now().Add(90 * time.Second)
-	for {
-		replyOut, err = action(ctx, coreapi.ActionRequest{
-			Action: coreapi.ActionReply, Target: "shop", TargetKind: "project", Crew: "k3", Input: "A"})
-		if err == nil {
-			break
-		}
-		if !errors.Is(err, send.ErrAgentBusy) || time.Now().After(replyDeadline) {
-			t.Fatalf("reply action: %v\npane:\n%s", err, paneTail())
-		}
-		time.Sleep(2 * time.Second)
+	// 4. The `r` key's action: one line to the crew itself. Its turn does not
+	// necessarily end the instant it appends the status line; its host takes
+	// the line in the meantime.
+	replyOut, err := action(ctx, coreapi.ActionRequest{
+		Action: coreapi.ActionReply, Target: "shop", TargetKind: "project", Crew: "k3", Input: "A"})
+	if err != nil {
+		t.Fatalf("reply action: %v\ncrew:\n%s", err, crewTail())
 	}
 	t.Logf("reply action: %s", replyOut)
 	assertSentLine(t, w, "shop", store.SourceUser, store.CrewTarget("k3"), "A")
@@ -176,7 +128,7 @@ func TestLiveConsoleBoxRoundTrip(t *testing.T) {
 	// 5. The crew continues. This is the whole of mvp.md section 4's answer
 	// protocol: no interaction row, no correlation id - to the crew the
 	// reply was simply a new prompt.
-	done := waitForBoxEntry(t, ctx, w, "shop", 240*time.Second, paneTail, func(e query.BoxEntry) bool {
+	done := waitForBoxEntry(t, ctx, w, "shop", 240*time.Second, crewTail, func(e query.BoxEntry) bool {
 		return e.Kind == query.BoxStatus && e.Verb == "wait-mate" && strings.Contains(strings.ToLower(e.Text), "chose a")
 	})
 	t.Logf("crew continued: %s %s", done.Verb, done.Text)
@@ -246,11 +198,11 @@ func waitForBoxEntry(t *testing.T, ctx context.Context, w *store.Workspace, proj
 		}
 		select {
 		case <-ctx.Done():
-			t.Fatalf("context ended waiting for a box entry; box:\n%s\npane:\n%s", last, tail())
+			t.Fatalf("context ended waiting for a box entry; box:\n%s\nagent:\n%s", last, tail())
 		case <-time.After(3 * time.Second):
 		}
 	}
-	t.Fatalf("no matching box entry within %s; box:\n%s\npane:\n%s", within, last, tail())
+	t.Fatalf("no matching box entry within %s; box:\n%s\nagent:\n%s", within, last, tail())
 	return query.BoxEntry{}
 }
 

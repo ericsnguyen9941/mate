@@ -11,13 +11,12 @@ import (
 type IncidentKind string
 
 const (
-	// IncidentStale is a status file that has not moved and the pane is not
-	// provably working.
+	// IncidentStale is a status file that has not moved, of a crew whose
+	// agent is not provably working.
 	IncidentStale IncidentKind = "stale"
-	// IncidentRuntimeLost is a crew whose Herdr pane or session disappeared.
+	// IncidentRuntimeLost is a crew whose host is gone.
 	IncidentRuntimeLost IncidentKind = "runtime_lost"
-	// IncidentWedged is a send that could not be verified into a pane for
-	// too long.
+	// IncidentWedged is a send that no agent took for too long.
 	IncidentWedged IncidentKind = "wedged"
 	// IncidentBudget is a token/usage budget signal: the observer's budget
 	// check (internal/timeline.CheckBudgets) files one when a crew's spend

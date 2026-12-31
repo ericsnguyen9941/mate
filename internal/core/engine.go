@@ -38,9 +38,6 @@ type Loop interface {
 type CrewHealth interface {
 	// Snapshot is the latest reading of every crew it has observed.
 	Snapshot() map[watch.CrewRef]watch.Health
-	// RuntimeNotice is its standing word about a Herdr it could not reach,
-	// and when it last failed to; empty once Herdr answers again.
-	RuntimeNotice() (string, time.Time)
 }
 
 // Watcher is the observer of mvp.md section 4b (internal/watch) as the
@@ -73,7 +70,7 @@ type Options struct {
 	// Workspace is the open workspace the engine runs for. Recovery
 	// repairs it.
 	Workspace *store.Workspace
-	// Watcher is the observer: it reads every open crew's pane, appends
+	// Watcher is the observer: it asks every open crew's host, appends
 	// what it concludes to incidents.log and, while it has the timeline,
 	// records the timeline at the end of each poll.
 	Watcher Watcher
@@ -211,6 +208,7 @@ type Engine struct {
 	dashboard *dashboardPart
 	notify    *notifyLoop
 	snaps     *snapshotCache
+	paneCrews paneCrews
 	// changes is the change feed the writers' notices land in (CON-260).
 	changes *Changes
 	// acted is set by an action that may have written what no notice
@@ -549,8 +547,7 @@ func awaitAll(waits []stopping, bound time.Duration) []string {
 	return late
 }
 
-// CrewHealth is the observer's readings: each crew's health, and its word
-// about a Herdr it could not reach.
+// CrewHealth is the observer's readings: each crew's health.
 func (e *Engine) CrewHealth() CrewHealth { return e.o.Watcher }
 
 // AutoStatus is the auto daemon's per-project state: when it last sent, and

@@ -16,7 +16,7 @@ import (
 )
 
 // The City's actions beyond the console's sheet (CON-142): talking to a
-// headless Mate the way its REPL does, reading a crew's screen, handing an
+// headless Mate the way its REPL does, reading what a crew does, handing an
 // inbox question to the Mate, and adding or removing a project. Each one is
 // still run by the console (Deps.Act), so a page never does what the
 // console could not.
@@ -127,14 +127,19 @@ func (s *Server) mateMore(p query.ProjectNode) []Button {
 // for running.
 func mateRunning(p query.ProjectNode) bool { return lookup(p.Mate.Actions, "stop").Available }
 
-// crewMore are a crew's City buttons: read its screen, ask Jev about it,
-// and hand each of its open questions to the Mate.
+// crewMore are a crew's City buttons: read what it does, ask Jev about it,
+// and hand each of its open questions to the Mate. A crew with no live agent
+// says what its binding says of it.
 func (s *Server) crewMore(p query.ProjectNode, c query.CrewNode) []Button {
 	live := c.Binding.IsKnown() && c.Binding.Value.Status == query.BindingActive
 	peek := Button{Action: actPeek, Label: "Peek", Available: live}
 	notice := Button{Action: actNotice, Label: "Explain notice", Available: live && s.deps.Notice}
 	if !live {
-		peek.Reason, notice.Reason = "no live agent to read", "no live agent to read"
+		peek.Reason = "no live agent to read"
+		if c.Binding.Reason != "" {
+			peek.Reason = c.Binding.Reason
+		}
+		notice.Reason = peek.Reason
 	} else if !s.deps.Notice {
 		notice.Reason = "Jev is not configured"
 	}

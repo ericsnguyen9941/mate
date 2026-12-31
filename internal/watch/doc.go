@@ -1,15 +1,12 @@
 // Package watch is the observer of docs/mvp.md section 4b: the one thing in
 // mate that notices a crew which can no longer speak for itself.
 //
-// Every poll, for every open crew of every project, it asks three questions
-// and nothing more:
+// Every poll, for every open crew of every project, it asks two questions and
+// nothing more:
 //
-//   - Is the agent the crew's `.meta` records still in Herdr's inventory
-//     (runtime.Adapter.InspectAgent, runtime.IsAgentNotFound)?
-//   - What is the pane showing (runtime.Adapter.ReadAgentStyled read by
-//     the screen.Observer in Deps, asked only when the screen's hash
-//     changed, in the background so a slow observer never holds the poll),
-//     and has that screen changed since last time?
+//   - What does the crew's own host say of its agent (Deps.Direct, direct.go):
+//     does it work, wait, or need somebody, since when, and when did it last
+//     write a line? The hosts of a project are asked all at once.
 //   - Has the crew appended anything to `crews/<id>.status`?
 //
 // From those it opens and resolves incidents in `incidents.log`. It writes
@@ -20,32 +17,26 @@
 //
 // Two kinds exist today:
 //
-//   - `stale`: the status file and the pane have both been unchanged for
-//     longer than the threshold, while the composer is not busy and the
-//     crew's last status verb is not one of the waiting verbs. A crew that
-//     asked a question (`needs-decision`), handed back (`wait-mate`) or
-//     reported it was done is waiting for a human, not stuck, and silence
-//     is the correct behaviour for it. Nor is a pane whose state, asked
-//     once of the still snapshot, is busy or busy_background: between
-//     turns, waiting on a shell or monitor it left running - until that
-//     pane has held still past the working ceiling (DefaultStaleWorkingAfter,
-//     project.yaml's stale_working_after, CON-281). Then it opens too,
-//     saying the pane reads as working, since a background task that hung
-//     leaves its crew waiting with nothing to wake it; only the pane or
-//     the status file moving resolves that one, not a busy composer.
-//   - `runtime_lost`: Herdr answered that it does not have that agent, and
-//     no `crew stop` of it is in flight or has closed it.
+//   - `stale`: the agent and the status file have both stood still for the
+//     threshold, and the crew's last status verb is not one of the waiting
+//     verbs. A crew that asked a question (`needs-decision`), handed back
+//     (`wait-mate`) or reported it was done is waiting for a human, not stuck,
+//     and silence is the correct behaviour for it. Nor is an agent at work, or
+//     one between turns that waits on a task it left running, until it has
+//     written no line for the working ceiling (DefaultStaleWorkingAfter,
+//     project.yaml's stale_working_after, CON-281): a background task that
+//     hung leaves its crew waiting with nothing to wake it. An agent that has
+//     needed a person for the threshold - a sign-in, a quota - is stale
+//     whatever the verb; at once, one that refused a message after its sender
+//     was told that it was kept; and so is a host that runs but has not
+//     answered for the threshold.
+//   - `runtime_lost`: the crew's host is dead, and nobody stops the crew or
+//     starts it again.
 //
-// A direct crew (store.CrewDirect) has no pane and Herdr knows nothing of it:
-// the round asks the crew's own host instead (Deps.Direct, direct.go), and
-// no question to Herdr is made or awaited for it. The incidents are the same
-// two. `runtime_lost` is a host that is dead while nobody stops the crew or
-// starts it again. `stale` is an agent that has been idle for the threshold,
-// or at work without a line for the working ceiling, under the same verbs; one
-// that has needed a person for the threshold - a sign-in, a quota - whatever
-// the verb; at once, one that refused a message after its sender was told
-// that it was kept; and a host that runs but has not answered for the
-// threshold.
+// A crew an older mate left in a Herdr pane (store.CrewInPane) has no host to
+// ask. Its status file is read and its incidents resolved when it writes or
+// closes, but none is opened for it, and it has no Health here: the process
+// list says how it is (spawn.PaneCrewHealth), not this package.
 //
 // Two more are filed through this package's seams at the end of a poll by
 // the timeline's ledger checks (internal/timeline): `budget`, a crew past
@@ -58,7 +49,7 @@
 //
 // Not every project is examined every round (CON-267). With the core's
 // change feed (Deps.Notices) a round examines a project that has an open
-// crew or a live Mate - whose panes, status lines and transcripts change
+// crew or a live Mate - whose agents, status lines and transcripts change
 // without telling anyone - one a notice named, and one never examined;
 // once a minute (DefaultSweepInterval) it examines every project. Without
 // a feed every round is such a sweep. Since an open crew's project is
@@ -66,16 +57,14 @@
 // The timeline ingest and the ledger checks after a round read the same
 // projects (Round).
 //
-// Both resolve when the condition clears - the pane changed, the composer
-// went busy again, the crew wrote a status line, the agent came back - and a
-// resolve is a new `resolved` line, never an edit.
+// Both resolve when the condition clears - the agent moved, the crew wrote a
+// status line, the host answers again - and a resolve is a new `resolved` line,
+// never an edit.
 //
-// What it refuses to conclude matters as much as what it detects. A read
-// that fails - Herdr unreachable, the pane unreadable, the recorded handle
-// unresolvable - produces no incident and no health, because "mate could not
-// look" is not evidence that anything is wrong (mvp.md decision 8: a
-// screen-scraped signal is never a conclusion). Only a positive
-// `agent_not_found` from Herdr opens `runtime_lost`.
+// What it refuses to conclude matters as much as what it detects. A question
+// that got no answer produces no incident and no health, because "mate could
+// not look" is not evidence that anything is wrong (mvp.md decision 8). Only a
+// host known to be dead opens `runtime_lost`.
 //
 // The observer lives in the console process. Closing the console means
 // nobody is watching and no new incidents appear; mvp.md section 4b accepts

@@ -350,7 +350,7 @@ func sampleTree() query.Snapshot {
 					AgentName: query.KnownField("mate-payments-api"),
 					Binding: query.KnownNote(query.BindingValue{
 						Status: query.BindingActive, AgentName: "mate-payments-api",
-						Runtime: "herdr", Session: "mate-acme", Tab: "mate/payments-api", Pane: "p-3f2a",
+						Runtime:    "host",
 						BoundSince: time.Date(2026, 9, 10, 9, 14, 2, 0, time.UTC), BoundSinceKind: query.BoundSinceActivated,
 					}, "recorded active; this does not prove the agent is alive"),
 					LastEvent: query.KnownField(query.EventValue{
@@ -384,9 +384,9 @@ func sampleTree() query.Snapshot {
 						AgentName: query.KnownField("crew-payments-api-1"),
 						Binding: query.KnownNote(query.BindingValue{
 							Status: query.BindingStale, AgentName: "crew-payments-api-1",
-							Runtime: "herdr", Session: "mate-acme", Tab: "crew/01J9P4P5", Pane: "p-2b91",
+							Runtime:    "host",
 							BoundSince: time.Date(2026, 9, 10, 10, 2, 14, 0, time.UTC), BoundSinceKind: query.BoundSinceActivated,
-						}, "recorded stale: mate could not confirm the agent stopped, and attach is refused while stale"),
+						}, "recorded stale: mate could not confirm the agent stopped, and it is not shown while stale"),
 						LastEvent: query.KnownField(query.EventValue{
 							EventType: "crew.failed", OccurredAt: time.Date(2026, 9, 10, 13, 21, 37, 0, time.UTC),
 						}),
@@ -415,7 +415,7 @@ func sampleTree() query.Snapshot {
 						AgentName: query.KnownField("crew-payments-api-2"),
 						Binding: query.KnownNote(query.BindingValue{
 							Status: query.BindingActive, AgentName: "crew-payments-api-2",
-							Runtime: "herdr", Session: "mate-acme", Tab: "crew/01J9P6Q6", Pane: "p-7c1e",
+							Runtime:    "host",
 							BoundSince: time.Date(2026, 9, 10, 13, 41, 5, 0, time.UTC), BoundSinceKind: query.BoundSinceActivated,
 						}, "recorded active; this does not prove the agent is alive"),
 						LastEvent: query.KnownField(query.EventValue{

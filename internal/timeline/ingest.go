@@ -16,7 +16,7 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/harness"
 )
 
-// HealthReading is one observation of one agent's pane. It is the only input
+// HealthReading is one observation of one agent. It is the only input
 // to this package that is not a file: nothing on disk records that a composer
 // was busy at 10:32:41, and a busy stretch nobody explains is exactly the
 // hole M5 exists to close.
@@ -33,10 +33,9 @@ type HealthReading struct {
 }
 
 // SessionRefFunc reports the harness session id the runtime records for one
-// crew's agent - Herdr's `agent_session.value`, which for Codex is the
-// rollout's session uuid. It is a seam for the same reason watch.HandleFunc
-// is one: this package must not be able to reach Herdr, let alone start
-// anything. An error or an empty string means "the runtime did not say", and
+// crew's agent - what its host says, which for Codex is the rollout's session
+// uuid. It is a seam because this package must not be able to reach an agent,
+// let alone start one. An error or an empty string means "nobody said", and
 // the locator falls through to its next rule.
 type SessionRefFunc func(ctx context.Context, project, crew string) (string, error)
 
@@ -63,15 +62,15 @@ type Deps struct {
 	// becomes a `thinking` action. Zero means DefaultThinkingGap.
 	ThinkingGap time.Duration
 	// ProjectTimeout bounds what one project's pass of Ingest waits on
-	// outside the process - git and Herdr - not the pass itself. Zero means
+	// outside the process - git and the crews' hosts - not the pass itself. Zero means
 	// DefaultProjectTimeout.
 	ProjectTimeout time.Duration
 }
 
-// DefaultProjectTimeout bounds the git and Herdr calls of one project's pass
-// of a poll's ingest. The pass runs git per crew and asks Herdr for session
-// refs, at the end of every observer round: a git or a Herdr that never
-// answers must cost the round this long, not the round itself. Reindex is
+// DefaultProjectTimeout bounds the git calls and the questions to hosts of one
+// project's pass of a poll's ingest. The pass runs git per crew and asks hosts
+// for session refs, at the end of every observer round: a git or a host that
+// never answers must cost the round this long, not the round itself. Reindex is
 // not bounded - it is one transaction over every project, run by a person
 // who can interrupt it.
 //
@@ -79,8 +78,8 @@ type Deps struct {
 // pass that is rolled back for running out of time leaves the next pass the
 // same work plus whatever arrived meanwhile, so once a project's backlog took
 // longer than the bound no pass ever committed again. Measured 2026-10-30:
-// mihuv2 needed 49 s to catch up and froze for hours at 15 s. A git or Herdr
-// call that runs out the bound says nothing, which every caller already
+// mihuv2 needed 49 s to catch up and froze for hours at 15 s. A git call
+// or a question that runs out the bound says nothing, which every caller already
 // treats as "ask again next pass", and the pass still commits.
 const DefaultProjectTimeout = 15 * time.Second
 
@@ -319,7 +318,7 @@ func (i *Ingester) ingestAll(ctx context.Context, shared *sql.Tx, scope Scope) e
 	return errors.Join(errs...)
 }
 
-// ingestBounded is one project's pass of a poll, its git and Herdr calls
+// ingestBounded is one project's pass of a poll, its git calls and questions
 // within ProjectTimeout (DefaultProjectTimeout says why only those).
 func (i *Ingester) ingestBounded(ctx context.Context, project string, sweep bool) error {
 	// The wall clock, not deps.Now: that one dates the records.
@@ -359,7 +358,7 @@ func (i *Ingester) Reindex(ctx context.Context) error {
 // read from their cursors, and the causality pass runs last because it needs
 // every event of the pass to already have an id.
 //
-// external is the deadline of the pass's git and Herdr calls; zero is none.
+// external is the deadline of the pass's git calls and questions; zero is none.
 // sweep is a pass that trusts none of memo.go's keys.
 func (i *Ingester) ingestProject(ctx context.Context, project string, shared *sql.Tx, external time.Time, sweep bool) (err error) {
 	tx := shared
@@ -451,7 +450,7 @@ type pass struct {
 	tx      *sql.Tx
 
 	// external is the deadline of the pass's calls outside the process (git,
-	// Herdr); zero is none. See DefaultProjectTimeout.
+	// the crews' hosts); zero is none. See DefaultProjectTimeout.
 	external time.Time
 	// poll is a pass of Ingest, which commits on its own and may skip the
 	// sealed crews; a rebuild's pass is not one (seal.go). externalLate is

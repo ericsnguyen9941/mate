@@ -28,7 +28,7 @@ const configEvery = 30 * time.Second
 // (store's updateConfig swaps it in) and needs no read. The dashboard's
 // routes that list the projects (`/api/workspace`, `/api/board`,
 // `/api/news`, `/api/work`) read the shared workspace and no snapshot
-// (CON-208). It asks Herdr nothing. A file that does not read (missing,
+// (CON-208). It asks no agent's host. A file that does not read (missing,
 // broken, empty) leaves the configuration loaded before, as LoadConfig
 // does, and is read again once it changes.
 type configReloader struct {

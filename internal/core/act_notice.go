@@ -8,10 +8,8 @@ import (
 	"time"
 
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
-	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/matehost"
 	"github.com/nguyenngocanh94/mate/internal/notice"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
@@ -24,12 +22,12 @@ type NoticeClassifier interface {
 }
 
 // explainNotice is explain_notice (CON-141): Jev's suggestion for what the
-// Mate's or a Crew's screen shows. It ran in cmd/mate's consoleNoticeAction
-// until CON-215's B5 (CON-232). It receives no observer health and writes
-// no state. One explicit action produces one capture and one request,
-// bounded by a shared deadline.
+// last lines of the Mate's or a Crew's agent say. It ran in cmd/mate's
+// consoleNoticeAction until CON-215's B5 (CON-232). It receives no observer
+// health and writes no state. One explicit action produces one capture and
+// one request, bounded by a shared deadline.
 func (e *Engine) explainNotice(ctx context.Context, req coreapi.ActionRequest) (string, error) {
-	ws, deps, classifier := e.o.Workspace, e.o.Spawn, e.o.Notice
+	ws, classifier := e.o.Workspace, e.o.Notice
 	if classifier == nil {
 		// A guard only: ownAction has no explain_notice without Jev.
 		return "", errors.New("Jev is not configured")
@@ -41,13 +39,10 @@ func (e *Engine) explainNotice(ctx context.Context, req coreapi.ActionRequest) (
 	if err != nil {
 		return "", err
 	}
-	var handle runtime.AgentHandle
-	var kind harness.Kind
 	var screen string
 	switch {
 	case req.TargetKind == "mate" && req.Crew == "":
-		// A Mate has no screen: its host's last turns are what a screen
-		// would show (CON-225).
+		// A Mate's host has its last turns (CON-225).
 		host, err := spawn.MateHost(fresh, req.Target)
 		if err != nil {
 			return "", err
@@ -60,26 +55,18 @@ func (e *Engine) explainNotice(ctx context.Context, req coreapi.ActionRequest) (
 		if meta, err = fresh.ReadCrewMeta(req.Target, req.Crew); err != nil {
 			return "", err
 		}
-		if store.CrewDirect(meta) {
-			screen, _, err = spawn.PeekDirectCrew(ctx, fresh, req.Target, req.Crew, notice.MaxLines)
-		} else {
-			handle, kind, err = spawn.CrewHandle(ctx, fresh, deps, req.Target, req.Crew)
+		switch {
+		case store.CrewInPane(meta):
+			return "", fmt.Errorf("crew %s of %s has no host whose lines could be explained: an older mate started it in a Herdr pane; `mate crew relaunch %s %s` goes on without a terminal",
+				req.Crew, req.Target, req.Target, req.Crew)
+		case !store.CrewDirect(meta):
+			return "", crewNotRunning(fresh, req.Target, req.Crew)
+		}
+		if screen, _, err = spawn.PeekDirectCrew(ctx, fresh, req.Target, req.Crew, notice.MaxLines); err != nil {
+			return "", err
 		}
 	default:
 		return "", errors.New("notice explanation needs a Mate or Crew")
-	}
-	if err != nil {
-		return "", err
-	}
-	if screen == "" {
-		screens, err := deps.Harnesses.Screen(kind)
-		if err != nil {
-			return "", err
-		}
-		screen, err = deps.Runtime.ReadAgentStyled(ctx, handle, screens.ReadSource(), notice.MaxLines)
-		if err != nil {
-			return "", errors.New("cannot read terminal for notice explanation")
-		}
 	}
 	captured := time.Now()
 	result, err := classifier.Classify(ctx, screen)
@@ -90,17 +77,17 @@ func (e *Engine) explainNotice(ctx context.Context, req coreapi.ActionRequest) (
 	if !ok {
 		return "", errors.New("unrecognized notice classification")
 	}
-	return fmt.Sprintf("Jev suggests: %s\n\nAdvisory only; inspect the current pane before acting.\nCaptured: %s\n\nModel confidence: %.2f (not measured accuracy)\nModel: %s\nInput tokens: %d\n\nNo automatic action is taken.",
+	return fmt.Sprintf("Jev suggests: %s\n\nAdvisory only; look at the agent itself before acting.\nCaptured: %s\n\nModel confidence: %.2f (not measured accuracy)\nModel: %s\nInput tokens: %d\n\nNo automatic action is taken.",
 		label, captured.Format(time.RFC3339), result.Confidence, notice.Model, result.InputTokens), nil
 }
 
-// hostScreenTurns is how many of a Mate's last turns stand in for its screen.
+// hostScreenTurns is how many of a Mate's last turns are read.
 const hostScreenTurns = 5
 
-// hostScreen is what a Mate's host shows of its last turns, as a
-// screen would: each turn's message, its reply and its error, the last
-// notice.MaxLines lines. A quota or sign-in failure of `claude -p` is in a
-// turn's error. A host with no turn yet has nothing to explain.
+// hostScreen is what a Mate's host has of its last turns, as text: each
+// turn's message, its reply and its error, the last notice.MaxLines lines. A
+// quota or sign-in failure of `claude -p` is in a turn's error. A host with no
+// turn yet has nothing to explain.
 func hostScreen(ctx context.Context, host matehost.Client) (string, error) {
 	items, err := host.History(ctx, hostScreenTurns)
 	if err != nil {
@@ -133,5 +120,5 @@ var noticeLabels = map[string]string{
 	"permission_required": "permission or trust requested",
 	"update_notice":       "software update notice",
 	"none":                "no current notice identified",
-	"unknown":             "unclear notice; inspect the pane",
+	"unknown":             "unclear notice; look at the agent itself",
 }

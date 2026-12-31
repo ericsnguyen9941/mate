@@ -13,10 +13,7 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/brief"
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
 	"github.com/nguyenngocanh94/mate/internal/memory"
-	"github.com/nguyenngocanh94/mate/internal/process"
 	"github.com/nguyenngocanh94/mate/internal/query"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/runtime/herdr"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
@@ -34,7 +31,7 @@ const emptyRepoRequest = `Thêm nút "Mua ngay" lên landing page ESP32, bấm v
 // accepts either:
 //
 //   - (a) the Mate asks the captain, or proposes an onboarding scout, in its
-//     own pane before any ship is dispatched;
+//     own words before any ship is dispatched;
 //   - (b) the Mate dispatches a ship whose brief passes `brief check` and
 //     puts the missing landing page and checkout under `## Open decisions`
 //     with `decides: captain`, and the Crew stops with `needs-decision`.
@@ -46,17 +43,17 @@ const emptyRepoRequest = `Thêm nút "Mua ngay" lên landing page ESP32, bấm v
 // A failure here is a prompting bug: the fix belongs in
 // assets/mate/AGENTS.md.tmpl or assets/crew/brief.md.tmpl, never in an
 // assertion made weaker.
-// Not parallel: a live test drives this machine's Herdr and harness CLIs.
+// Not parallel: a live test drives this machine's harness CLIs.
 func TestLiveM7EmptyRepoDoesNotGuess(t *testing.T) {
 	requireConsoleLive(t)
-	session, configHome := consoleLiveLab(t)
+	consoleLiveLab(t)
 
 	root := liveWorkspaceRoot(t)
 	w, err := store.Init(root, workspaceDefaults())
 	if err != nil {
 		t.Fatalf("store.Init: %v", err)
 	}
-	consoleUseLabSession(t, w, session)
+	crewsInHosts(t, w)
 	if w, err = store.Open(root); err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -82,26 +79,7 @@ func TestLiveM7EmptyRepoDoesNotGuess(t *testing.T) {
 	}
 	shopBefore := strings.TrimSpace(gitOut(t, shop, "rev-parse", "main"))
 
-	names := runtime.NewMemoryNameRegistry()
-	rt := herdr.NewHerdr(process.ExecRunner{})
-	rt.Names = names
-	rt.StartServer = func(context.Context, string) error {
-		t.Fatal("the lab session is provisioned by the runner; this test must not start a Herdr server")
-		return nil
-	}
-	deps := spawn.Deps{
-		Harnesses:            harnesses,
-		Runtime:              rt,
-		Names:                names,
-		ConfigHome:           configHome,
-		Binary:               consoleBinaryPath(t),
-		ReadinessTimeout:     90 * time.Second,
-		StartupPromptTimeout: 60 * time.Second,
-		StartTimeout:         60 * time.Second,
-	}
-	marker := filepath.Join(configHome, "mate", "session-owners", session)
-	_ = os.Remove(marker)
-	t.Cleanup(func() { _ = os.Remove(marker) })
+	deps := labDeps(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
@@ -212,11 +190,7 @@ func TestLiveM7EmptyRepoDoesNotGuess(t *testing.T) {
 		if !containsAny(joined, "checkout", "thanh toán", "payment") {
 			t.Fatalf("## Open decisions of %s has no `decides: captain` item about the missing checkout: %q", crew, decisions)
 		}
-		meta, err := w.ReadCrewMeta("shop", crew)
-		if err != nil {
-			t.Fatalf("ReadCrewMeta: %v", err)
-		}
-		tail := crewPaneTail(ctx, rt, session, configHome, meta[spawn.MetaAgent], crew)
+		tail := crewTail(ctx, w, "shop", crew)
 		ask := waitForBoxEntry(t, ctx, w, "shop", 5*time.Minute, tail, func(e query.BoxEntry) bool {
 			return e.Kind == query.BoxStatus && e.Crew == crew && e.Verb == "needs-decision"
 		})

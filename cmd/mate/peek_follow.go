@@ -18,8 +18,7 @@ import (
 
 // cmdPeekFollow implements `mate peek --follow`: the crew's log as it grows,
 // with how the crew is now on the last line. The Console's stage runs it for
-// a crew that has no terminal of its own. It is for a person's terminal
-// alone: it does not end by itself, so in a Mate's shell it would hold up
+// a crew. It is for a person's terminal alone: it does not end by itself, so in a Mate's shell it would hold up
 // the turn.
 func cmdPeekFollow(w *store.Workspace, project, crew string, lines int, stdout io.Writer) error {
 	f, ok := stdout.(*os.File)
@@ -50,8 +49,10 @@ func followCrew(ctx context.Context, w *store.Workspace, project, crew string, l
 		return observability.NewError(observability.CodeNotFound, fmt.Sprintf("there is no crew %s in %s", crew, project))
 	case meta[store.MetaNode] != "":
 		return errors.New("mate peek --follow reads a crew on this machine; this one runs on node " + meta[store.MetaNode])
+	case store.CrewInPane(meta):
+		return errCrewInPane(project, crew)
 	case !store.CrewDirect(meta):
-		return errors.New("mate peek --follow reads a crew that runs without a terminal; this one has a pane")
+		return errCrewStopped(project, crew)
 	}
 	fmt.Fprintf(out, "crew %s of %s, read only; tell it something with: mate send %s %s \"...\"\n", crew, project, project, crew)
 	last := ""

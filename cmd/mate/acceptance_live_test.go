@@ -11,9 +11,6 @@ import (
 	"time"
 
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
-	"github.com/nguyenngocanh94/mate/internal/process"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/runtime/herdr"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
@@ -45,10 +42,10 @@ const acceptanceLine = "Built with mate"
 //
 // A failure here is a manual bug, not a test bug: the fix is to make the
 // rendered AGENTS.md clearer, never to make this test accept less.
-// Not parallel: a live test drives this machine's Herdr and harness CLIs.
+// Not parallel: a live test drives this machine's harness CLIs.
 func TestLiveAcceptanceMateRunsATask(t *testing.T) {
 	requireConsoleLive(t)
-	session, configHome := consoleLiveLab(t)
+	consoleLiveLab(t)
 
 	// TMPDIR must not go through a symlink (docs/mvp.md section 7).
 	root := liveWorkspaceRoot(t)
@@ -56,7 +53,7 @@ func TestLiveAcceptanceMateRunsATask(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store.Init: %v", err)
 	}
-	consoleUseLabSession(t, w, session)
+	crewsInHosts(t, w)
 	if w, err = store.Open(root); err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -75,26 +72,7 @@ func TestLiveAcceptanceMateRunsATask(t *testing.T) {
 		t.Fatalf("AddProject: %v", err)
 	}
 
-	names := runtime.NewMemoryNameRegistry()
-	rt := herdr.NewHerdr(process.ExecRunner{})
-	rt.Names = names
-	rt.StartServer = func(context.Context, string) error {
-		t.Fatal("the lab session is provisioned by the runner; this test must not start a Herdr server")
-		return nil
-	}
-	deps := spawn.Deps{
-		Harnesses:            harnesses,
-		Runtime:              rt,
-		Names:                names,
-		ConfigHome:           configHome,
-		Binary:               consoleBinaryPath(t),
-		ReadinessTimeout:     90 * time.Second,
-		StartupPromptTimeout: 60 * time.Second,
-		StartTimeout:         60 * time.Second,
-	}
-	marker := filepath.Join(configHome, "mate", "session-owners", session)
-	_ = os.Remove(marker)
-	t.Cleanup(func() { _ = os.Remove(marker) })
+	deps := labDeps(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
@@ -160,12 +138,8 @@ func TestLiveAcceptanceMateRunsATask(t *testing.T) {
 		t.Logf("sent.log %s → %s: %s", e.Source, e.Target, e.Text)
 	}
 
-	stopped, err := spawn.StopCrew(ctx, w, deps, "shop", crew, true)
-	if err != nil {
-		t.Fatalf("StopCrew: %v", err)
-	}
-	if !stopped.TabClosed {
-		t.Error("StopCrew did not close the crew tab")
+	if stopped, err := spawn.StopCrew(ctx, w, deps, "shop", crew, true); err != nil || !stopped.Confirmed {
+		t.Fatalf("StopCrew = %+v, %v; want the agent gone", stopped, err)
 	}
 	if _, err := spawn.StopMate(ctx, w, deps, "shop"); err != nil {
 		t.Fatalf("StopMate: %v", err)

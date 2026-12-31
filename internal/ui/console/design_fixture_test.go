@@ -113,7 +113,7 @@ func designMate(project string, status query.MateStatus, since time.Time) query.
 	switch status {
 	case query.MateRunning, query.MateUnknown:
 		mate.Binding = query.KnownField(query.BindingValue{
-			Status: query.BindingActive, AgentName: agent, Runtime: "herdr", Session: "mate-acme",
+			Status: query.BindingActive, AgentName: agent, Runtime: "host",
 			BoundSince: since, BoundSinceKind: query.BoundSinceActivated,
 		})
 	default:
@@ -132,7 +132,7 @@ func designCrew(id, task string, status query.CrewStatus, harness query.HarnessK
 		}),
 		Repo: query.KnownField(query.RepoValue{RepoID: "payments-api", DisplayName: "payments-api", Path: "~/src/payments-api", DefaultBranch: "main"}),
 		Binding: query.KnownField(query.BindingValue{
-			Status: query.BindingActive, AgentName: agent, Runtime: "herdr", Session: "mate-acme",
+			Status: query.BindingActive, AgentName: agent, Runtime: "host",
 			BoundSince: created, BoundSinceKind: query.BoundSinceActivated,
 		}),
 		Error:     query.AbsentField[query.ErrorReason](notErrorState),

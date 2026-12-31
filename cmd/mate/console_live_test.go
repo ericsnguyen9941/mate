@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"fmt"
 	"os"
@@ -13,40 +12,38 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/harness/codex/codexlab"
 	"github.com/nguyenngocanh94/mate/internal/matehost"
+	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
 // requireConsoleLive gates this file the same way internal/spawn/live_test.go
-// gates its own proofs: a live Herdr lab session and a real Claude binary are
-// machine facts, and MATE_LIVE=1 is the single opt-in that claims them.
-// scripts/gotestreport allows TestLive* and nothing else to skip.
+// gates its own proofs: a real, signed-in harness CLI is a machine fact, and
+// MATE_LIVE=1 is the single opt-in that claims it. scripts/gotestreport allows
+// TestLive* and nothing else to skip.
 func requireConsoleLive(t *testing.T) {
 	t.Helper()
 	if os.Getenv("MATE_LIVE") != "1" {
-		t.Skip("set MATE_LIVE=1 to run live Herdr proofs")
+		t.Skip("set MATE_LIVE=1 to run live proofs")
 	}
 }
 
-func consoleLiveLab(t *testing.T) (session, configHome string) {
+// consoleLiveLab runs the Codex of a live test in a lab CODEX_HOME, never the
+// operator's ~/.codex (internal/harness/codex/codexlab).
+func consoleLiveLab(t *testing.T) {
 	t.Helper()
-	session = strings.TrimSpace(os.Getenv("MATE_HERDR_LIVE_SESSION"))
-	if session == "" {
-		t.Skip("set MATE_HERDR_LIVE_SESSION to a provisioned fm-lab-* Herdr session")
-	}
-	if session == "default" || session == "firstmate" {
-		t.Fatal("refusing to run a live console session against the default or firstmate session")
-	}
-	if !strings.HasPrefix(session, "fm-lab-") {
-		t.Fatalf("live test requires an fm-lab- session, got %q", session)
-	}
-	home := strings.TrimSpace(os.Getenv("HOME"))
-	if home == "" {
-		t.Fatal("HOME is required to resolve the Herdr socket")
-	}
-	// Every live test that reaches a lab session runs Codex in a lab
-	// CODEX_HOME, never the operator's ~/.codex (internal/harness/codex/codexlab).
 	codexlab.Home(t)
-	return session, filepath.Join(home, ".config")
+}
+
+// labDeps are the deps of a live test: this machine's harness CLIs, and hosts
+// run by a mate built from this tree.
+func labDeps(t *testing.T) spawn.Deps {
+	t.Helper()
+	return spawn.Deps{
+		Harnesses:        harnesses,
+		Binary:           consoleBinaryPath(t),
+		ReadinessTimeout: 90 * time.Second,
+		StartTimeout:     60 * time.Second,
+	}
 }
 
 // liveWorkspaceRoot is the directory a live proof builds its workspace in.
@@ -79,7 +76,7 @@ func liveWorkspaceRoot(t *testing.T) string {
 		t.Fatalf("MATE_LIVE_KEEP: %v", err)
 	}
 	if abs, _ := filepath.Abs(keep); abs != resolved {
-		t.Fatalf("MATE_LIVE_KEEP=%s goes through a symlink (resolves to %s); Herdr reports resolved cwds", keep, resolved)
+		t.Fatalf("MATE_LIVE_KEEP=%s goes through a symlink (resolves to %s); a harness reports its resolved cwd", keep, resolved)
 	}
 	// A subtest's name holds a "/", which MkdirTemp refuses in a pattern.
 	root, err := os.MkdirTemp(resolved, strings.ReplaceAll(t.Name(), "/", "-")+"-")
@@ -90,36 +87,23 @@ func liveWorkspaceRoot(t *testing.T) string {
 	return root
 }
 
-// consoleUseLabSession rewrites workspace.yaml's session name to the
-// provisioned lab, which the runner owns: store.Init derives the name from
-// the workspace path, and a lab run must not use that.
-func consoleUseLabSession(t *testing.T, w *store.Workspace, session string) {
+// crewsInHosts makes the workspace run its Crews in a Crew host.
+func crewsInHosts(t *testing.T, w *store.Workspace) {
 	t.Helper()
-	path := w.WorkspaceFile()
-	f, err := os.Open(path)
-	if err != nil {
+	if err := w.SetCrewRunner(store.CrewRunnerDirect); err != nil {
 		t.Fatal(err)
 	}
-	var out []string
-	scanner := bufio.NewScanner(f)
-	replaced := false
-	for scanner.Scan() {
-		line := scanner.Text()
-		if strings.HasPrefix(line, "session:") {
-			line = "session: " + session
-			replaced = true
+}
+
+// crewTail is what a crew's agent did last, so a timeout says that and not
+// only that nothing arrived.
+func crewTail(ctx context.Context, w *store.Workspace, project, crew string) func() string {
+	return func() string {
+		text, _, err := spawn.PeekDirectCrew(ctx, w, project, crew, 20)
+		if err != nil {
+			return "(not readable: " + err.Error() + ")"
 		}
-		out = append(out, line)
-	}
-	f.Close()
-	if err := scanner.Err(); err != nil {
-		t.Fatal(err)
-	}
-	if !replaced {
-		t.Fatalf("%s carries no session key", path)
-	}
-	if err := os.WriteFile(path, []byte(strings.Join(out, "\n")+"\n"), 0o644); err != nil {
-		t.Fatal(err)
+		return text
 	}
 }
 

@@ -24,7 +24,7 @@ func (m Model) withNoticeEntry(r row, entries []menuEntry) []menuEntry {
 		req.TargetKind, req.Crew = "crew", r.id
 	}
 	c := actionChoice{action: coreapi.ActionNotice, req: req, enabled: live && m.action != nil,
-		desc: "Sends up to 40 terminal lines to TypeSafe. Shows an advisory about this capture; does not act on it."}
+		desc: "Sends up to 40 lines of what the agent last did to TypeSafe. Shows an advisory about them; does not act on it."}
 	if !c.enabled {
 		c.desc = "unavailable · no active agent to read"
 	}

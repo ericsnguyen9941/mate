@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
+	"github.com/nguyenngocanh94/mate/internal/crewhost"
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 	"github.com/nguyenngocanh94/mate/internal/matehost"
 	"github.com/nguyenngocanh94/mate/internal/notice"
@@ -31,9 +32,11 @@ func TestConsoleNoticeReadsOnlySelectedAgent(t *testing.T) {
 		t.Run(target, func(t *testing.T) {
 			f := newBoxFixture(t)
 			f.host().SetHistory(matehost.Item{Text: "wake", Error: "Only 10% remains", Done: true})
-			f.rt.SetReadOutput(f.crew, "New update available\n›")
+			said := `{"at":"2026-11-05T10:00:00Z","kind":"said","text":"New update available"}` + "\n"
+			if err := os.WriteFile(filepath.Join(f.ws.CrewDir("shop", "k3"), crewhost.LogName), []byte(said), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			before, _ := query.Load(context.Background(), f.ws, consoleHarnesses(), nil)
-			callsBefore := len(f.rt.Calls)
 			count := 0
 			classifier := noticeFunc(func(ctx context.Context, screen string) (notice.Result, error) {
 				count++
@@ -54,10 +57,8 @@ func TestConsoleNoticeReadsOnlySelectedAgent(t *testing.T) {
 			if err != nil || count != 1 || !strings.Contains(text, "Advisory only") || !strings.Contains(text, "quota warning") {
 				t.Fatalf("result %q, %v; calls=%d", text, err, count)
 			}
-			for _, call := range f.rt.Calls[callsBefore:] {
-				if strings.Contains(call, "Send") || strings.Contains(call, "Prompt") || strings.Contains(call, "Stop") {
-					t.Fatalf("mutating runtime call: %s", call)
-				}
+			if lines := f.host().Lines(); len(lines) != 0 {
+				t.Fatalf("the Mate was told %q", lines)
 			}
 			after, _ := query.Load(context.Background(), f.ws, consoleHarnesses(), nil)
 			before.AsOf = after.AsOf
@@ -172,8 +173,8 @@ func writeEnv(t *testing.T, ws *store.Workspace, text string) {
 	}
 }
 
-// A Mate has no screen: the notice explanation reads its host's last turns
-// instead, and asks Herdr nothing (CON-225).
+// The notice explanation of a Mate reads its host's last turns, and asks Herdr
+// nothing (CON-225).
 func TestConsoleNoticeReadsTheMatesHost(t *testing.T) {
 	t.Parallel()
 	w, deps := consoleFixture(t, "shop")

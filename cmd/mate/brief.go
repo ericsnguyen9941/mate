@@ -12,7 +12,6 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/brief"
 	"github.com/nguyenngocanh94/mate/internal/node"
 	"github.com/nguyenngocanh94/mate/internal/observability"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
@@ -122,7 +121,7 @@ func cmdBriefAppend(args []string, stdin io.Reader, stdout, stderr io.Writer) er
 	if ran, err := tellOnNode(w, fs.Arg(0), fs.Arg(1), source, strings.TrimSpace(words), req, stdout, stderr); ran || err != nil {
 		return err
 	}
-	res, err := briefUpdate(context.Background(), w, liveDeps(w, stderr), fs.Arg(0), fs.Arg(1), words, revision, source, time.Now(), *fresh)
+	res, err := briefUpdate(context.Background(), w, baseDeps(), fs.Arg(0), fs.Arg(1), words, revision, source, time.Now(), *fresh)
 	return reportBriefUpdate(stdout, stderr, fs.Arg(0), fs.Arg(1), source, res, err)
 }
 
@@ -135,7 +134,6 @@ func reportBriefUpdate(stdout, stderr io.Writer, project, crew, source string, r
 	}
 	if err != nil {
 		if res.Appended || res.Revised {
-			printSendRefusalDetails(stderr, err)
 			fmt.Fprintf(stderr, "the update is in the brief but the crew was not told; once it is free, run: mate send %s %s %q\n", project, crew, res.Line)
 		}
 		return err
@@ -144,7 +142,7 @@ func reportBriefUpdate(stdout, stderr io.Writer, project, crew, source string, r
 		writeFreshSessionReport(stdout, project, crew, res.Verb, source, *res.Fresh)
 		return nil
 	}
-	fmt.Fprintln(stdout, sendSummaryLine(res.Report))
+	fmt.Fprintln(stdout, sendSummaryLine(res.Said))
 	return nil
 }
 
@@ -156,24 +154,24 @@ type briefAppendResult struct {
 	BriefPath string
 	Added     string
 	Line      string
-	Report    send.Report
+	Said      spawn.CrewSaid
 	// Fresh is the fresh session the words opened (CON-73) - on a resting
 	// crew, or on any crew with --fresh - and Verb the hand-back verb that
 	// made the crew resting ("spec change" with --fresh on a working
-	// crew). Nil when the words were typed into the pane.
+	// crew). Nil when the crew was told in the session it has.
 	Fresh *spawn.RelaunchResult
 	Verb  string
 }
 
 // briefAppend is brief append's core, separate from flag parsing so a test
-// can drive it over a fake runtime. It refuses before touching the brief
-// when the crew has no live agent to tell, because words nobody is told
-// about are a brief that disagrees with the work in flight.
+// can drive it. It refuses before touching the brief when the crew has no
+// live agent to tell, because words nobody is told about are a brief that
+// disagrees with the work in flight.
 //
 // A crew that has handed back is resting (CON-73): the words are a spec
 // change for a fix round, so after the append the crew gets a fresh
 // session whose third part is the appended text, not a line in its old
-// pane; fresh forces the same on a crew still working.
+// one; fresh forces the same on a crew still working.
 func briefAppend(ctx context.Context, w *store.Workspace, deps spawn.Deps, project, crew, words, source string, now time.Time, fresh bool) (briefAppendResult, error) {
 	return briefUpdate(ctx, w, deps, project, crew, words, "", source, now, fresh)
 }
@@ -188,21 +186,16 @@ func briefUpdate(ctx context.Context, w *store.Workspace, deps spawn.Deps, proje
 	if err := store.ValidateCrewID(crew); err != nil {
 		return res, err
 	}
-	resolved, err := resolveCrewHandle(ctx, w, deps, project, crew)
+	meta, err := w.ReadCrewMeta(project, crew)
 	if err != nil {
 		return res, err
 	}
-	if !resolved.AgentRecorded || !resolved.SessionRunning {
-		return res, observability.NewError(observability.CodeStateConflict,
-			fmt.Sprintf("crew %s/%s has no live agent to tell; the brief was not changed", project, crew))
+	if err := crewCanBeTold(ctx, w, project, crew, meta); err != nil {
+		return res, fmt.Errorf("%w; the brief was not changed", err)
 	}
 	current, err := os.ReadFile(res.BriefPath)
 	if err != nil {
 		return res, fmt.Errorf("brief append: %w", err)
-	}
-	meta, err := w.ReadCrewMeta(project, crew)
-	if err != nil {
-		return res, err
 	}
 	updated := string(current)
 	if revision != "" {
@@ -253,8 +246,28 @@ func briefUpdate(ctx context.Context, w *store.Workspace, deps spawn.Deps, proje
 		res.Fresh, res.Verb = &session, verb
 		return res, nil
 	}
-	res.Report, err = sendToCrew(ctx, w, deps, project, crew, res.Line, source, send.Options{})
+	res.Said, err = sendToCrew(ctx, w, project, crew, res.Line, source, false)
 	return res, err
+}
+
+// crewCanBeTold refuses a crew whose agent a line would not reach now.
+func crewCanBeTold(ctx context.Context, w *store.Workspace, project, crew string, meta map[string]string) error {
+	if store.CrewInPane(meta) {
+		return spawn.PaneCrewRefusal(project, crew)
+	}
+	alive := false
+	if store.CrewDirect(meta) && store.CrewRecorded(meta) {
+		var asked bool
+		if alive, asked = spawn.CrewHostAlive(ctx, w, project, crew); !asked {
+			return observability.NewError(observability.CodeRuntimeUnavailable,
+				fmt.Sprintf("the host of crew %s/%s could not be asked whether it runs", project, crew))
+		}
+	}
+	if !alive {
+		return observability.NewError(observability.CodeStateConflict,
+			fmt.Sprintf("crew %s/%s has no live agent to tell", project, crew))
+	}
+	return nil
 }
 
 // briefAppendLine is the one line a Crew receives after `brief append`.
@@ -300,7 +313,7 @@ func cmdBriefRevise(args []string, stdout, stderr io.Writer) error {
 	if ran, err := tellOnNode(w, fs.Arg(0), fs.Arg(1), source, "The task specification was revised; reread the whole # Task.", req, stdout, stderr); ran || err != nil {
 		return err
 	}
-	res, err := briefUpdate(context.Background(), w, liveDeps(w, stderr), fs.Arg(0), fs.Arg(1), "", revision, source, time.Now(), *fresh)
+	res, err := briefUpdate(context.Background(), w, baseDeps(), fs.Arg(0), fs.Arg(1), "", revision, source, time.Now(), *fresh)
 	return reportBriefUpdate(stdout, stderr, fs.Arg(0), fs.Arg(1), source, res, err)
 }
 

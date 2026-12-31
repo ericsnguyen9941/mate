@@ -10,12 +10,8 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/autopilot"
 	"github.com/nguyenngocanh94/mate/internal/brief/brieftest"
-	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 	"github.com/nguyenngocanh94/mate/internal/harness/codex"
-	"github.com/nguyenngocanh94/mate/internal/process"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/runtime/herdr"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
@@ -42,20 +38,20 @@ import (
 //     even with a fresh question waiting, which is the case that would catch
 //     a daemon that had cached the flag
 //
-// Everything runs through the seams cmdConsole wires (spawn.MateOutbox over
-// the real Herdr adapter). The Bubble Tea Program is not run - it needs a
-// terminal - but no part of the path being proved lives inside it.
-// Not parallel: a live test drives this machine's Herdr and harness CLIs.
+// Everything runs through the seams cmdConsole wires (the engine's Act).
+// The Bubble Tea Program is not run - it needs a terminal - but no part of the
+// path being proved lives inside it.
+// Not parallel: a live test drives this machine's harness CLIs.
 func TestLiveAutoDigestReachesTheMate(t *testing.T) {
 	requireConsoleLive(t)
-	session, configHome := consoleLiveLab(t)
+	consoleLiveLab(t)
 
 	root := liveWorkspaceRoot(t)
 	w, err := store.Init(root, workspaceDefaults())
 	if err != nil {
 		t.Fatalf("store.Init: %v", err)
 	}
-	consoleUseLabSession(t, w, session)
+	crewsInHosts(t, w)
 	if w, err = store.Open(root); err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -69,26 +65,7 @@ func TestLiveAutoDigestReachesTheMate(t *testing.T) {
 		t.Fatalf("AddProject: %v", err)
 	}
 
-	names := runtime.NewMemoryNameRegistry()
-	rt := herdr.NewHerdr(process.ExecRunner{})
-	rt.Names = names
-	rt.StartServer = func(context.Context, string) error {
-		t.Fatal("the lab session is provisioned by the runner; this test must not start a Herdr server")
-		return nil
-	}
-	deps := spawn.Deps{
-		Harnesses:            harnesses,
-		Runtime:              rt,
-		Names:                names,
-		ConfigHome:           configHome,
-		Binary:               consoleBinaryPath(t),
-		ReadinessTimeout:     90 * time.Second,
-		StartupPromptTimeout: 60 * time.Second,
-		StartTimeout:         60 * time.Second,
-	}
-	marker := filepath.Join(configHome, "mate", "session-owners", session)
-	_ = os.Remove(marker)
-	t.Cleanup(func() { _ = os.Remove(marker) })
+	deps := labDeps(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 13*time.Minute)
 	defer cancel()
@@ -120,23 +97,10 @@ func TestLiveAutoDigestReachesTheMate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SpawnCrew: %v", err)
 	}
-	t.Logf("spawned crew %s in pane %s (branch %s)", crewRes.Agent, crewRes.Pane, crewRes.Branch)
-	if crewRes.DeliveryWarning != "" {
-		t.Logf("brief delivery warning: %s\n%s", crewRes.DeliveryWarning, crewRes.PaneTail)
-	}
+	t.Logf("spawned crew %s (branch %s)", crewRes.Agent, crewRes.Branch)
 
-	crewHandle := runtime.AgentHandle{
-		Session: runtime.SessionHandle{Name: session, ConfigHome: configHome},
-		Name:    crewRes.Agent, RawID: "k3", Kind: codex.KindCodex,
-	}
-	paneTail := func() string {
-		screen, readErr := rt.ReadAgent(ctx, crewHandle, harness.ReadRecentUnwrapped, 40)
-		if readErr != nil {
-			return "(pane not readable: " + readErr.Error() + ")"
-		}
-		return harness.StartupScreenTail(screen, 20)
-	}
-	ask := waitForInboxItem(t, ctx, w, "shop", 180*time.Second, paneTail)
+	crewTail := crewTail(ctx, w, "shop", "k3")
+	ask := waitForInboxItem(t, ctx, w, "shop", 180*time.Second, crewTail)
 	t.Logf("inbox item: %s %s %s", ask.Crew, ask.Verb, ask.Text)
 
 	// 3. One tick of the daemon, wired exactly as cmdConsole wires it.
@@ -168,7 +132,7 @@ func TestLiveAutoDigestReachesTheMate(t *testing.T) {
 	// 4. The Mate's own hook recorded it as an app line. Two copies of the
 	//    same text: the daemon's, written when the composer cleared, and the
 	//    hook's, written when Claude read the prompt.
-	waitForSentCount(t, ctx, w, "shop", 180*time.Second, digest, 2, paneTail)
+	waitForSentCount(t, ctx, w, "shop", 180*time.Second, digest, 2, crewTail)
 	for _, e := range sentEntries(t, w, "shop") {
 		if e.Text == digest && e.Source != store.SourceApp {
 			t.Fatalf("the digest was recorded as %q, want %q: the marker did not survive to the hook",
@@ -260,7 +224,7 @@ func waitForSentCount(t *testing.T, ctx context.Context, w *store.Workspace, pro
 		}
 		select {
 		case <-ctx.Done():
-			t.Fatalf("context ended waiting for %d copies of %q; have %d\npane:\n%s", n, text, got, tail())
+			t.Fatalf("context ended waiting for %d copies of %q; have %d\nagent:\n%s", n, text, got, tail())
 		case <-time.After(3 * time.Second):
 		}
 	}

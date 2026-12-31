@@ -220,9 +220,8 @@ func TestHostWatchGivesUpAfterThreeRestartsInTenMinutes(t *testing.T) {
 	if f.changed == 0 {
 		t.Fatal("the cached snapshot was never dropped")
 	}
-	// The snapshot every UI reads says it, beside the observer's word
-	// about Herdr, which replaces the status line before it.
-	e := New(Options{Workspace: w, Harnesses: testHarnesses, Watcher: &fakeWatcher{notice: "herdr is down", at: time.Now()}})
+	// The snapshot every UI reads says it.
+	e := New(Options{Workspace: w, Harnesses: testHarnesses, Watcher: &fakeWatcher{}})
 	defer e.Stop()
 	e.hosts = h
 	snap, err := e.FreshSnapshot(ctx)
@@ -232,7 +231,7 @@ func TestHostWatchGivesUpAfterThreeRestartsInTenMinutes(t *testing.T) {
 	if e := snap.Projects[0].Mate.Error; !e.IsKnown() || string(e.Value) != want {
 		t.Fatalf("Mate error = %+v, want %q", e, want)
 	}
-	if snap.Runtime.Notice != "herdr is down; "+want {
+	if snap.Runtime.Notice != want {
 		t.Fatalf("status line = %q", snap.Runtime.Notice)
 	}
 	if got := e.Status().Notices; len(got) != 1 || got[0] != want {

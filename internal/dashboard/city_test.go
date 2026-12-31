@@ -29,6 +29,17 @@ func citySnapshot() query.Snapshot {
 	return snap
 }
 
+// Both buttons that read a crew's agent say why there is none to read.
+func TestACrewWithNoAgentSaysWhyItCannotBePeekedAt(t *testing.T) {
+	const why = "it ran in a Herdr pane, where it runs no more; `mate crew relaunch shop k3` goes on without a terminal"
+	for reason, want := range map[string]string{why: why, "": "no live agent to read"} {
+		more := (&Server{}).crewMore(query.ProjectNode{}, query.CrewNode{Binding: query.AbsentField[query.BindingValue](reason)})
+		if len(more) != 2 || more[0].Available || more[0].Reason != want || more[1].Available || more[1].Reason != want {
+			t.Errorf("crew_more = %+v, want peek and explain off with %q", more, want)
+		}
+	}
+}
+
 func cityServer(t *testing.T, f *fixture, rec *actRecorder, notice bool) *httptest.Server {
 	t.Helper()
 	return snapshotServer(t, f, rec, notice, citySnapshot())

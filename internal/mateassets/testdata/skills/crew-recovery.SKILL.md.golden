@@ -1,19 +1,19 @@
 ---
 name: crew-recovery
-description: The ladder for a Crew that stopped making progress - look once, one line, relaunch a dead agent, replace a confused Crew, report the failure - plus a Crew that never started, one that runs without a pane, and each refusal of `mate send`. Load it on a `blocked` item, when a Crew loops, stops responding, asks what its brief already answers, or shows a dialog or sign-in screen, and before you tell the captain a task failed. Covers Codex, Claude Code and Antigravity.
+description: The ladder for a Crew that stopped making progress - look once, one line, relaunch a dead agent, replace a confused Crew, report the failure - plus a Crew that never started, what `state` and `peek` say of its agent, and each refusal of `mate send`. Load it on a `blocked` item, when a Crew loops, stops responding, asks what its brief already answers, or waits on a sign-in or a usage limit, and before you tell the captain a task failed. Covers Codex, Claude Code and Antigravity.
 ---
 
 # crew-recovery
 
 `blocked` is the app speaking, not the Crew: the Crew can no longer report for itself.
-You can do four things to a Crew: `peek` shows its pane or its log, `send` gives it one line, `crew relaunch` restarts a dead one, `crew stop` ends it. There is no interrupt, escape, arrow or bare enter, and you never improvise a keystroke.
-A Crew's harness is in `/usr/local/bin/mate crew list shop`; never assume it is yours. `direct` in its PANE column is a Crew without a pane: the same ladder, and its own part below.
+You can do four things to a Crew: `peek` shows what its agent did last, `send` gives it one line, `crew relaunch` restarts a dead one, `crew stop` ends it. Its agent runs in the background, in a process of its own, its host: it takes no keys, and nothing interrupts a turn.
+A Crew's harness is in `/usr/local/bin/mate crew list shop`; never assume it is yours.
 
 ## The ladder
 
 Climb one rung at a time, and stop at the first that works.
 
-1. **Look once.** `/usr/local/bin/mate state shop <id>`: `busy` means mid-turn, and a long quiet build is normal; leave it, unless a `stale` item says it reads as working (below). Otherwise `/usr/local/bin/mate peek shop <id>` once. A dialog, sign-in, usage limit or model error is a failed start (below); the same action three times is a loop (rung 4); a question or a plan awaiting approval is rung 2; real progress is left alone.
+1. **Look once.** `/usr/local/bin/mate state shop <id>`: `busy` means mid-turn, and a long quiet build is normal; leave it, unless a `stale` item says it reads as busy (below). Otherwise `/usr/local/bin/mate peek shop <id>` once. A sign-in, usage limit or model error (`needs (...)`, `its last turn failed`) is a failed start (below); the same action three times is a loop (rung 4); a question or a plan awaiting approval is rung 2; real progress is left alone.
 2. **One line.** `/usr/local/bin/mate send shop <id> "<one line>"`. When the brief already answers it, point there: "The brief covers this: append the line at the end of the file, not the top." The captain's decisions are escalated as `wake` says, never guessed. A longer answer goes in a file in your directory, named by absolute path. If one specific line did not move it, a second will not.
 3. **Relaunch a dead agent.** The agent is gone but the worktree, branch and status file are intact: `/usr/local/bin/mate crew relaunch shop <id> --note "<progress the dead agent held>"`. It starts the same profile in a fresh session that knows only the brief and status file. If it fails or the worktree is gone, rung 4.
 4. **Replace a confused Crew.** `/usr/local/bin/mate diff shop <id> --stat` shows what it committed. Copy the `# Task` of `/ws/.mate/projects/shop/crews/<id>/brief.md` to `/ws/.mate/projects/shop/mate/briefs/<new-id>.md`, add `- Already tried (crew <id>): ...` lines above `Unknown:` (what it attempted, where it stuck, what not to repeat), and `brief check` it.
@@ -25,23 +25,23 @@ A low context reading is not stuck; harnesses compact. Never leave a task silent
 
 ## A Crew waiting on a hung task
 
-A `stale` item saying the Crew reads as busy or waiting on a background task means neither what it shows nor its status moved for longer than a build should take.
+A `stale` item saying `the agent reads as busy` means that neither its agent wrote anything nor its status moved for longer than a build should take.
 `peek` once: a progress line or log still growing is a slow build; leave it. Otherwise `send` one line: "Your background task has shown no progress for <time>: stop it, append where it stuck to your status, and carry on without waiting on it unbounded." No new turn by your next look is rung 3 or 4.
 
 ## A Crew that did not start
 
-`crew spawn` answers the directory-trust dialog itself. A Crew still on a trust, sign-in, confirmation or usage-limit screen failed to start: never press keys at it.
-Stop it (it committed nothing, so the stop is clean), spawn the same brief under a new id on the rule's other alternative with `--skip <harness>`, and record a perishable lesson so later spawns skip that harness until it works.
-With no alternative left, try `default` on another harness once, then tell the captain which harness failed and what it showed, and keep the task queued.
+`crew spawn` fails when the agent does not open its session, with the agent's own words, and leaves nothing running. A sign-in or a usage limit may show only with the first turn: the spawn succeeds, and `state` says `needs (...)`.
+Stop that one (it committed nothing, so the stop is clean). In both cases spawn the same brief under a new id on the rule's other alternative with `--skip <harness>`, and record a perishable lesson so later spawns skip that harness until it works.
+With no alternative left, try `default` on another harness once, then tell the captain which harness failed and what it said, and keep the task queued.
 `warning: <harness> quota is used up` from a spawn means the same, unless the captain chose that harness.
 
-## A Crew without a pane
+## What `state` and `peek` say
 
-Its agent runs in a background process, its host. It has no composer and no dialog, and `state` (`via host`) is the agent's own word.
+`state` (`via host`) is the agent's own word, asked of its host.
 
 - `peek` prints what the agent was told (`>`), said and ran (`$`), then how it is `now:`. When the host is dead it still prints the log.
-- `needs (...)` in `state` is the sign-in or usage limit of rung 1. A line does not help until that is settled; after it, try one.
-- A busy one takes your line as it is; `--queue` changes nothing. `the agent has it` and `its host keeps it` both mean sent: a kept line reaches the agent at its next step, or after a relaunch. Never send it a second time.
+- `needs (sign-in ...)` or `needs (quota ...)` in `state` is that of rung 1. A line does not help until it is settled; after it, try one. `needs (an answer ...)`: the agent asked a person outside its status file and was told that nobody is there and to write `needs-decision`; that is what you answer.
+- A busy Crew takes your line as it is, at its next step; `--queue` changes nothing. `the agent has it` and `its host keeps it` both mean sent: a kept line reaches the agent at its next step, or after a relaunch. Never send it a second time.
 - `refused by the agent: "<line>" (<why>)`, under `state` or in a `stale` item, is a kept line the agent then turned down. Settle the reason and send the same line, word for word: it is offered again.
 - `agent-gone` is a dead host. The app starts it again by itself, on the same session, at most three times in ten minutes and six in two hours. Leave it, unless `/usr/local/bin/mate core status` says `not running` or `host died ... not restarting`: then `peek` for what it did last, rung 3 once, and rung 4 if it dies again.
 
@@ -52,16 +52,11 @@ Check a send's exit status before you record a line as sent.
 - `may or may not have the line`: send the exact same line again; the Crew gets it once.
 - `did not take the line`: nothing was kept; settle the reason it gives, then send again.
 - `the host of crew ... is gone`: nothing was sent; go by `agent-gone` above, and send once it runs again.
+- `is stopped`: it has no agent. When its task is not over, `crew relaunch` it; a closed Crew refuses that too, and what is left is a new Crew.
+- `is being started or stopped`: try again in a moment.
+- `started in a Herdr pane by an older mate`: nothing reaches it, and no app watches it. Its files are all there is: read its status with `peek`, then `crew relaunch` it, which ends the old agent and goes on in the same worktree. If that refuses, tell the captain what it says.
 
-The rest are a pane's:
-
-- `is mid-turn`: leave it, or resend with `--queue` to wait behind the current turn.
-- `has unsubmitted text in its composer`: the captain is probably typing there; leave it and say so.
-- `showing a screen mate cannot name`, `a dialog is open`: peek, and start the ladder.
-- `pane changed while it was being read`: send the same line again.
-- `typed into ... but N enter(s) did not submit it`: retry the exact same command; the app checks its saved attempt against the draft and presses Enter without retyping. If it cannot verify the draft, peek and report; never clear or blindly resend it.
-
-What follows is one part per harness, for telling what a pane shows; read only the Crew's, and none for a Crew without a pane.
+What follows is one part per harness, for what its agent does differently; read only the Crew's.
 
 ## codex
 
@@ -69,18 +64,10 @@ Codex is the default Crew harness.
 
 | Fact | Value |
 | --- | --- |
-| Busy signature | `esc to interrupt`, usually inside a `• Working (Xs • esc to interrupt)` footer |
-| Idle composer | a bordered input box with the cursor in it |
-| Directory trust | `Do you trust the contents of this directory?`, asked per absolute path |
 | Instructions | the brief is delivered as a file in the worktree that Codex reads at startup |
-| Model and effort | `--model` becomes `-m <model>`; `--effort` low to xhigh becomes `model_reasoning_effort`; `max` is recorded, not passed |
-
-Codex confirms trust for each absolute path separately, and a Crew worktree is always a path it has never seen, so the dialog appears on essentially every spawn.
-`mate crew spawn` answers it during launch and prints a `note: answered the codex directory-trust dialog for <worktree>` line on stderr when it did.
-If you peek and the dialog is still on screen, the spawn did not complete: report that to the captain rather than sending a line at it, because a line typed into that dialog is not an answer to it.
-
-A first prompt that Codex never picked up leaves the pane idle with the brief line visible in the composer.
-That is a `pending` reading, and the fix is not to type: peek, then report it, because the Crew has not started and its worktree is empty.
+| Model and effort | `--model` is passed as is; `--effort` low to xhigh too; `max` is recorded, not passed |
+| Directory trust | the worktree is trusted for that process alone; Codex asks nothing and its config is not written |
+| Background work | what a turn leaves running never wakes it: a Crew that ended its turn to wait for its own command is `idle`, and goes on only when you send it a line |
 
 ## claude
 
@@ -88,20 +75,11 @@ Claude Code is what you run on, and what a Crew runs on when a spawn is given `-
 
 | Fact | Value |
 | --- | --- |
-| Busy signature | `esc to interrupt` |
-| Idle composer | a `>` prompt box |
-| Directory trust | a trust confirmation whose default highlight is the refusing option |
 | Instructions | the brief is delivered as a launch-time system prompt, so nothing lands in the worktree |
 | Model and effort | `--model` takes an alias (`haiku`, `sonnet`, `opus`) or a full name; `--effort` takes low to max |
+| Background work | what a turn leaves running wakes it when it ends; until then `state` says `busy (N background task(s) running)` |
 | Crew settings | a Crew loads the worktree's own `.claude/` settings and skills, never the captain's user-level skills, plugins or hooks; the captain's `apiKeyHelper` and `env` (from `~/.claude/settings.json` or `$CLAUDE_CONFIG_DIR/settings.json`) are copied into the Crew's own `crews/<id>/settings.json`, so a Crew keeps the captain's auth path and proxy; it compacts at `crew.autocompact` of `.mate/workspace.yaml` (200000 tokens when unset, a negative number for never); its settings file denies the orchestration, scheduling and UI tools a Crew never uses (`CrewDeniedTools`), which drops their schemas from context; Agent stays |
 | Mate settings | a Claude Mate also loads project settings only; each start sets the captain's `apiKeyHelper` and `env` in the Mate's own `.claude/settings.json`, keeping every other key there, so the Mate goes through the same proxy as its Crews |
-
-The trust dialog's default highlight is the choice that exits the agent.
-This is exactly why you have no key-sending command: a blind confirmation here kills the Crew rather than starting it.
-Claude also shows a one-time bypass-permissions acceptance screen the first time a given configuration directory sees it; it looks like a dialog and reads as `unknown` the same way.
-
-Claude renders a greyed-out suggestion inside an otherwise-empty composer after a turn ends.
-It is not typed text and the classifier ignores it, but it is why a peek of an idle Claude pane can look like it has something in the box when `state` says the composer is empty; believe `state`.
 
 ## agy
 
@@ -109,22 +87,12 @@ A Crew runs on Antigravity when a spawn is given `--harness agy`.
 
 | Fact | Value |
 | --- | --- |
-| Busy signature | a braille spinner, two spaces and a status ending in `...` (`⣽  Generating...`, `⣻  Running command...`, `Editing files...`) above the composer, which stays empty |
-| Idle composer | a row starting `>` between two full-width rules, over the footer `? for shortcuts` and `auto · <model> · <effort>`; before the first turn the row holds the hint `Auto mode: edits & safe commands auto-approved (shift+tab to cycle)` |
-| Directory trust | the launch trusts the worktree with `--settings` for that session only, so the dialog `Do you trust the contents of this project?` should not appear |
 | Instructions | the brief is the always-on rule `.agents/rules/mate-brief.md` in the worktree, excluded from git; the project's `AGENTS.md` and `GEMINI.md` load too |
-| Model and effort | `--model` takes an id from `agy models` (`gemini-4-hydrogen-high`); `--effort` low to max is passed as is |
+| Model and effort | `--model` takes an id from `agy models` (`gemini-4-hydrogen-high`), and a model agy does not offer is a failed start; `--effort` low to max is passed, and one the model does not have is left out, which `peek` shows |
+| Background work | a command, a timer or a sub-agent keeps the turn open, and the Crew goes on when it ends; only a command started as a daemon outlives the turn |
 
-The footer reads `esc to cancel` while a turn runs, and also while a slash-command menu is open, so `mate state` reads the spinner, not the footer.
-Scrollback repeats `>` on the Crew's earlier prompts; only the row between the last two rules is the composer.
-
-ctrl+c does not clear a draft: the first press shows `press ctrl+c again to exit`, and the second exits with the draft lost.
-Clear a draft with ctrl+u. Steer a Crew by typing into the empty composer and pressing Enter.
-
-agy names its conversation only once it runs. The exit prints `agy --conversation=<id>`, and mate reads the id from agy's map of the last conversation per directory.
-
-The Crew uses the operator's agy home, because the sign-in lives there: the operator's plugins, terminal sandbox and rendering mode apply to it.
-mate reads an agy Crew's tokens from its conversation database (`conversations/<id>.db`, found through that map). The database changes only when agy checkpoints it, so a running Crew's tokens arrive in steps and are complete once it exits.
+The Crew uses the operator's agy home, because the sign-in lives there: the operator's plugins and terminal sandbox apply to it.
+mate reads an agy Crew's tokens from its conversation database (`conversations/<id>.db`). The database changes only when agy checkpoints it, so a running Crew's tokens arrive in steps and are complete once it exits.
 
 A Mate cannot run on agy.
 

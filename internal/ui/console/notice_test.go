@@ -65,7 +65,7 @@ func TestNoticeOnMateAndFailure(t *testing.T) {
 }
 
 func TestNoticeGolden(t *testing.T) {
-	m, _ := actRunner(t, sampleTree(), "Jev suggests: quota warning\n\nCaptured: 2026-09-27T15:00:00+07:00\nAdvisory only; inspect the current pane before acting.", nil)
+	m, _ := actRunner(t, sampleTree(), "Jev suggests: quota warning\n\nCaptured: 2026-09-27T15:00:00+07:00\nAdvisory only; look at the agent itself before acting.", nil)
 	m = toRunningAttempt(t, m).WithNoticeClassifier(true)
 	m, _ = send(t, m, tea.WindowSizeMsg{Width: 40, Height: 36})
 	m, _ = send(t, m, key("a"))

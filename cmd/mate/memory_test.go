@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nguyenngocanh94/mate/internal/brief/brieftest"
 	"github.com/nguyenngocanh94/mate/internal/gitx"
 	"github.com/nguyenngocanh94/mate/internal/memory"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
@@ -461,7 +462,11 @@ func TestCrewStopReadsTheCallerFromTheEnvironment(t *testing.T) {
 
 func TestSendCorrectionNudgeOnlyForTheMateAndABriefedCrew(t *testing.T) {
 	t.Parallel()
-	w, _ := autoTurnFixture(t)
+	w := liveCrewWorkspace(t, "shop")
+	recordCrew(t, w, "shop", "k3", nil)
+	if err := os.WriteFile(w.CrewBrief("shop", "k3"), []byte(brieftest.Ship("do the thing")), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	var mate, user, unbriefed bytes.Buffer
 	printSendCorrectionNudge(&mate, w, "shop", "k3", store.SourceMate)
 	if mate.String() != "if this correction applies to future crews, route it: memory.md Lessons or propose it for CREW.md\n" {

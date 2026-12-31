@@ -691,7 +691,7 @@ Agent City (section 12) presses more than the console's sheet, still through the
 | Field | Buttons |
 | --- | --- |
 | `mate_more` | `say` (the Mate's chat; it stands for `answer`, `fork`, `fork_close` and `interrupt` too, refused while the Mate is not running or is not headless) and `remove_project`, with the console's own question |
-| `crew_more` | `peek` and `explain_notice` (a live binding; Jev configured), then one `assign` per open question of the crew, with its `key` (`query.BoxEntry.AssignKey`), refused once the Mate has it or while it waits in the outbox |
+| `crew_more` | `peek` and `explain_notice` (a live binding, else `reason` is why the crew has none; Jev configured), then one `assign` per open question of the crew, with its `key` (`query.BoxEntry.AssignKey`), refused once the Mate has it or while it waits in the outbox |
 | `harnesses` | the harnesses a new Mate can run on, the workspace's default first: `onboard` takes one as `harness` |
 | `daemon` | the auto daemon's `sends`, `last_sent_at`, and the `notice` of why the digest queued has not gone, when there is any |
 

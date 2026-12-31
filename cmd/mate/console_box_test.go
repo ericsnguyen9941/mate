@@ -2,44 +2,33 @@ package main
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
-	"github.com/nguyenngocanh94/mate/internal/harness/codex"
 	"github.com/nguyenngocanh94/mate/internal/matehost"
 	"github.com/nguyenngocanh94/mate/internal/matehost/matehosttest"
 	"github.com/nguyenngocanh94/mate/internal/query"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
-// The message box's three actions through the Console's own ActionFunc
-// (mvp.md task 15), over a played Mate host and a Crew in a scripted pane of
-// the fake Herdr adapter. What is under test is the whole bridge - reach the
-// agent, verify it can take the line, hand it over, record - not
-// internal/send, which has its own captured-screen tests.
+// The message box's resolve through the Console's own ActionFunc (mvp.md
+// task 15), over a played Mate host. What is under test is the whole bridge -
+// reach the agent, verify it can take the line, hand it over, record. Reply
+// and peek, which go to a crew, are internal/core's
+// TestReplyAndPeekReachADirectCrew.
 
-// codexBoxPendingScreen is a Crew's composer holding somebody else's
-// half-typed line, in the shape internal/send's classifier measured.
-const codexBoxPendingScreen = "› rebase onto main\n\n  gpt-5.6-terra high · /tmp/x\n"
-
-// boxFixture is a workspace with a started Mate and one recorded crew whose
-// pane the fake knows about - the state a reader is in when they press a key
-// on a box entry. The crew is recorded directly rather than spawned:
-// SpawnCrew's worktree saga is task 11's own test surface, and what this
-// file needs is only the `.meta` the bridge resolves a handle from.
+// boxFixture is a workspace with a started Mate and one recorded crew with a
+// question - the state a reader is in when they press a key on a box entry.
+// The crew has a record and no host: a resolve goes to the Mate.
 type boxFixture struct {
 	ws     *store.Workspace
-	rt     *runtime.Fake
 	deps   spawn.Deps
 	action coreapi.ActionFunc
 	// mate is the name of the Mate's agent.
 	mate string
-	crew runtime.AgentHandle
 }
 
 // host is the Mate's host: the one of its last start.
@@ -48,10 +37,6 @@ func (f boxFixture) host() *matehosttest.Host { return playedMate(f.deps) }
 func newBoxFixture(t *testing.T) boxFixture {
 	t.Helper()
 	ws, deps := consoleFixture(t, "shop")
-	rt, ok := deps.Runtime.(*runtime.Fake)
-	if !ok {
-		t.Fatalf("consoleFixture runtime is %T, want *runtime.Fake", deps.Runtime)
-	}
 	action := engineAction(t, ws, deps)
 
 	if _, err := action(context.Background(), coreapi.ActionRequest{
@@ -63,31 +48,11 @@ func newBoxFixture(t *testing.T) boxFixture {
 	if err != nil {
 		t.Fatalf("ReadMateMeta: %v", err)
 	}
-	session := runtime.SessionHandle{Name: ws.Session()}
-
-	crewMeta := map[string]string{
-		spawn.MetaHarness:   string(codex.KindCodex),
-		spawn.MetaAgent:     "crew-shop-k3",
-		spawn.MetaPane:      "pane-k3",
-		spawn.MetaTab:       "tab-k3",
-		spawn.MetaWorkspace: "w-shop",
-		spawn.MetaSession:   session.Name,
-		spawn.MetaTask:      "pick a database",
-	}
-	if err := ws.WriteCrewMeta("shop", "k3", crewMeta); err != nil {
-		t.Fatalf("WriteCrewMeta: %v", err)
-	}
-	crew := runtime.AgentHandle{
-		Session: session, Name: "crew-shop-k3", RawID: "k3", Kind: codex.KindCodex,
-		Tab: runtime.TabHandle{Session: session, TabID: "tab-k3", PaneID: "pane-k3", Label: "crew-k3"},
-	}
-	rt.PutAgent(crew, runtime.AgentIdle)
-
+	recordCrew(t, ws, "shop", "k3", map[string]string{spawn.MetaTask: "pick a database"})
 	if err := ws.AppendStatus("shop", "k3", "needs-decision: pick A or B"); err != nil {
 		t.Fatalf("AppendStatus: %v", err)
 	}
-	rt.SetReadOutput(crew, codexEmptyScreen)
-	return boxFixture{ws: ws, rt: rt, deps: deps, action: action, mate: meta[spawn.MetaAgent], crew: crew}
+	return boxFixture{ws: ws, deps: deps, action: action, mate: meta[spawn.MetaAgent]}
 }
 
 // resolveRequest is the request the rail builds for the one inbox item
@@ -341,136 +306,4 @@ func (f boxFixture) inboxRow(t *testing.T) query.BoxEntry {
 		t.Fatalf("inbox = %+v (%s), want the one item still waiting", box.Value.Inbox, box.Reason)
 	}
 	return box.Value.Inbox[0]
-}
-
-// TestConsoleBoxReplyTypesIntoTheCrewAndRecordsTheUser is `r`: the line goes
-// into the crew's own composer with no marker byte - it is the user's line,
-// not the app's - and is recorded as such.
-func TestConsoleBoxReplyTypesIntoTheCrewAndRecordsTheUser(t *testing.T) {
-	t.Parallel()
-	f := newBoxFixture(t)
-
-	out, err := f.action(context.Background(), coreapi.ActionRequest{
-		Action: coreapi.ActionReply, Target: "shop", TargetKind: "project",
-		Crew: "k3", Input: "A",
-	})
-	if err != nil {
-		t.Fatalf("reply: %v", err)
-	}
-	if !strings.Contains(out, "crew-shop-k3") {
-		t.Errorf("outcome = %q, want it to name the crew agent it replied to", out)
-	}
-
-	var typed []string
-	for _, s := range f.rt.SentText {
-		if s.Handle.Name == f.crew.Name {
-			typed = append(typed, s.Text)
-		}
-	}
-	if len(typed) != 1 || typed[0] != "A" {
-		t.Fatalf("text typed into the crew = %q, want exactly [\"A\"] with no marker byte", typed)
-	}
-
-	sent := sentLines(t, f.ws)
-	if len(sent) != 1 {
-		t.Fatalf("sent.log = %+v, want exactly one line", sent)
-	}
-	if sent[0].Source != store.SourceUser {
-		t.Errorf("sent.log source = %q, want %q: a reply typed by a person is the person's", sent[0].Source, store.SourceUser)
-	}
-	if sent[0].Target != store.CrewTarget("k3") || sent[0].Text != "A" {
-		t.Errorf("sent.log line = %+v, want user -> crew:k3 \"A\"", sent[0])
-	}
-
-	// And the reply is in the box on the next read, which is what makes the
-	// rail a log of what was actually said rather than of what was asked.
-	box := query.LoadBox(f.ws, "shop")
-	var found bool
-	for _, e := range box.Value.Entries {
-		if e.Kind == query.BoxMessage && e.Source == store.SourceUser && e.Text == "A" {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("the reply is not in the box: %+v", box.Value.Entries)
-	}
-}
-
-// TestConsoleBoxReplyRefusedOnAPendingCrewComposer is the same refusal on
-// the crew side: a crew mid-typing is a crew whose own half-line would be
-// concatenated with the reply.
-func TestConsoleBoxReplyRefusedOnAPendingCrewComposer(t *testing.T) {
-	t.Parallel()
-	f := newBoxFixture(t)
-	f.rt.SetReadOutput(f.crew, codexBoxPendingScreen)
-
-	_, err := f.action(context.Background(), coreapi.ActionRequest{
-		Action: coreapi.ActionReply, Target: "shop", TargetKind: "project",
-		Crew: "k3", Input: "A",
-	})
-	if !errors.Is(err, send.ErrComposerPending) {
-		t.Fatalf("reply error = %v, want send.ErrComposerPending", err)
-	}
-	if sent := sentLines(t, f.ws); len(sent) != 0 {
-		t.Fatalf("a refused reply wrote %+v to sent.log, want nothing", sent)
-	}
-}
-
-// TestConsoleBoxPeekReadsTheCrewPaneAndWritesNothing is `p`: looking at a
-// screen is not communication, so it leaves no line in sent.log and types
-// nothing into any pane.
-func TestConsoleBoxPeekReadsTheCrewPaneAndWritesNothing(t *testing.T) {
-	t.Parallel()
-	f := newBoxFixture(t)
-	f.rt.SetReadOutput(f.crew, "needs-decision: pick A or B\n› \n")
-
-	out, err := f.action(context.Background(), coreapi.ActionRequest{
-		Action: coreapi.ActionPeek, Target: "shop", TargetKind: "project", Crew: "k3",
-	})
-	if err != nil {
-		t.Fatalf("peek: %v", err)
-	}
-	if !strings.Contains(out, "needs-decision: pick A or B") {
-		t.Errorf("peek returned %q, want the crew's own pane text", out)
-	}
-	if len(f.rt.SentText) != 0 || len(f.rt.SentKeys) != 0 {
-		t.Errorf("a peek typed into a pane: text=%+v keys=%+v", f.rt.SentText, f.rt.SentKeys)
-	}
-	if sent := sentLines(t, f.ws); len(sent) != 0 {
-		t.Fatalf("a peek wrote %+v to sent.log, want nothing", sent)
-	}
-	var asked bool
-	for _, call := range f.rt.ReadCalls {
-		if strings.HasSuffix(call, "/crew-shop-k3:40") {
-			asked = true
-		}
-	}
-	if !asked {
-		t.Errorf("peek read calls = %v, want one asking crew-shop-k3 for 40 lines", f.rt.ReadCalls)
-	}
-}
-
-// TestConsoleBoxActionsRefuseAStoppedAgent: a crew whose `.meta` no longer
-// names a pane is stopped, not broken, and the three actions must say so
-// rather than reaching for a handle that names nothing.
-func TestConsoleBoxActionsRefuseAStoppedAgent(t *testing.T) {
-	t.Parallel()
-	f := newBoxFixture(t)
-	if err := f.ws.WriteCrewMeta("shop", "k3", map[string]string{spawn.MetaHarness: "codex"}); err != nil {
-		t.Fatalf("WriteCrewMeta: %v", err)
-	}
-	for _, action := range []coreapi.Action{coreapi.ActionReply, coreapi.ActionPeek} {
-		_, err := f.action(context.Background(), coreapi.ActionRequest{
-			Action: action, Target: "shop", TargetKind: "project", Crew: "k3", Input: "A",
-		})
-		if err == nil {
-			t.Fatalf("%s against a stopped crew returned no error", action)
-		}
-		if !strings.Contains(err.Error(), "not running") {
-			t.Errorf("%s refusal = %v, want it to say the crew is not running", action, err)
-		}
-	}
-	if sent := sentLines(t, f.ws); len(sent) != 0 {
-		t.Fatalf("a refused action wrote %+v to sent.log", sent)
-	}
 }

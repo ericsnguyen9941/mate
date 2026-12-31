@@ -154,8 +154,11 @@ func (m Model) showEntry(r row) menuEntry {
 		}
 		return e
 	}
-	e.about = "Tells the host to run herdr agent attach " + stageLabel(target) +
-		" in the next pane. mate stays on this tree; nothing opens here."
+	shows := "follow what " + stageLabel(target) + " does"
+	if target.Kind == StageMate {
+		shows = "run the REPL of " + stageLabel(target)
+	}
+	e.about = "Tells the host to " + shows + " in the next pane. mate stays on this tree; nothing opens here."
 	return e
 }
 

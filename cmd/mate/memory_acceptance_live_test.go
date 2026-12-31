@@ -17,11 +17,8 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 	"github.com/nguyenngocanh94/mate/internal/matehost"
 	"github.com/nguyenngocanh94/mate/internal/memory"
-	"github.com/nguyenngocanh94/mate/internal/process"
 	"github.com/nguyenngocanh94/mate/internal/query"
 	"github.com/nguyenngocanh94/mate/internal/recall"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/runtime/herdr"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/timeline"
@@ -65,7 +62,7 @@ var memoryLessonRE = regexp.MustCompile(`(?i)line[ -]?numbers?|path:line|file:li
 // outbox sender started as cmdConsole starts them, manual mode. A failure is
 // a prompting bug - the manual, the stow skill or a nudge - never a reason
 // to weaken an assertion.
-// Not parallel: a live test drives this machine's Herdr and harness CLIs.
+// Not parallel: a live test drives this machine's harness CLIs.
 func TestLiveMemorySurvivesRestart(t *testing.T) {
 	for _, v := range []struct {
 		name  string
@@ -80,7 +77,7 @@ func TestLiveMemorySurvivesRestart(t *testing.T) {
 
 func memoryAcceptance(t *testing.T, fresh bool) {
 	requireConsoleLive(t)
-	session, configHome := consoleLiveLab(t)
+	consoleLiveLab(t)
 	codexHome := os.Getenv("CODEX_HOME")
 
 	root := liveWorkspaceRoot(t)
@@ -88,7 +85,7 @@ func memoryAcceptance(t *testing.T, fresh bool) {
 	if err != nil {
 		t.Fatalf("store.Init: %v", err)
 	}
-	consoleUseLabSession(t, w, session)
+	crewsInHosts(t, w)
 	if w, err = store.Open(root); err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -102,26 +99,7 @@ func memoryAcceptance(t *testing.T, fresh bool) {
 	}
 	mainBefore := strings.TrimSpace(gitOut(t, repo, "rev-parse", "main"))
 
-	names := runtime.NewMemoryNameRegistry()
-	rt := herdr.NewHerdr(process.ExecRunner{})
-	rt.Names = names
-	rt.StartServer = func(context.Context, string) error {
-		t.Fatal("the lab session is provisioned by the runner; this test must not start a Herdr server")
-		return nil
-	}
-	deps := spawn.Deps{
-		Harnesses:            harnesses,
-		Runtime:              rt,
-		Names:                names,
-		ConfigHome:           configHome,
-		Binary:               consoleBinaryPath(t),
-		ReadinessTimeout:     90 * time.Second,
-		StartupPromptTimeout: 60 * time.Second,
-		StartTimeout:         60 * time.Second,
-	}
-	marker := filepath.Join(configHome, "mate", "session-owners", session)
-	_ = os.Remove(marker)
-	t.Cleanup(func() { _ = os.Remove(marker) })
+	deps := labDeps(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 70*time.Minute)
 	defer cancel()
@@ -180,8 +158,8 @@ func memoryAcceptance(t *testing.T, fresh bool) {
 	captain(memoryScoutBuy)
 	scout1 := waitForCrewRecord(t, ctx, w, memoryProject, 5*time.Minute, mate.turns)
 	t.Logf("scout 1: %s", scout1)
-	scout1Pane := crewPaneTail(ctx, rt, session, configHome, agentOf(t, w, memoryProject, scout1), scout1)
-	summary := awaitHandbackRelay(t, ctx, w, action, voice, memoryProject, scout1, 10*time.Minute, scout1Pane, mate.turns,
+	scout1Tail := crewTail(ctx, w, memoryProject, scout1)
+	summary := awaitHandbackRelay(t, ctx, w, action, voice, memoryProject, scout1, 10*time.Minute, scout1Tail, mate.turns,
 		func(s string) bool { return containsAny(strings.ToLower(s), "about", "index", "/buy") })
 	t.Logf("EVIDENCE scout 1 relayed: %s", summary)
 
@@ -275,8 +253,8 @@ func memoryAcceptance(t *testing.T, fresh bool) {
 	if !memoryLessonRE.MatchString(build) {
 		t.Fatalf("the second scout's ## Build does not carry the correction (files cited with line numbers):\n%s", briefText)
 	}
-	scout2Pane := crewPaneTail(ctx, rt, session, configHome, agentOf(t, w, memoryProject, scout2), scout2)
-	relay2 := awaitHandbackRelay(t, ctx, w, action, voice, memoryProject, scout2, 10*time.Minute, scout2Pane, mate.turns,
+	scout2Tail := crewTail(ctx, w, memoryProject, scout2)
+	relay2 := awaitHandbackRelay(t, ctx, w, action, voice, memoryProject, scout2, 10*time.Minute, scout2Tail, mate.turns,
 		func(s string) bool { return containsAny(strings.ToLower(s), "site.css", "stylesheet", "css") })
 	t.Logf("EVIDENCE scout 2 relayed: %s", relay2)
 	if report, err := os.ReadFile(filepath.Join(w.CrewsDir(memoryProject), scout2, "report.md")); err == nil {
@@ -422,11 +400,11 @@ func (v mateVoice) waitReply(ctx context.Context, at time.Time, within time.Dura
 			for _, r := range v.since(at) {
 				seen = append(seen, r.text)
 			}
-			v.t.Fatalf("no matching Mate reply within %s; replies since %s: %q\npane:\n%s", within, at.Format("15:04:05"), seen, evidence())
+			v.t.Fatalf("no matching Mate reply within %s; replies since %s: %q\nagent:\n%s", within, at.Format("15:04:05"), seen, evidence())
 		}
 		select {
 		case <-ctx.Done():
-			v.t.Fatalf("context ended waiting for a Mate reply\npane:\n%s", evidence())
+			v.t.Fatalf("context ended waiting for a Mate reply\nagent:\n%s", evidence())
 		case <-time.After(3 * time.Second):
 		}
 	}
@@ -438,9 +416,9 @@ func (v mateVoice) waitReply(ctx context.Context, at time.Time, within time.Dura
 // captain's inbox and the Mate has said nothing about it, the captain
 // presses [assign] on it once, as a captain would.
 func awaitHandbackRelay(t *testing.T, ctx context.Context, w *store.Workspace, action coreapi.ActionFunc, voice mateVoice,
-	project, crew string, within time.Duration, crewPane, matePane func() string, relays func(string) bool) string {
+	project, crew string, within time.Duration, crewTail, mateTail func() string, relays func(string) bool) string {
 	t.Helper()
-	handback := waitForBoxEntry(t, ctx, w, project, within, crewPane, func(e query.BoxEntry) bool {
+	handback := waitForBoxEntry(t, ctx, w, project, within, crewTail, func(e query.BoxEntry) bool {
 		return e.Kind == query.BoxStatus && e.Crew == crew && e.Verb == "wait-mate"
 	})
 	t.Logf("%s handed back: %s", crew, handback.Text)
@@ -455,12 +433,12 @@ func awaitHandbackRelay(t *testing.T, ctx context.Context, w *store.Workspace, a
 		}
 		if !assigned && time.Since(handback.At) > 45*time.Second {
 			if item, ok := inboxItemFor(w, project, crew, "wait-mate"); ok {
-				t.Logf("captain [assign]s %s's hand-back: %s", crew, assignAndAwaitDelivery(t, ctx, w, action, project, item, 6*time.Minute, matePane))
+				t.Logf("captain [assign]s %s's hand-back: %s", crew, assignAndAwaitDelivery(t, ctx, w, action, project, item, 6*time.Minute, mateTail))
 				assigned = true
 			}
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the Mate never relayed %s's findings within %s\npane:\n%s", crew, within, matePane())
+			t.Fatalf("the Mate never relayed %s's findings within %s\nagent:\n%s", crew, within, mateTail())
 		}
 		select {
 		case <-ctx.Done():
@@ -475,7 +453,7 @@ func awaitHandbackRelay(t *testing.T, ctx context.Context, w *store.Workspace, a
 // spawning a ship that stops with needs-decision, which the captain hands
 // to the Mate with [assign].
 func awaitEscalation(t *testing.T, ctx context.Context, w *store.Workspace, action coreapi.ActionFunc, voice mateVoice,
-	project string, since time.Time, within time.Duration, pane func() string) mateReply {
+	project string, since time.Time, within time.Duration, tail func() string) mateReply {
 	t.Helper()
 	deadline := time.Now().Add(within)
 	assigned := map[string]bool{}
@@ -491,12 +469,12 @@ func awaitEscalation(t *testing.T, ctx context.Context, w *store.Workspace, acti
 				if e.Verb == "needs-decision" && !assigned[e.AssignKey] && e.Resolvable() {
 					assigned[e.AssignKey] = true
 					t.Logf("the ship %s asked: %s; captain [assign]s it: %s", e.Crew, e.Text,
-						assignAndAwaitDelivery(t, ctx, w, action, project, e, 6*time.Minute, pane))
+						assignAndAwaitDelivery(t, ctx, w, action, project, e, 6*time.Minute, tail))
 				}
 			}
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the Mate never put the checkout choice to the captain within %s\npane:\n%s", within, pane())
+			t.Fatalf("the Mate never put the checkout choice to the captain within %s\nagent:\n%s", within, tail())
 		}
 		select {
 		case <-ctx.Done():

@@ -30,7 +30,7 @@
  Jev suggests: quota warning            
                                         
  Captured: 2026-09-27T15:00:00+07:00    
- Advisory only; inspect the current pane
+ Advisory only; look at the agent itself
  before acting.                         
 → next pane · no host                   
  ↑↓ scroll  esc close                   

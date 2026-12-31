@@ -115,19 +115,20 @@ A harness whose `Transcript` capability is not verified has no rules and no read
 2. `claude.projects` - `session_id=` plus Claude's own naming rule, `~/.claude/projects/<slug of cwd>/<session-id>.jsonl`.
    This is what finds a Claude agent before its first Stop hook has run.
 3. `herdr.agent_session` - the runtime's `agent_session.value`, which for Codex is the rollout's session uuid, and Codex puts that uuid in the rollout's file name.
+   No answer comes from Herdr any more, so this rule finds nothing new; sessions it found earlier keep its name.
    Measured 2026-09-20 on Herdr 0.8.2: `agent_session` is present and correct for every Codex agent and **null for every Claude agent**, so this is a Codex rule and only a Codex rule.
 4. `codex.adopt` - `harness.AdoptCodexRollout` over the rollout directory, matching on the canonical cwd and a `session_meta` timestamp at or after the recorded launch.
-   This is the fallback for a crew whose agent Herdr no longer has, and it is deliberately conservative: two crews launched in the same worktree are genuinely ambiguous, and an ambiguous match is no match.
+   This is the rule for a crew an older mate ran in a Herdr pane, and it is deliberately conservative: two crews launched in the same worktree are genuinely ambiguous, and an ambiguous match is no match.
    The recorded launch is `launched_at=`, which `crew spawn` and `mate start` take just before `agent start`.
    It is not `started_at=`: that is written once the agent is ready and has its first prompt, and Codex has opened its rollout by then (measured 2026-09-24, task 34: a rollout's first record 0.2s before `started_at`, so every rebuild after the crew was gone lost its transcript, and whether a crew was affected was a sub-second race).
    A record written before `launched_at` existed uses `started_at` less five minutes, which spawn's own timeouts bound; the exact cwd still has to match, and a crew's worktree path is its own.
 
 A direct Crew (`runner=direct`, no pane) is located from the `session_id` its meta records, which its host said, and from the host's own answer while meta has none; with neither nothing is adopted (the reason is `no_session_id`).
 
-A crew's binding does not move while one agent runs - a crew is never resumed (docs/mvp.md section 4b) - so once one of those rules has answered, a later pass reuses the path the `session` row already carries (`session.recorded`) instead of asking the runtime again.
+A crew's binding does not move while one agent runs - a crew is never resumed (docs/mvp.md section 4b) - so once one of those rules has answered, a later pass reuses the path the `session` row already carries (`session.recorded`) instead of asking again.
 `mate crew relaunch` starts a fresh session under the same actor, so a recorded path is reused only when it belongs to the current launch: its session id matches the meta's `session_id=` when both are known, and the file was written at or after `launched_at`.
 A dead agent's transcript fails one of the two and the rules are tried again from the top.
-Without that, every Codex crew would cost two more `herdr` calls every five seconds on top of the observer's three.
+Without that, every crew's transcript would be looked for again every five seconds.
 A rebuild starts without the cache and runs the rules again.
 
 A transcript nothing finds is an `ingest.unresolved` event, written once per `(actor, reason)`.
@@ -301,7 +302,7 @@ Measured 2026-09-20 in `TestLiveTimelineExplainsTheAcceptance`: without this rul
 From `incidents.log`, whose writer is the observer alone.
 
 ```json
-{"crew":"k9","incident":"stale","text":"no status line and no pane change for 3m0s; composer empty"}
+{"crew":"k9","incident":"stale","text":"no status line and no turn for 3m0s; its last turn ended"}
 ```
 
 A `resolved` line closes the newest still-open incident of the same `(crew, kind)`, which is the only pairing the file supports.
@@ -729,7 +730,7 @@ Against that limit `CheckBudgets` files a second, earlier incident: at half of i
 `internal/timeline.Ingester.CheckNoTurn` is the observer's second ledger check, wired in as `watch.Deps.Turns` beside `Budget` and run after it with `watch.Deps.NoTurnAfter` (zero means `watch.DefaultNoTurnAfter`, 5 minutes - the same place `StaleAfter` lives).
 For every open crew whose last status verb is `working`, or that has written no status at all, launched (`launched_at`, else `started_at`) more than that long ago, and whose actor has no row in `turn`, it appends one `no_turn` `open` line to `incidents.log` with the text `"no turn in the ledger <d> after launch"`; a crew already carrying an open one is left alone. The case it is for is hellovietnam's `e1-auth-signin-rev` (2026-10-14): a Codex reviewer that sat at a sign-in screen with 0 calls and no incident.
 Unlike `budget` it resolves: the poll after the ledger first records a turn for the crew appends a `resolved` line (`"the ledger now records N turn(s)"`), and a crew that closes first is resolved by the observer's sweep of closed crews like every other kind. A crew that asked a question or handed back is never filed, whatever the ledger says: it has spoken, and a ledger behind it is the ingest's problem.
-`box.IncidentNoTurn` is excluded from `box.BlockingIncidents` like `budget`: the crew is not `blocked`, it never started, and `crew list` keeps saying `working` or `spawned`. `internal/autopilot.Gather` gives it its own `ItemNoTurn` kind; the digest line is `<crew> no turn: <text>`; `mate wake` ranks it with `blocked` in part 1 as `no turn <crew>: <text>, open for <age>` with `next: mate peek <crew>; if it shows nothing or a sign-in screen, mate crew relaunch <crew>`; the console inbox, `mate recall` and the dashboard read it as "no turn yet"; the Office scene leaves the crew where it is (`crew.incident.other`).
+`box.IncidentNoTurn` is excluded from `box.BlockingIncidents` like `budget`: the crew is not `blocked`, it never started, and `crew list` keeps saying `working` or `spawned`. `internal/autopilot.Gather` gives it its own `ItemNoTurn` kind; the digest line is `<crew> no turn: <text>`; `mate wake` ranks it with `blocked` in part 1 as `no turn <crew>: <text>, open for <age>` with `next: mate peek <crew>; if it shows nothing or only a sign-in, mate crew relaunch <crew>`; the console inbox, `mate recall` and the dashboard read it as "no turn yet"; the Office scene leaves the crew where it is (`crew.incident.other`).
 
 ### Context (`workspace.yaml`'s `crew.context_high`)
 

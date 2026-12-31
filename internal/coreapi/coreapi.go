@@ -58,9 +58,8 @@ const (
 	//
 	// ActionReply and ActionPeek are the CLI's, not the console's: no
 	// console surface issues either one since 2026-09-19 - a reader who
-	// wants to talk to a crew or read its screen opens that crew's pane,
-	// which is what a box row now does. They stay in the enum because
-	// cmd/mate implements them and an ActionFunc is free to be asked.
+	// wants to follow a crew opens its log beside the console, which is what
+	// a box row does.
 	// Agent City's Peek button asks for ActionPeek (CON-142) in the same
 	// word, `peek`, so the contract has no second constant for it.
 	ActionResolve Action = "resolve"
@@ -103,9 +102,8 @@ const (
 	// landing, which is before, not after, the Crew says `wait-mate`.
 	ActionMerge Action = "merge"
 	// ActionRestartCrew starts a crew's recorded harness again in the
-	// worktree it already has, replacing an agent that died with its Herdr
-	// pane (a Herdr server lost to a machine restart, a harness process
-	// that exited). It is the console's counterpart of `mate crew relaunch`
+	// worktree it already has, replacing an agent that is gone (a machine
+	// restart, a harness process that exited). It is the console's counterpart of `mate crew relaunch`
 	// and, unlike `crew spawn`, it does not need a new branch or worktree.
 	// It is dangerous - a live crew would be stopped first - so the menu's
 	// confirmation stands in front of it, like ActionRestartMate.

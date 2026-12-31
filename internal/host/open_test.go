@@ -8,8 +8,8 @@ import (
 
 func TestResolveExecKeepsAbsolute(t *testing.T) {
 	t.Parallel()
-	if got := ResolveExec("/opt/herdr"); got != "/opt/herdr" {
-		t.Fatalf("ResolveExec(absolute) = %q, want /opt/herdr", got)
+	if got := ResolveExec("/opt/mate"); got != "/opt/mate" {
+		t.Fatalf("ResolveExec(absolute) = %q, want /opt/mate", got)
 	}
 }
 
@@ -21,17 +21,6 @@ func TestResolveExecLooksUpPATH(t *testing.T) {
 	}
 }
 
-func TestAttachArgvTakesTheAgentOver(t *testing.T) {
-	t.Parallel()
-	got := AttachArgv("/opt/herdr", "mate-acme", "mate-shop")
-	want := []string{"/opt/herdr", "--session", "mate-acme", "agent", "attach", "mate-shop", "--takeover"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("got %q, want %q", got, want)
-	}
-}
-
-// A headless Mate's stage runs its REPL as a client of the host, in a pane
-// ^C does not close (CON-224).
 func TestREPLArgvRunsTheMatesREPLInThePane(t *testing.T) {
 	t.Parallel()
 	got := REPLArgv("/opt/mate", "/ws", "shop")

@@ -12,8 +12,8 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
-// BudgetReachedLine is the line the app types into a crew's pane, after
-// the from-app sentinel, once its task has spent its whole budget (CON-94).
+// BudgetReachedLine is the line the app gives a crew, after the from-app
+// sentinel, once its task has spent its whole budget (CON-94).
 // It asks for a clean stop rather than taking one: the crew commits what it
 // has and hands back, and the Mate decides from that hand-back whether to
 // extend, narrow or drop the task (skill `wake`, its Budget section).
@@ -21,17 +21,16 @@ const BudgetReachedLine = "budget reached: commit what you have, write the hand-
 
 // metaAgent is the crew meta key naming its live agent (spawn.MetaAgent;
 // this package does not import internal/spawn). A crew whose meta names no
-// agent is not running, and nothing can be typed into it.
+// agent is not running, and nothing can be said to it.
 const metaAgent = "agent"
 
 // BudgetActions is how the daemon acts on a crew's budget (CON-94). It is a
 // seam, not an import of internal/spawn, for the reason Outbox is: this
 // package holds no runtime. cmd/mate wires both.
 type BudgetActions struct {
-	// Line types text into the crew's pane, with the from-app sentinel,
-	// and returns once the send is verified. A crew mid-turn takes it into
-	// the harness's own queue: a crew past its budget is almost always
-	// mid-turn, and the line is for its next step.
+	// Line gives the crew text, with the from-app sentinel, and returns
+	// once its host has it. A crew mid-turn takes it at its next step: a
+	// crew past its budget is almost always mid-turn.
 	Line func(ctx context.Context, project, crew, text string) error
 	// Stop ends a crew at its hard ceiling, without asking anyone, and
 	// says in a few words what it did (a full stop, or the agent stopped
@@ -47,7 +46,7 @@ type BudgetActions struct {
 // (internal/timeline.CheckBudgets files them; this package never counts
 // tokens) and, for every open crew:
 //
-//   - at 100% types BudgetReachedLine into the crew's pane once
+//   - at 100% gives the crew BudgetReachedLine once
 //     (`budget_line=` in its meta), unless the crew has already handed
 //     back: a resting crew has already stopped at a clean point, and gets
 //     the line if a fix round starts it again;
@@ -55,7 +54,7 @@ type BudgetActions struct {
 //     (`budget_stop=`). The incident already says why; the digest carries
 //     it to the Mate like every other budget item.
 //
-// The 50% incident is the Mate's alone (CON-76): nothing is typed.
+// The 50% incident is the Mate's alone (CON-76): the crew hears nothing.
 // An extension (`mate crew budget --extend`) resolves the incidents and
 // deletes both meta keys, so each threshold acts again at the new ceiling.
 func (p *Pilot) enforceBudgets(ctx context.Context, project string, now time.Time) error {
@@ -94,8 +93,8 @@ func (p *Pilot) enforceBudgets(ctx context.Context, project string, now time.Tim
 			continue
 		}
 		if meta[store.MetaNode] != "" {
-			// The core of the crew's own machine enforces its budget: it
-			// holds the pane.
+			// The core of the crew's own machine enforces its budget: the
+			// crew's host is there.
 			continue
 		}
 		stamp := now.UTC().Format(time.RFC3339)

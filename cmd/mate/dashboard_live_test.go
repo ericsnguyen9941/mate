@@ -14,10 +14,7 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/dashboard"
 	"github.com/nguyenngocanh94/mate/internal/db"
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
-	"github.com/nguyenngocanh94/mate/internal/process"
 	"github.com/nguyenngocanh94/mate/internal/query"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/runtime/herdr"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/timeline"
@@ -36,18 +33,18 @@ import (
 //
 // A green unit suite is not evidence for this: the fixture database was
 // built from captured transcripts, and the thing under test here is a
-// dashboard reading a timeline that a live Herdr run wrote while it ran.
-// Not parallel: a live test drives this machine's Herdr and harness CLIs.
+// dashboard reading a timeline that a live run wrote while it ran.
+// Not parallel: a live test drives this machine's harness CLIs.
 func TestLiveDashboardMatchesUsage(t *testing.T) {
 	requireConsoleLive(t)
-	session, configHome := consoleLiveLab(t)
+	consoleLiveLab(t)
 
 	root := liveWorkspaceRoot(t)
 	w, err := store.Init(root, workspaceDefaults())
 	if err != nil {
 		t.Fatalf("store.Init: %v", err)
 	}
-	consoleUseLabSession(t, w, session)
+	crewsInHosts(t, w)
 	if w, err = store.Open(root); err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -66,26 +63,7 @@ func TestLiveDashboardMatchesUsage(t *testing.T) {
 		t.Fatalf("AddProject: %v", err)
 	}
 
-	names := runtime.NewMemoryNameRegistry()
-	rt := herdr.NewHerdr(process.ExecRunner{})
-	rt.Names = names
-	rt.StartServer = func(context.Context, string) error {
-		t.Fatal("the lab session is provisioned by the runner; this test must not start a Herdr server")
-		return nil
-	}
-	deps := spawn.Deps{
-		Harnesses:            harnesses,
-		Runtime:              rt,
-		Names:                names,
-		ConfigHome:           configHome,
-		Binary:               consoleBinaryPath(t),
-		ReadinessTimeout:     90 * time.Second,
-		StartupPromptTimeout: 60 * time.Second,
-		StartTimeout:         60 * time.Second,
-	}
-	marker := filepath.Join(configHome, "mate", "session-owners", session)
-	_ = os.Remove(marker)
-	t.Cleanup(func() { _ = os.Remove(marker) })
+	deps := labDeps(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
@@ -119,7 +97,7 @@ func TestLiveDashboardMatchesUsage(t *testing.T) {
 		t.Fatalf("db.Open: %v", err)
 	}
 	if err := timeline.New(w, writer, timeline.Deps{
-		SessionRef: consoleSessionRef(w, deps),
+		SessionRef: consoleSessionRef(w),
 		Harnesses:  harnesses,
 	}).Reindex(ctx); err != nil {
 		t.Fatalf("Reindex: %v", err)

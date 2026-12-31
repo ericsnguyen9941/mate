@@ -169,8 +169,8 @@ func TestMarkdownSectionStopsAtTheNextHeadingAndBounds(t *testing.T) {
 }
 
 // A `no_turn` incident (CON-74) is listed with the blocked items, before
-// the questions, with the one next step: peek, and relaunch if the pane
-// never got going.
+// the questions, with the one next step: peek, and relaunch if the
+// agent never got going.
 func TestWakePrintsANoTurnIncidentWithTheBlocked(t *testing.T) {
 	w := fixture(t)
 	if err := w.AppendIncident("shop", store.IncidentEntry{
@@ -180,7 +180,7 @@ func TestWakePrintsANoTurnIncidentWithTheBlocked(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := run(t, w)
-	want := "no turn busy-k5: no turn in the ledger 6m0s after launch, open for 6m\n  next: mate peek busy-k5; if it shows nothing or a sign-in screen, mate crew relaunch busy-k5\n"
+	want := "no turn busy-k5: no turn in the ledger 6m0s after launch, open for 6m\n  next: mate peek busy-k5; if it shows nothing or only a sign-in, mate crew relaunch busy-k5\n"
 	if !strings.Contains(text, want) {
 		t.Fatalf("wake lacks %q:\n%s", want, text)
 	}

@@ -130,7 +130,7 @@ import `usage`.
 | -- | -- | -- | -- |
 | Console | `mate console` (plain `mate` and `mate <dir>` run the core since 2026-11-06) | `runConsole`, `cmd/mate/console.go`; reaching the core in `cmd/mate/console_core.go` | One per workspace (flock on `.mate/console.lock`, CON-162). A client of the core (CON-214): runs no engine, reads the snapshot and sends actions over `.mate/core.sock`; starts the core when none answers, never stops it ([core.md](core.md#the-console)) |
 | Core | `mate`, `mate <dir>`, `mate core run` (foreground); `mate core start` (background, CON-213) | `cmdCoreHere`, `cmdCoreRun`, `runCore`, `cmd/mate/core.go`; start/stop/status in `cmd/mate/core_control.go`, stats in `cmd/mate/core_stats.go` | The engine, with or without a console: observer, timeline, outbox, auto daemon, recovery, Office/City and notifications, plus `.mate/core.sock` and the clients' routes on it (CON-212). Stops within the engine's bound on SIGINT, SIGTERM or SIGHUP. `start` runs `mate core run` in a session of its own with its output in `.mate/core.log`; `stop` sends SIGTERM, then SIGKILL after 60 s, only to the pid `core.lock`'s holder wrote ([core.md](core.md)). With `MATE_PPROF=127.0.0.1:6060` in its environment it serves Go's profiles on that address, loopback only (CON-257, `cmd/mate/core_pprof.go`). `mate core stats` asks it, over the socket, what each of its loops and the process have cost since it started (CON-263) |
-| Pane runner | the console's host columns | `mate pane serve`, `internal/panerun` | One per sibling pane: the stage, and command tabs (a file review is a command tab); ends when the console's pid is gone. The stage runs `herdr agent attach --takeover` for a Crew, and the Mate REPL for a Mate (CON-224); a direct Crew has nothing to attach to, and the stage runs `mate peek --follow` for it, which reads `agent.jsonl` as it grows |
+| Pane runner | the console's host columns | `mate pane serve`, `internal/panerun` | One per sibling pane: the stage, and command tabs (a file review is a command tab); ends when the console's pid is gone. The stage runs the Mate REPL for a Mate (CON-224), and for a Crew `mate peek --follow`, which reads `agent.jsonl` as it grows (`stageArgv`, `cmd/mate/console_stage.go`). A Crew an older mate left in a Herdr pane has neither: Enter says so in one sentence |
 | Herdr server | `herdr.Herdr` (`internal/runtime/herdr`), when the session it needs is not running | `herdr server --session <s>` (external) | The pane of every Crew of this machine but a direct one. Outlives the console |
 | Mate | `spawn` (`startHost`, `internal/spawn/headless.go`; `ExecHosts`, `hostproc.go`) | `mate mate-agent host <project>`, `internal/matehost` (`Host.Live`) | One host per Mate, a background process of its own (CON-225): its own session (`platform.StartNewSession`), no terminal, stdout and stderr in `host.log`. It needs no Herdr. Each turn is one `claude -p`, which calls `mate hook mate-prompt` / `mate-stop` (`internal/hook`); a harness without headless turns runs Crews only (CON-236). `mate.meta` records its `pid` and `socket`; whether it is alive is what `host.sock` answers (`spawn.HostLiveness`; a host that does not answer but still holds its host lock is alive and wedged). Runs until the `stop` op, SIGTERM or SIGHUP; a stop the op does not end sends SIGTERM, then SIGKILL, to the recorded pid, only while some process holds the host lock and no host answers under another pid. The escalation runs to its end even when the stop was cut short. The engine watches it (CON-226, `internal/core/hostwatch.go`): a host found dead in two looks 5 s apart, under the same `pid`, is started again on its session through `recovery.RestartHost`, at most 3 times in 10 minutes per Mate; the next death is left to the captain, with a notification and a notice. A stop drops `pid` from `mate.meta`, so a stopped Mate is not watched. Stopping the core sends the host nothing; recovery at the next engine start also brings back a host that died meanwhile. Each start also writes the `tui` script into the Mate's directory (CON-227, `internal/spawn/mate_tui.go`) and says where it is; failing that does not fail the start. See "A Mate an older mate ran in a pane" below |
 | Mate TUI | the captain, in any terminal: `mate mate-agent tui <project>`, or the `tui` script in the Mate's directory | `cmdMateTUI`, `cmd/mate/mate_tui.go`; `matehost.RunTUI`, `internal/matehost/tui.go` | A Mate's session in the harness's own TUI, for a while (CON-227): `claude` with the Mate's launch (`host.launch.json`) and `--resume <mate.meta's session_id>`, in the foreground of that terminal. It takes `.mate/tui.lock` (one per workspace), waits for the turn in flight and holds the Mate's turn lock until the TUI ends, however it ends; then, when the Mate's hooks recorded another session meanwhile, it writes it into `host.launch.json` and moves the host to it (`set-session`). The host stays alive and runs no turn meanwhile (`matehost.Options.Paused`), and the outbox tries none of the Mate's lines; every UI only looks (section 2). A `mate mate-agent tui` killed outright leaves the flag up while the Claude its record names (`harness_pid`) still runs (`store.TUIRunning`, Orphaned). Needs no core |
@@ -301,14 +301,13 @@ How processes exchange state:
   reaches a direct Crew as it does any Crew, by the engine's actions
   (`peek`, `stop`, `restart_crew`...), and none of them carries the page's
   own text to the agent.
-- **Herdr.** `herdr.Herdr` (`internal/runtime/herdr`) runs the `herdr` executable (`process.Runner`)
-  against the server's socket (`<config>/herdr/sessions/<s>/herdr.sock`):
-  start, read, send keys, attach. A direct Crew is never asked of it.
-  `send.Send` types a line into a pane only
-  after the fixture observer reads an empty composer; a send never asks Jev
-  (`internal/screen/chain/chain.go`). The observer and the startup settle
-  ask Jev only about a screen the fixture cannot read, when it is
-  configured.
+- **The process list.** A Crew an older mate left in a Herdr pane
+  (`store.CrewInPane`) has no host to ask. `mate state`, `mate crew list` and
+  the core's snapshot (`internal/core/panecrews.go`, one look per Crew every
+  30 s) say from the process list and its worktree whether its agent still
+  runs (`spawn.PaneCrewHealth`); `mate peek` adds the end of its `.status`;
+  whatever would tell it something is refused with `spawn.PaneCrewRefusal`
+  before anything is written.
 - **HTTP.** Office and City call the engine's server (`internal/dashboard`,
   default `127.0.0.1:7777`, LAN only with `allow_remote`). `mate core run`
   serves the same routes on `.mate/core.sock` too (`dashboard.ListenUnix`);
@@ -416,14 +415,14 @@ How processes exchange state:
   | `learnings`, `usage/why`, `mate land`'s learning | `learnings/<c>.md` | no |
   | `matehost` | `host.jsonl` (the chat, read over `host.sock`), `host.launch.json`, `news.focus`, `work.focus` | no |
   | The Crew host (`internal/crewhost`), and `spawn` for its launch | `host.launch.json`, `agent.jsonl`, `messages.json`, `agent.json`, `host.log` in the crew's directory | no: its state is asked over `host.sock` |
-  | `spawn`, `plugin`, `mateassets`, `screen/chain`, `recovery` | `tui`, `host.log`, `plugins.yaml`, the Mate's assets, `screens/`, links | no |
-  | Every process | the locks, `core.log`, `gc.log`, `jev.log`, `migrate.log` | no: no loop reads them for a change |
+  | `spawn`, `plugin`, `mateassets`, `recovery` | `tui`, `host.log`, `plugins.yaml`, the Mate's assets, links | no |
+  | Every process | the locks, `core.log`, `gc.log`, `migrate.log` | no: no loop reads them for a change |
   | The core itself: observer, timeline, outbox sender, auto daemon, recovery, host watch, notifications, `Act` | `incidents.log`, `mate.db`, `sent.log`, `.outbox`, the cursors, `notifications.json`... | not told: they are its own, and `Act` calls `Invalidate` |
   | **Bypass**: a Crew's `echo "…" >> $MATE_STATUS` | a crew's `.status` | no; the core's file watch, while the crew is open (CON-266) |
   | **Bypass**: a Crew writing its own files with its harness's tools | `report.md`, `handback.md` in its crew directory | no |
   | **Bypass**: the Mate editing `PROJECT.md`; the captain's `.env`, `WORKSPACE.md`, `CREW.md`, `console.yaml`, `crew-dispatch.json`, or `workspace.yaml` by hand | | no; the core's file watch for `PROJECT.md` and `workspace.yaml` (CON-266) |
   | **Bypass**: the harnesses' transcripts (Claude, Codex, agy), outside `.mate/` | what the timeline ingest reads | no; the core's file watch, once the ingest located it, for an open Crew and a running Mate (CON-266) |
-  | **Bypass**: Herdr's panes, the repositories and pull requests, outside `.mate/` | | no: the observer and the PR watcher ask them |
+  | **Bypass**: the repositories and pull requests, outside `.mate/` | | no: the observer and the PR watcher ask them |
 
 Names (2026-11-05, CON-216): **mate core** is the process that runs the
 engine; **headless** is how a Mate runs, one `claude -p` per message
@@ -523,14 +522,15 @@ harness's conn looks for each in the resumed session first. A line the agent
 turned down after it was kept stays in the host's state until it is sent
 again.
 
-**The observer** (`internal/watch`) asks the host instead of reading a pane
+**The observer** (`internal/watch`) asks each Crew's host
 (`watch.Deps.Direct`, `spawn.CrewHostWatch`): the hosts of a project all at
-once, within `watch.DefaultHostTimeout`, whether Herdr answers or not. It files
-the same incident kinds. `runtime_lost` is a host known to be dead while the
-stop lock is free and the meta has not changed since it was read; `stale` is an
-idle agent, one that needs a sign-in or quota, one that works or waits on a
-background task and has said nothing past the working limit, a line the agent
-refused after it was kept, and a host that does not answer.
+once, within `watch.DefaultHostTimeout`. `runtime_lost` is a host known to be
+dead while the stop lock is free and the meta has not changed since it was
+read; `stale` is an idle agent, one that needs a sign-in or quota, one that
+works or waits on a background task and has said nothing past the working
+limit, a line the agent refused after it was kept, and a host that does not
+answer. Of a Crew an older mate left in a pane it reads the files alone: it
+opens nothing, and a new status line resolves a `stale` that was open.
 
 **One agent per Crew.** Two locks cover its life. `crews/<c>.stop.lock`
 (`store.Workspace.LockCrewStop`) is held by the spawn, a stop, a halt, every
@@ -593,8 +593,8 @@ interfaces on the side of each reader, is planned in
 | `projects/<p>/incidents.log` | `store` | watch, outbox, timeline, `mate crew budget` | box |
 | `projects/<p>/crews/<c>.meta` | `store` | spawn, `mate crew …`, prwatch, autopilot | query, watch, timeline, recovery. `runner=direct` is a Crew on a host of its own, with that host's `pid` and `socket`; no `runner` is a Crew in Herdr |
 | `projects/<p>/crews/<c>.stop.lock` | `store` | a stop, a halt; for a direct Crew also its spawn, a relaunch and the Project's removal (flock) | the observer and the watch over Crew hosts, which leave the Crew alone meanwhile |
-| `projects/<p>/crews/<c>.send.json`, `.send.json.lock` | `store` | `mate send` and what sends like it, to a Crew in a pane: the attempt whose end is not known yet | the next send to that Crew |
-| `projects/<p>/crews/<c>.say.json`, `.say.json.lock` | `store` | the same for a direct Crew (`spawn.SayToCrew`), any number of attempts | the same |
+| `projects/<p>/crews/<c>.send.json`, `.send.json.lock` | `store` | nothing any more: an older mate, for a line it typed into a Crew's pane | nothing |
+| `projects/<p>/crews/<c>.say.json`, `.say.json.lock` | `store` | `spawn.SayToCrew`, for `mate send` and what sends like it: the attempts whose end is not known yet | the next line to that Crew |
 | `projects/<p>/crews/<c>/host.launch.json`, `host.sock`, `host.lock`, `agent.json`, `messages.json`, `agent.jsonl`, `host.log` | `crewhost` | spawn (`host.launch.json`); the Crew host | `crewhost.Client` and `crewhost.End` in `spawn`; `mate peek` (`agent.jsonl`). A direct Crew only; what survives a stop is in section 2 |
 | `projects/<p>/crews/<c>.node.json`, `.node.json.lock` | `store` | `internal/node` (`Apply`): how far this machine's copy of a Crew on a node has come | the same, in the core's stream and in a command's own pull |
 | `nodes/<n>.json` | `store` | the core's stream and every pull: when a node was last heard, or why it cannot be | `mate node list`, `mate crew dispatch`, query |

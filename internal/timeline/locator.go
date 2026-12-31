@@ -81,10 +81,9 @@ func (p *pass) locateMate() (Located, string) {
 // locateCrew finds one crew's transcript.
 //
 // A Codex crew is the interesting case and the one docs/mvp.md M5 names: its
-// rollout id is not in any file mate writes, so its harness asks the runtime -
-// Herdr's `agent_session.value` - through the request's RuntimeSession, with
-// adoption over cwd and launch time as the fallback for a crew whose agent is
-// gone. A direct crew has the id in its meta, or its host says it.
+// rollout id may be in no file mate writes. A direct crew has it in its meta, or
+// its host says it. A crew an older mate ran in a Herdr pane may have neither:
+// its harness adopts the rollout that fits its cwd and launch time.
 func (p *pass) locateCrew(ctx context.Context, crew crewRecord) (Located, string) {
 	kind := harness.Kind(strings.TrimSpace(crew.harness()))
 	loc := Located{ActorID: crew.ActorID, Kind: kind, SessionID: strings.TrimSpace(crew.Meta[MetaSessionID])}
@@ -96,9 +95,8 @@ func (p *pass) locateCrew(ctx context.Context, crew crewRecord) (Located, string
 	// A crew's transcript binding does not move while one agent runs: a
 	// crew is never resumed (docs/mvp.md section 4b), so a path this
 	// workspace has already resolved for the current launch is still the
-	// right file. Re-using it keeps the ingest from asking the runtime about
-	// every crew on every poll, which is two more `herdr` calls per crew per
-	// five seconds on top of the observer's three. `mate crew relaunch`
+	// right file. Re-using it keeps the ingest from asking every crew's host
+	// again on every poll. `mate crew relaunch`
 	// starts a new session under the same actor, so a recorded path is only
 	// re-used when it belongs to the launch the meta names now.
 	if path, session, ok := p.recordedTranscript(ctx, crew.ActorID, loc.SessionID, launchTime(crew.Meta)); ok {

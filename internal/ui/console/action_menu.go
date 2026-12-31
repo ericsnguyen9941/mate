@@ -794,11 +794,11 @@ func actionObjectDescription(c actionChoice) (string, string, string) {
 		effect = "A stale binding is cleared. Unknown state is never treated as safe to clean."
 	case coreapi.ActionRestartCrew:
 		object = c.req.Target + "/" + c.req.Crew
-		scope = "This Crew's agent and pane only. Its worktree, branch and status file stay."
+		scope = "This Crew's agent only. Its worktree, branch and status file stay."
 		effect = "A live agent is stopped first; then the harness starts again in the same worktree and the brief is pointed at once more."
 	case coreapi.ActionMerge:
 		object = c.req.Target + "/" + c.req.Crew
-		scope = "The Project's default branch, and this crew's branch, worktree and pane."
+		scope = "The Project's default branch, and this crew's agent, branch and worktree."
 		effect = "Fast-forward only; anything else refuses and changes nothing. If it lands, the crew is finished and its branch and worktree are removed."
 	}
 	return object, scope, effect

@@ -15,9 +15,9 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
-// A direct crew (store.CrewDirect) has no pane and nothing in Herdr: a host
-// of its own holds its agent and says how it is. A round asks the host where
-// it would read a pane, and writes the same incidents from the answer.
+// A crew's host holds its agent and says how it is (internal/crewhost). A
+// round asks the host of every open crew (store.CrewDirect), and writes the
+// incidents from the answer.
 
 // DefaultHostTimeout bounds what a round waits for the hosts of one
 // project's direct crews, which it asks all at once. It leaves room for the
@@ -25,8 +25,9 @@ import (
 // round that ends first has learned nothing.
 const DefaultHostTimeout = 3 * time.Second
 
-// DirectFunc asks a direct crew's host how its agent is. It is a seam for
-// the reason HandleFunc is; spawn.CrewHostWatch is the one cmd/mate wires.
+// DirectFunc asks a direct crew's host how its agent is. It is a seam rather
+// than a call to internal/spawn, so that the observer imports no code that can
+// start or stop an agent; spawn.CrewHostWatch is the one cmd/mate wires.
 //
 // An error means that nobody could say, which is not a finding, unless
 // DirectState.Alive is true beside it: a host runs and gives no answer. One
@@ -93,7 +94,7 @@ func (w *Watcher) askHosts(ctx context.Context, project string, direct map[strin
 //
 // How long the agent has stood still is counted from its last line while it
 // works, and otherwise from when it began to wait: an idle agent may still
-// write lines that are no work. Unlike a pane's, that clock outlives the
+// write lines that are no work. That clock is the host's and outlives the
 // observer, so an incident an earlier one left open is judged by it at the
 // first look.
 func (w *Watcher) pollDirect(ref CrewRef, obs *observation, a *hostAnswer, statusMoved bool, now time.Time,

@@ -2,32 +2,23 @@ package watch_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/nguyenngocanh94/mate/internal/harness"
-	"github.com/nguyenngocanh94/mate/internal/harness/codex"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
+	"github.com/nguyenngocanh94/mate/internal/crewstate"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/watch"
 )
 
 // The fixtures every rule test in this package runs on: a real workspace
-// through internal/store, a fake Herdr, and a clock the test moves by hand.
-// Nothing here fakes internal/watch itself - the tests drive Poll and then
-// read `incidents.log` back through store, which is the contract mvp.md
-// section 4b states.
-
-// The two Codex screens the classifier measures (internal/harness/composer.go):
-// an idle composer, and a turn in flight. The observer only ever asks
-// "busy or not" and "did this change", so two are enough.
-const (
-	codexIdleScreen = "› Ask Codex to do anything\n\n  model · cwd\n"
-	codexBusyScreen = "• Working (2s • esc to interrupt)\n› Ask Codex to do anything\n\n  model · cwd\n"
-)
+// through internal/store, crews whose hosts the test plays, and a clock the
+// test moves by hand. Nothing here fakes internal/watch itself - the tests
+// drive Poll and then read `incidents.log` back through store, which is the
+// contract mvp.md section 4b states.
 
 // fakeClock is the injected clock. The observer reads it once per round, so
 // a test advances it between Polls to cross a threshold without waiting.
@@ -52,64 +43,59 @@ func (c *fakeClock) advance(d time.Duration) {
 	c.now = c.now.Add(d)
 }
 
-// fixture is one workspace with one project and one open crew whose pane the
-// test scripts.
+// fixture is one workspace with one project and one open crew, k3, whose host
+// the test plays.
 type fixture struct {
-	t      *testing.T
-	ws     *store.Workspace
-	rt     *runtime.Fake
-	clock  *fakeClock
-	w      *watch.Watcher
-	handle runtime.AgentHandle
-	// screens is the ScreenProfile handleFunc answers with: Codex's, unless
-	// a test swaps it.
-	screens harness.ScreenProfile
+	t     *testing.T
+	ws    *store.Workspace
+	clock *fakeClock
+	w     *watch.Watcher
+	mu    sync.Mutex
+	hosts map[string]func(ctx context.Context) (watch.DirectState, error)
 }
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	f := &fixture{t: t, rt: runtime.NewFake(), clock: newClock(), screens: codex.Codex{}.Screen()}
-	f.ws = newWorkspace(t)
-	f.handle = runtime.AgentHandle{
-		Session: runtime.SessionHandle{Name: "mate-lab"},
-		Name:    "crew-k3",
-		RawID:   "k3",
-		Kind:    codex.KindCodex,
-		Tab:     runtime.TabHandle{PaneID: "pane-k3"},
-	}
+	f := &fixture{t: t, ws: newWorkspace(t), clock: newClock(),
+		hosts: map[string]func(context.Context) (watch.DirectState, error){}}
 	f.recordCrew("k3")
-	f.rt.PutAgent(f.handle, runtime.AgentIdle)
-	f.rt.SetReadOutput(f.handle, codexIdleScreen)
 	f.w = watch.New(f.ws, f.deps())
 	return f
 }
 
 func (f *fixture) deps() watch.Deps {
 	return watch.Deps{
-		Runtime:      f.rt,
-		Handle:       f.handleFunc(),
 		Clock:        f.clock,
 		StaleAfter:   3 * time.Minute,
 		PollInterval: 5 * time.Second,
+		Direct: func(ctx context.Context, project, crew string) (watch.DirectState, error) {
+			f.mu.Lock()
+			host := f.hosts[crew]
+			f.mu.Unlock()
+			if host == nil {
+				return watch.DirectState{}, errors.New("no host of " + project + "/" + crew)
+			}
+			return host(ctx)
+		},
 	}
 }
 
-// handleFunc is the seam cmd/mate fills with spawn.CrewHandle: it answers
-// for a crew whose meta records an agent, and refuses for one that does not.
-func (f *fixture) handleFunc() watch.HandleFunc {
-	return func(_ context.Context, project, crew string) (runtime.AgentHandle, harness.ScreenProfile, error) {
-		meta, err := f.ws.ReadCrewMeta(project, crew)
-		if err != nil {
-			return runtime.AgentHandle{}, nil, err
-		}
-		if meta["agent"] == "" {
-			return runtime.AgentHandle{}, nil, os.ErrNotExist
-		}
-		handle := f.handle
-		handle.Name = meta["agent"]
-		handle.RawID = crew
-		return handle, f.screens, nil
-	}
+func (f *fixture) host(crew string, answer func(context.Context) (watch.DirectState, error)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.hosts[crew] = answer
+}
+
+// crewIs has crew's agent begin kind now, with a line.
+func (f *fixture) crewIs(crew string, kind crewstate.HealthKind, detail string) watch.DirectState {
+	s := watch.DirectState{Alive: true, Health: crewstate.Health{Kind: kind, Detail: detail, Source: "host"},
+		Since: f.clock.Now(), LastLineAt: f.clock.Now()}
+	f.host(crew, func(context.Context) (watch.DirectState, error) { return s, nil })
+	return s
+}
+
+func (f *fixture) crewDies(crew string) {
+	f.host(crew, func(context.Context) (watch.DirectState, error) { return watch.DirectState{}, nil })
 }
 
 func newWorkspace(t *testing.T) *store.Workspace {
@@ -128,16 +114,21 @@ func newWorkspace(t *testing.T) *store.Workspace {
 	return w
 }
 
-// recordCrew writes the meta a spawned crew has: an agent and a pane, and no
-// word that would close it.
+// recordCrew writes the meta a spawned crew has and has its agent wait.
 func (f *fixture) recordCrew(crew string) {
 	f.t.Helper()
-	f.writeMeta(crew, map[string]string{
-		"harness": "codex",
-		"agent":   "crew-" + crew,
-		"pane":    "pane-" + crew,
-		"state":   "spawned",
-	})
+	f.writeMeta(crew, directMeta(crew, nil))
+	f.crewIs(crew, crewstate.HealthIdle, "its last turn ended")
+}
+
+// directMeta is what a spawn records of a crew, with no word that would close
+// it, changed by more.
+func directMeta(crew string, more map[string]string) map[string]string {
+	meta := map[string]string{"harness": "claude", "runner": "direct", "agent": "crew-" + crew, "pid": "100", "state": "spawned"}
+	for k, v := range more {
+		meta[k] = v
+	}
+	return meta
 }
 
 func (f *fixture) writeMeta(crew string, meta map[string]string) {
@@ -152,11 +143,6 @@ func (f *fixture) appendStatus(crew, line string) {
 	if err := f.ws.AppendStatus("shop", crew, line); err != nil {
 		f.t.Fatalf("AppendStatus(%s, %q): %v", crew, line, err)
 	}
-}
-
-func (f *fixture) setScreen(screen string) {
-	f.t.Helper()
-	f.rt.SetReadOutput(f.handle, screen)
 }
 
 func (f *fixture) poll() {

@@ -2,8 +2,8 @@
                                     
   can't read the workspace          
                                     
-  got   herdr agent list: exit 127 ·
-        not found                   
+  got   open .mate/workspace.yaml:  
+        permission denied           
                                     
   mate reads the workspace's        
   .mate/ records; nothing below is  
