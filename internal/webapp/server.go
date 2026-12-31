@@ -55,6 +55,8 @@ type Options struct {
 	Act coreapi.ActionFunc
 	// StopTurn ends a Crew's running turn, and reports whether one ran.
 	StopTurn func(ctx context.Context, project, crew string) (bool, error)
+	// LandsByPR reports whether merging a Crew merges its pull request.
+	LandsByPR func(project, crew string) bool
 	// UI is the page's built files.
 	UI fs.FS
 	// Log is told of every method the page asked for that mate lacks.

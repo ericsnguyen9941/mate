@@ -14,14 +14,15 @@ import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 
 type Action = "merge" | "restart_crew" | "stop" | "rebase";
-type Crew = { readonly base?: string; readonly can: readonly Action[] };
+// `pr`: merging this Crew merges its pull request on GitHub.
+type Crew = { readonly base?: string; readonly can: readonly Action[]; readonly pr?: boolean };
 
 const ENDPOINT = "/api/mate/crew";
 const NONE: Crew = { can: [] };
 
-const QUESTIONS: Record<Action, (base: string) => string> = {
-  merge: (base) =>
-    `Merge nhánh của Crew này vào ${base}?\nXong thì Crew đóng lại, nhánh và thư mục làm việc của nó được dọn.`,
+const QUESTIONS: Record<Action, (base: string, pr: boolean) => string> = {
+  merge: (base, pr) =>
+    `${pr ? "Merge PR của Crew này trên GitHub" : `Merge nhánh của Crew này vào ${base}`}?\nXong thì Crew đóng lại, nhánh và thư mục làm việc của nó được dọn.`,
   restart_crew: () =>
     "Khởi động lại Crew này?\nAgent chạy trong phiên mới và đọc lại brief. Code đang làm giữ nguyên, nhưng nó không nhớ cuộc trò chuyện cũ.",
   rebase: (base) =>
@@ -73,7 +74,7 @@ export function MateCrewActions({ threadRef }: { readonly threadRef: ScopedThrea
 
   const run = async (action: Action) => {
     const sure = await ensureLocalApi().dialogs.confirm(
-      QUESTIONS[action](crew.base ?? "nhánh chính"),
+      QUESTIONS[action](crew.base ?? "nhánh chính", crew.pr === true),
       action === "stop" ? { variant: "destructive" } : undefined,
     );
     if (!sure) return;

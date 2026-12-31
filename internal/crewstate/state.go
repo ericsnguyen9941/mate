@@ -308,3 +308,9 @@ func (r Result) Line() string {
 func Decide(in Input) Result {
 	return Result{State: Declare(in.Declaration), Health: Observe(in.Observation)}
 }
+
+// LandsByPR reports whether a Crew's work is merged on GitHub, through its
+// pull request, rather than into the local default branch.
+func LandsByPR(meta map[string]string) bool {
+	return meta[MetaDelivery] == DeliveryPR || strings.TrimSpace(meta[MetaPRURL]) != ""
+}

@@ -44,7 +44,7 @@ func (s *Server) serveCrew(w http.ResponseWriter, r *http.Request) {
 	case !open:
 		reply(w, obj{"can": []string{}}) // a Mate, or a Crew that has closed
 	default:
-		reply(w, obj{"base": c.Repo.Value.DefaultBranch, "can": s.can(c)})
+		reply(w, obj{"base": c.Repo.Value.DefaultBranch, "can": s.can(c), "pr": s.LandsByPR != nil && s.LandsByPR(project, crew)})
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/coreclient"
 	"github.com/nguyenngocanh94/mate/internal/crewhost"
+	"github.com/nguyenngocanh94/mate/internal/crewstate"
 	"github.com/nguyenngocanh94/mate/internal/webapp"
 )
 
@@ -46,6 +47,10 @@ func cmdApp(args []string, stdout, stderr io.Writer) error {
 	defer core.Close()
 	opts := webapp.Options{Root: w.Root(), MateDir: w.MateDir, CrewDir: w.CrewDir, Snapshot: core.SnapshotNoBox,
 		UI: os.DirFS(*ui), Log: func(line string) { fmt.Fprintln(stderr, "not answered:", line) }}
+	opts.LandsByPR = func(project, crew string) bool {
+		meta, _ := w.ReadCrewMeta(project, crew)
+		return crewstate.LandsByPR(meta)
+	}
 	if *act {
 		opts.Act = core.Act
 		opts.StopTurn = func(ctx context.Context, project, crew string) (bool, error) {

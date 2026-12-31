@@ -18,6 +18,7 @@ func TestTheCaptainMergesACrewFromThePage(t *testing.T) {
 	var did []coreapi.ActionRequest
 	refusal := error(nil)
 	s, err := New(t.Context(), Options{Log: func(string) {}, UI: fstest.MapFS{},
+		LandsByPR: func(_, crew string) bool { return crew == "c" },
 		Act: func(_ context.Context, r coreapi.ActionRequest) (string, error) {
 			did = append(did, r)
 			return "p/c: merged", refusal
@@ -43,7 +44,7 @@ func TestTheCaptainMergesACrewFromThePage(t *testing.T) {
 		return w.Code, strings.TrimSpace(string(out))
 	}
 
-	if code, got := call(http.MethodGet, "/api/mate/crew?thread=crew.p.c", "", ""); code != 200 || got != `{"base":"main","can":["stop","merge"]}` {
+	if code, got := call(http.MethodGet, "/api/mate/crew?thread=crew.p.c", "", ""); code != 200 || got != `{"base":"main","can":["stop","merge"],"pr":true}` {
 		t.Errorf("a Crew: %d %s", code, got)
 	}
 	if _, got := call(http.MethodGet, "/api/mate/crew?thread=mate.p", "", ""); got != `{"can":[]}` {

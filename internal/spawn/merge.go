@@ -215,7 +215,7 @@ func MergeCrew(ctx context.Context, w *store.Workspace, deps Deps, project, crew
 
 	// A crew that delivers through a pull request is landed by merging it
 	// on GitHub, under the same caller rules as above (docs/mvp.md M18, M19).
-	if meta[MetaDelivery] == crewstate.DeliveryPR || strings.TrimSpace(meta[crewstate.MetaPRURL]) != "" {
+	if crewstate.LandsByPR(meta) {
 		return mergePullRequest(ctx, w, deps, repoCfg, repo, out, meta, reviewed)
 	}
 
