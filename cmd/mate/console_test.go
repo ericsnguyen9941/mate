@@ -216,7 +216,7 @@ func TestOnlyTheConsoleRunsTheHerdrFindToolResolves(t *testing.T) {
 func TestRunConsoleIsAClientOfTheCore(t *testing.T) {
 	t.Parallel()
 	calls := callersOf(t)["runConsole"]
-	for _, want := range []string{"openConsole", "boundedLoad", "consoleLoad", "tuiAction", "sayAbandoned"} {
+	for _, want := range []string{"openConsole", "boundedLoad", "consoleLoad", "sayAbandoned"} {
 		if !calls[want] {
 			t.Errorf("runConsole does not call %s", want)
 		}

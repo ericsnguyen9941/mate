@@ -24,9 +24,8 @@ import (
 // instead, and a flag that turned any of them off would be a flag for
 // landing work nobody reviewed.
 //
-// Who is asking is read from the pane environment rather than from a flag:
-// spawn injects MATE_CALLER=mate into a Mate's pane and
-// MATE_CALLER=crew into a Crew's, so a Mate cannot claim to be the
+// Who is asking is read from the environment rather than from a flag:
+// spawn gives a Mate MATE_CALLER=mate and a Crew MATE_CALLER=crew, so a Mate cannot claim to be the
 // captain by passing a different word on the command line.
 func (c cli) cmdMerge(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("merge", flag.ContinueOnError)

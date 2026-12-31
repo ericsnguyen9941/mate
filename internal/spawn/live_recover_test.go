@@ -18,13 +18,13 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
-// TestLiveRecoverAfterHerdrDies is the M17 proof: a real Claude Mate and a
-// real Claude crew have each had a conversation, their panes are lost, and
-// recovery.Run - what the console runs when it opens - brings both back with
-// resumed=true and the recorded session ids.
+// TestLiveRecoverAfterHerdrDies is the M17 proof for a Crew in a pane: a real
+// Claude crew has had a conversation, its pane is lost, and recovery.Run -
+// what the console runs when it opens - brings it back with resumed=true and
+// the recorded session id.
 //
-// The panes are lost by force-stopping the two agents behind mate's back, not
-// by killing the server: the lab session is provisioned and owned by the
+// The pane is lost by force-stopping the agent behind mate's back, not by
+// killing the server: the lab session is provisioned and owned by the
 // runner (these tests never start a Herdr server), so a dead server would
 // have nothing to bring it back. What recovery reads is the same either way:
 // meta that records a pane, and Herdr that does not list the agent.
@@ -79,14 +79,9 @@ func TestLiveRecoverAfterHerdrDies(t *testing.T) {
 	t.Cleanup(func() {
 		stopCtx, stopCancel := context.WithTimeout(context.Background(), time.Minute)
 		defer stopCancel()
-		_, _ = spawn.StopMate(stopCtx, w, deps, "shop")
 		_, _ = spawn.StopCrew(stopCtx, w, deps, "shop", "k8", true)
 	})
 
-	mate, err := spawn.StartMate(ctx, w, deps, spawn.StartRequest{Project: "shop", Harness: claude.KindClaude, Resume: true})
-	if err != nil {
-		t.Fatalf("StartMate: %v", err)
-	}
 	crew, err := spawn.SpawnCrew(ctx, w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k8", Harness: claude.KindClaude,
 		BriefText: brieftest.Ship("Reply with the single word ok and do nothing else."),
@@ -94,32 +89,23 @@ func TestLiveRecoverAfterHerdrDies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SpawnCrew: %v", err)
 	}
-	handle := func(name, raw, ws, tab, pane string) runtime.AgentHandle {
-		sess := runtime.SessionHandle{Name: session, ConfigHome: configHome}
-		return runtime.AgentHandle{Session: sess, Name: name, RawID: raw, Kind: claude.KindClaude,
-			Tab: runtime.TabHandle{Session: sess, WorkspaceID: ws, TabID: tab, PaneID: pane}}
-	}
-	mateHandle := handle(mate.Agent, "shop", mate.Workspace, mate.Tab, mate.Pane)
-	crewHandle := handle(crew.Agent, "k8", crew.Workspace, crew.Tab, crew.Pane)
-	if err := rt.PromptAgent(ctx, mateHandle, "remember the word ZEBRA and reply OK"); err != nil {
-		t.Fatalf("PromptAgent: %v", err)
-	}
-	// Claude writes a session to disk with its first turn; both must have
+	sess := runtime.SessionHandle{Name: session, ConfigHome: configHome}
+	crewHandle := runtime.AgentHandle{Session: sess, Name: crew.Agent, RawID: "k8", Kind: claude.KindClaude,
+		Tab: runtime.TabHandle{Session: sess, WorkspaceID: crew.Workspace, TabID: crew.Tab, PaneID: crew.Pane}}
+	// Claude writes a session to disk with its first turn: the crew must have
 	// answered once before there is a conversation to resume.
 	time.Sleep(45 * time.Second)
 
-	for _, h := range []runtime.AgentHandle{mateHandle, crewHandle} {
-		if err := rt.StopAgent(ctx, h, runtime.StopForce); err != nil && !runtime.IsAgentNotFound(err) {
-			t.Fatalf("losing %s: %v", h.Name, err)
-		}
+	if err := rt.StopAgent(ctx, crewHandle, runtime.StopForce); err != nil && !runtime.IsAgentNotFound(err) {
+		t.Fatalf("losing %s: %v", crewHandle.Name, err)
 	}
 
 	res := recovery.Run(ctx, w, deps, nil)
 	if res.Err != nil {
 		t.Fatalf("recovery.Run: %v", res.Err)
 	}
-	if len(res.Items) != 2 {
-		t.Fatalf("recovered %+v, want the Mate and the crew", res.Items)
+	if len(res.Items) != 1 {
+		t.Fatalf("recovered %+v, want the crew", res.Items)
 	}
 	for _, it := range res.Items {
 		if it.Err != nil || !it.Resumed {

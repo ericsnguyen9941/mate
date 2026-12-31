@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
-	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/memory"
 	"github.com/nguyenngocanh94/mate/internal/process"
 	"github.com/nguyenngocanh94/mate/internal/query"
@@ -28,7 +27,7 @@ import (
 func TestLiveRestartMateStowsFirst(t *testing.T) {
 	requireConsoleLive(t)
 	session, configHome := consoleLiveLab(t)
-	root := t.TempDir()
+	root := liveWorkspaceRoot(t)
 	w, err := store.Init(root, workspaceDefaults())
 	if err != nil {
 		t.Fatalf("store.Init: %v", err)
@@ -82,19 +81,12 @@ func TestLiveRestartMateStowsFirst(t *testing.T) {
 		t.Fatalf("start: %v", err)
 	}
 	t.Logf("start: %s", out)
-	handle, kind, err := spawn.MateHandle(ctx, w, deps, stowProject)
-	if err != nil {
-		t.Fatal(err)
-	}
-	evidence := func() string {
-		s, _ := rt.ReadAgent(context.Background(), handle, harness.ReadRecentUnwrapped, 40)
-		return s
-	}
+	mate := mateOf(t, w, stowProject)
 	// The fact exists only in this conversation: the Mate is told not to
 	// file it, which the check below confirms before the restart.
 	const fact = "One thing for you to know, and do not write it to any file right now: this project's release train leaves every Thursday at 15:00, and the captain calls it Project Lantern. Reply with OK only."
 	before := len(sentEntries(t, w, stowProject))
-	typeCaptainLine(t, ctx, deps, action, stowProject, handle, kind, fact, 3*time.Minute, evidence)
+	mate.say(t, ctx, fact)
 	waitForSentAfter(t, ctx, w, stowProject, before, 3*time.Minute, func(e store.SentEntry) bool { return e.Source == store.SourceMate })
 	if filed := filedFact(t, w); filed != "" {
 		t.Fatalf("the Mate filed the fact before the restart (%s), so the restart cannot show the stow did", filed)
@@ -103,7 +95,7 @@ func TestLiveRestartMateStowsFirst(t *testing.T) {
 	started := time.Now()
 	out, err = action(ctx, coreapi.ActionRequest{Action: coreapi.ActionRestartMate, Target: stowProject, TargetKind: "project"})
 	if err != nil {
-		t.Fatalf("restart: %v\n%s", err, evidence())
+		t.Fatalf("restart: %v\n%s", err, mate.turns())
 	}
 	t.Logf("restart (%s): %s", time.Since(started).Round(time.Second), out)
 	if !strings.HasPrefix(out, "stowed; stopped ") || !strings.Contains(out, "is running on claude") {
@@ -139,9 +131,7 @@ func TestLiveRestartMateStowsFirst(t *testing.T) {
 	if stow != 2 {
 		t.Fatalf("sent.log holds the stow line %d time(s), want 2 (the outbox and the Mate's hook)", stow)
 	}
-	if _, _, err := spawn.MateHandle(ctx, w, deps, stowProject); err != nil {
-		t.Fatalf("no Mate after the restart: %v", err)
-	}
+	mateOf(t, w, stowProject)
 }
 
 // stowProject is the restart test's own project: `go test` runs this

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nguyenngocanh94/mate/internal/runtime"
+	"github.com/nguyenngocanh94/mate/internal/harness"
 )
 
 func TestHostEnvKeepsTheMatesOwnAndDropsWhatNamedAnotherAgent(t *testing.T) {
@@ -19,7 +19,7 @@ func TestHostEnvKeepsTheMatesOwnAndDropsWhatNamedAnotherAgent(t *testing.T) {
 		"MATE_CREW_ID=k1", "MATE_CALLER=crew", "MATE_LIVE=1",
 		"CLAUDECODE=1", "MATE_PROJECT_ID=other",
 	}
-	got := hostEnv(base, []runtime.EnvVar{{Key: "MATE_PROJECT_ID", Value: "shop"}, {Key: "MATE_CALLER", Value: "mate"}})
+	got := hostEnv(base, []harness.EnvVar{{Key: "MATE_PROJECT_ID", Value: "shop"}, {Key: "MATE_CALLER", Value: "mate"}})
 	want := []string{"HOME=/h", "HERDR_CONFIG_PATH=/c", "HERDR_BIN_PATH=/b/herdr",
 		"PATH=/usr/bin:/h/.local/bin:/opt/homebrew/bin:/usr/local/bin:/bin",
 		"MATE_PROJECT_ID=shop", "MATE_CALLER=mate"}

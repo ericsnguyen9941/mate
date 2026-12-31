@@ -44,7 +44,7 @@ func TestLiveTimelineExplainsTheAcceptance(t *testing.T) {
 	requireConsoleLive(t)
 	session, configHome := consoleLiveLab(t)
 
-	root := t.TempDir()
+	root := liveWorkspaceRoot(t)
 	w, err := store.Init(root, workspaceDefaults())
 	if err != nil {
 		t.Fatalf("store.Init: %v", err)
@@ -123,16 +123,15 @@ func TestLiveTimelineExplainsTheAcceptance(t *testing.T) {
 		t.Fatalf("start the shop Mate: %v", err)
 	}
 	t.Logf("shop: %s", out)
-	shopMate, shopKind := mateHandleOrFatal(t, ctx, w, deps, "shop")
-	shopPane := paneReader(rt, shopMate)
+	shopMate := mateOf(t, w, "shop")
 	t.Cleanup(func() {
-		t.Logf("final shop Mate pane:\n%s", shopPane())
+		t.Logf("final shop Mate turns:\n%s", shopMate.turns())
 		dumpProject(t, w, "shop")
 	})
 
-	typeCaptainLine(t, ctx, deps, action, "shop", shopMate, shopKind, twoProjectsShipShop, 4*time.Minute, shopPane)
+	shopMate.say(t, ctx, twoProjectsShipShop)
 
-	ship := waitForCrewRecord(t, ctx, w, "shop", 4*time.Minute, shopPane)
+	ship := waitForCrewRecord(t, ctx, w, "shop", 4*time.Minute, shopMate.turns)
 	t.Logf("shop: the Mate spawned crew %q", ship)
 	shipMeta, err := w.ReadCrewMeta("shop", ship)
 	if err != nil {
@@ -146,7 +145,7 @@ func TestLiveTimelineExplainsTheAcceptance(t *testing.T) {
 	})
 	t.Logf("shop/%s asked: %s", ship, ask.Text)
 	inbox := waitForInboxItem(t, ctx, w, "shop", time.Minute, shipPane)
-	resolveOut := assignAndAwaitDelivery(t, ctx, w, action, "shop", inbox, 6*time.Minute, shopPane)
+	resolveOut := assignAndAwaitDelivery(t, ctx, w, action, "shop", inbox, 6*time.Minute, shopMate.turns)
 	t.Logf("shop [assign]: %s", resolveOut)
 
 	answered := waitForSent(t, ctx, w, "shop", 5*time.Minute, func(e store.SentEntry) bool {
@@ -162,7 +161,7 @@ func TestLiveTimelineExplainsTheAcceptance(t *testing.T) {
 	mergeLine, err := action(ctx, coreapi.ActionRequest{
 		Action: coreapi.ActionMerge, Target: "shop", TargetKind: "crew", Crew: ship})
 	if err != nil {
-		t.Fatalf("console merge action: %v\nmate pane:\n%s", err, shopPane())
+		t.Fatalf("console merge action: %v\nmate turns:\n%s", err, shopMate.turns())
 	}
 	t.Logf("shop merge: %s", mergeLine)
 	if now := strings.TrimSpace(gitOut(t, shop, "rev-parse", "main")); now == shopBefore {

@@ -44,14 +44,14 @@ func TestACaptainPromptThenWaitMateStillWakesTheMate(t *testing.T) {
 	f.clock.Advance(time.Minute)
 	f.mustTick()
 
-	typed := f.typed()
-	if len(typed) != 1 || !strings.Contains(typed[0], "fix-cart-total wait-mate") {
-		t.Fatalf("typed %#v, want one digest carrying the crew's wait-mate", typed)
+	lines := f.delivered()
+	if len(lines) != 1 || !strings.Contains(lines[0], "fix-cart-total wait-mate") {
+		t.Fatalf("delivered %#v, want one digest carrying the crew's wait-mate", lines)
 	}
 }
 
 // TestManualWaitMateReachesTheCaptainsInbox is the other half: with manual
-// held by the captain nothing is typed, and the inbox carries the crew's
+// held by the captain nothing is lines, and the inbox carries the crew's
 // wait-mate, so one side is always told.
 func TestManualWaitMateReachesTheCaptainsInbox(t *testing.T) {
 	f := newFixture(t)
@@ -65,8 +65,8 @@ func TestManualWaitMateReachesTheCaptainsInbox(t *testing.T) {
 	f.clock.Advance(4 * time.Minute)
 	f.mustTick()
 
-	if typed := f.typed(); len(typed) != 0 {
-		t.Fatalf("typed %#v into a manual project", typed)
+	if lines := f.delivered(); len(lines) != 0 {
+		t.Fatalf("delivered %#v into a manual project", lines)
 	}
 	items := box.Inbox(f.view())
 	if len(items) != 1 || items[0].Crew() != "fix-cart-total" || items[0].State != box.StateWaitMate {
@@ -115,8 +115,8 @@ func TestManualComesBackToAutoAfterFiveQuietMinutes(t *testing.T) {
 
 	f.clock.Advance(autopilot.DefaultQuietAfter - time.Second)
 	f.mustTick()
-	if f.ws.Auto(project) || !f.ws.Held(project) || len(f.typed()) != 0 {
-		t.Fatalf("auto = %v, held = %v, typed %#v under five minutes after the captain chose manual", f.ws.Auto(project), f.ws.Held(project), f.typed())
+	if f.ws.Auto(project) || !f.ws.Held(project) || len(f.delivered()) != 0 {
+		t.Fatalf("auto = %v, held = %v, delivered %#v under five minutes after the captain chose manual", f.ws.Auto(project), f.ws.Held(project), f.delivered())
 	}
 
 	f.clock.Advance(time.Second)
@@ -124,14 +124,14 @@ func TestManualComesBackToAutoAfterFiveQuietMinutes(t *testing.T) {
 	if !f.ws.Auto(project) || f.ws.Held(project) {
 		t.Fatalf("auto = %v, held = %v five minutes after the captain left", f.ws.Auto(project), f.ws.Held(project))
 	}
-	typed := f.typed()
-	if len(typed) != 1 || !strings.Contains(typed[0], "fix-cart-total needs-decision") {
-		t.Fatalf("typed %#v, want the digest the crew's question is in", typed)
+	lines := f.delivered()
+	if len(lines) != 1 || !strings.Contains(lines[0], "fix-cart-total needs-decision") {
+		t.Fatalf("delivered %#v, want the digest the crew's question is in", lines)
 	}
 	// CON-93: auto came back without the captain, so the digest that hands
 	// the Mate the question says a captain's decision is not its to make.
-	if !strings.Contains(typed[0], "a decides: captain choice goes to the captain as news") {
-		t.Fatalf("digest %q does not keep a captain's decision with the captain", typed[0])
+	if !strings.Contains(lines[0], "a decides: captain choice goes to the captain as news") {
+		t.Fatalf("digest %q does not keep a captain's decision with the captain", lines[0])
 	}
 	if !hasSent(f.sent(), autopilot.RearmText(autopilot.DefaultQuietAfter)) {
 		t.Fatalf("sent.log = %+v, want the switch back to auto recorded", f.sent())
@@ -150,14 +150,14 @@ func TestACaptainPromptRestartsTheQuietMinutes(t *testing.T) {
 	f.mustTick()
 	f.clock.Advance(4 * time.Minute)
 	f.mustTick()
-	if f.ws.Auto(project) || len(f.typed()) != 0 {
-		t.Fatalf("auto = %v, typed %#v four minutes after the captain typed", f.ws.Auto(project), f.typed())
+	if f.ws.Auto(project) || len(f.delivered()) != 0 {
+		t.Fatalf("auto = %v, delivered %#v four minutes after the captain typed", f.ws.Auto(project), f.delivered())
 	}
 
 	f.clock.Advance(time.Minute)
 	f.mustTick()
-	if !f.ws.Auto(project) || len(f.typed()) != 1 {
-		t.Fatalf("auto = %v, typed %#v five minutes after the captain typed", f.ws.Auto(project), f.typed())
+	if !f.ws.Auto(project) || len(f.delivered()) != 1 {
+		t.Fatalf("auto = %v, delivered %#v five minutes after the captain typed", f.ws.Auto(project), f.delivered())
 	}
 }
 

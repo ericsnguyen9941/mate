@@ -27,7 +27,7 @@ func TestTheRealLoopsStopRightAfterTheyStart(t *testing.T) {
 		t.Fatalf("store.Init: %v", err)
 	}
 	rt := runtime.NewFake()
-	sender := outbox.New(ws, outbox.Deps{Runtime: rt})
+	sender := outbox.New(ws, outbox.Deps{})
 	loops := []struct {
 		name string
 		loop Loop

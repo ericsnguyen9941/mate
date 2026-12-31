@@ -96,13 +96,13 @@ func TestLoadReportsNoMateAsAbsentNotUnknown(t *testing.T) {
 }
 
 // TestLoadReadsMateMetaAndCrewStatus is the shape mvp.md section 3
-// describes: a Mate row exists because mate.meta exists, its recorded pane
+// describes: a Mate row exists because mate.meta exists, its recorded host
 // is what makes it running, and a Crew's status is the last line of its
 // own .status file.
 func TestLoadReadsMateMetaAndCrewStatus(t *testing.T) {
 	ws := newWorkspace(t, "shop")
 	if err := ws.WriteMateMeta("shop", map[string]string{
-		"harness": "claude", "session": "fm-x", "pane": "p-1", "agent": "mate-shop",
+		"harness": "claude", "session": "fm-x", "mode": "headless", "pid": "4242", "agent": "mate-shop",
 	}); err != nil {
 		t.Fatalf("write mate.meta: %v", err)
 	}
@@ -127,7 +127,7 @@ func TestLoadReadsMateMetaAndCrewStatus(t *testing.T) {
 		t.Fatalf("designation = %+v, want Known once mate.meta exists", p.Mate.Designated)
 	}
 	if got := p.Mate.Designated.Value.Status; got != MateRunning {
-		t.Fatalf("mate status = %q, want running for a recorded pane", got)
+		t.Fatalf("mate status = %q, want running for a recorded host", got)
 	}
 	if got := p.Mate.Designated.Value.HarnessKind; got != HarnessKind("claude") {
 		t.Fatalf("mate harness = %q, want claude", got)

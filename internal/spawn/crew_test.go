@@ -27,7 +27,13 @@ import (
 func crewWorkspace(t *testing.T, project string) *store.Workspace {
 	t.Helper()
 	w := newWorkspace(t, project)
-	repo := w.RepoDir(project + "/" + project)
+	commitRepo(t, w.RepoDir(project+"/"+project))
+	return w
+}
+
+// commitRepo gives the empty repo at repo its first commit, on main.
+func commitRepo(t *testing.T, repo string) {
+	t.Helper()
 	git(t, repo, "config", "user.email", "crew-test@example.com")
 	git(t, repo, "config", "user.name", "crew test")
 	git(t, repo, "symbolic-ref", "HEAD", "refs/heads/main")
@@ -36,7 +42,6 @@ func crewWorkspace(t *testing.T, project string) *store.Workspace {
 	}
 	git(t, repo, "add", "README.md")
 	git(t, repo, "commit", "-m", "init")
-	return w
 }
 
 func git(t *testing.T, dir string, args ...string) string {

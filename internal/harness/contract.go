@@ -98,9 +98,9 @@ type Launcher interface {
 	// Build turns the role-generic request into a startable LaunchSpec, or
 	// refuses it.
 	Build(ctx context.Context, spec AgentSpec) (LaunchSpec, error)
-	// PaneEnv is what a Mate's pane is given so that a launch of this
-	// harness the Mate makes itself (`mate crew spawn`) runs where mate's
-	// own launches of it do. Each key is one of Info().EnvKeys.
+	// PaneEnv is what a Mate's environment is given so that a launch of
+	// this harness the Mate makes itself (`mate crew spawn`) runs where
+	// mate's own launches of it do. Each key is one of Info().EnvKeys.
 	PaneEnv() ([]EnvVar, error)
 }
 

@@ -89,7 +89,7 @@ func (c cli) commands() []command {
 		{names: []string{"migrate"}, summary: "move a workspace onto layout 2", run: c.cmdMigrate},
 		{names: []string{"plugin"}, summary: "add, check and list plugins", run: c.cmdPlugin},
 		{names: []string{"--version", "-V"}, summary: "print the version", run: cmdVersion},
-		{names: []string{"hook"}, summary: "the Claude Code hooks of a Mate's pane", run: withStdin(c.cmdHook), internal: true},
+		{names: []string{"hook"}, summary: "the Claude Code hooks of a Mate", run: withStdin(c.cmdHook), internal: true},
 		{names: []string{"pane"}, summary: "the program the console's columns run", run: cmdPane, internal: true},
 		{names: []string{crewhost.PrintEnvArg}, summary: "a login shell's environment, for a crew's host", run: cmdPrintEnv, internal: true},
 	}

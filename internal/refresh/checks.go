@@ -31,8 +31,8 @@ func logsAnswers(reg harness.Registry, recorded string) bool {
 // shellWord quotes s as one word for a POSIX shell.
 func shellWord(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
 
-// queueEmpty fails, naming the first one, while an outbox item waits to be
-// typed into the Mate.
+// queueEmpty fails, naming the first one, while an outbox item waits for
+// the Mate.
 func queueEmpty(w *store.Workspace, project string) error {
 	items, err := w.ReadOutbox(project)
 	if err != nil {
@@ -66,36 +66,21 @@ func mateQuiet(w *store.Workspace, project string, now time.Time) (bool, error) 
 	return !answered.IsZero() && !answered.Before(asked) && now.Sub(answered) >= store.QuietAfter, nil
 }
 
-// mateComposer is the Mate's composer: read from its pane, or, for a
-// headless Mate (CON-78), as its host states it.
-func mateComposer(ctx context.Context, w *store.Workspace, deps spawn.Deps, project string) (send.Classification, error) {
-	if host, ok := spawn.HostClient(w, project); ok {
-		st, err := host.State(ctx)
-		if err != nil {
-			return send.Classification{}, err
-		}
-		switch {
-		case st.Draft != "":
-			return send.Classification{State: send.StatePending, Pending: st.Draft}, nil
-		case st.Busy || st.Queued > 0:
-			return send.Classification{State: send.StateBusy}, nil
-		}
-		return send.Classification{State: send.StateEmpty}, nil
-	}
-	h, kind, err := spawn.MateHandle(ctx, w, deps, project)
+// mateComposer is the Mate's composer as its host states it (CON-78).
+func mateComposer(ctx context.Context, w *store.Workspace, project string) (send.Classification, error) {
+	host, err := spawn.MateHost(w, project)
 	if err != nil {
 		return send.Classification{}, err
 	}
-	// Every read of a pane goes through its harness's screen source, and
-	// every verdict on it through that harness's layout.
-	profile, err := deps.Harnesses.Lookup(kind)
+	st, err := host.State(ctx)
 	if err != nil {
 		return send.Classification{}, err
 	}
-	screens := profile.Screen()
-	pane, err := deps.Runtime.ReadAgentStyled(ctx, h, screens.ReadSource(), send.DefaultLines)
-	if err != nil {
-		return send.Classification{}, err
+	switch {
+	case st.Draft != "":
+		return send.Classification{State: send.StatePending, Pending: st.Draft}, nil
+	case st.Busy || st.Queued > 0:
+		return send.Classification{State: send.StateBusy}, nil
 	}
-	return send.ClassifyComposer(screens, pane), nil
+	return send.Classification{State: send.StateEmpty}, nil
 }

@@ -153,6 +153,7 @@ var testOnly = map[string]string{
 	"internal/harness/harnesstest":    "harness test kit and TestLive* helpers; only _test.go files import it",
 	"internal/harness/codex/codexlab": "Codex lab for the codex package's tests; only _test.go files import it",
 	"internal/spawn/crewtest":         "plays direct Crews' hosts for tests; only _test.go files import it",
+	"internal/matehost/matehosttest":  "plays a Mate's host for tests; only _test.go files import it",
 }
 
 // violationsFile lists the imports that break the rule today; see its

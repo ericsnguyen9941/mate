@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nguyenngocanh94/mate/internal/matehost"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 )
 
@@ -14,7 +15,6 @@ import (
 func TestProjectRemoveStopsTheMateThenUnregisters(t *testing.T) {
 	t.Parallel()
 	f := newBoxFixture(t)
-	f.rt.SetReadOutput(f.mate, claudeEmptyScreen)
 	var out, errw bytes.Buffer
 	if err := projectRemove(context.Background(), f.ws, f.deps, "shop", spawn.CallerUser, &out, &errw); err != nil {
 		t.Fatalf("projectRemove: %v (%s)", err, errw.String())
@@ -23,13 +23,16 @@ func TestProjectRemoveStopsTheMateThenUnregisters(t *testing.T) {
 	if len(lines) != 3 || !strings.HasPrefix(lines[0], "shop/k3: agent ") || !strings.HasPrefix(lines[1], "shop: Mate stopped (agent ") || lines[2] != "removed project shop" {
 		t.Fatalf("stdout = %q, want a line per agent and the removed line", out.String())
 	}
-	if len(f.rt.SentText) != 1 {
-		t.Fatalf("typed %+v, want the captain's stow", f.rt.SentText)
+	if lines := f.host().Lines(); len(lines) != 1 {
+		t.Fatalf("delivered %q, want the captain's stow", lines)
 	}
 	if _, ok := f.ws.Project("shop"); ok {
 		t.Fatal("project is still registered")
 	}
 	if f.rt.LiveAgentCount() != 0 {
-		t.Fatal("the Mate is still running")
+		t.Fatal("the Crew is still running")
+	}
+	if ops := f.host().Ops(); len(ops) == 0 || ops[len(ops)-1] != matehost.OpStop {
+		t.Fatalf("the Mate's host was asked %q, want a stop last", ops)
 	}
 }

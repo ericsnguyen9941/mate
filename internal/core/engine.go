@@ -197,8 +197,8 @@ const StopWait = 45 * time.Second
 type Engine struct {
 	o        Options
 	recovery *recoveryRun
-	// hosts watches each headless Mate's host of its own (CON-226); nil
-	// without a workspace or a Herdr runtime to start a Mate through.
+	// hosts watches each Mate's host (CON-226); nil without a workspace or
+	// a runtime in the spawn deps.
 	hosts *hostWatch
 	// crewHosts watches each direct Crew's host, under the same condition.
 	crewHosts *hostWatch
@@ -304,7 +304,8 @@ func New(o Options) *Engine {
 			}
 		}
 		if o.Spawn.Runtime != nil {
-			// spawn.StartMate, which the restart runs, refuses without one.
+			// An engine given no runtime was given nothing to start a
+			// host with either.
 			e.hosts = e.newHostWatch()
 			e.hosts.stat = e.stats.Loop(LoopHostWatch)
 			e.crewHosts = e.newCrewHostWatch()

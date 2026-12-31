@@ -29,10 +29,10 @@ const (
 	SourceApp  = "app"
 )
 
-// TargetMate is the pane of Mate; a crew pane is `crew:<id>`.
+// TargetMate is the Mate; a crew is `crew:<id>`.
 const TargetMate = "mate"
 
-// CrewTarget is the sent.log target for a crew pane.
+// CrewTarget is the sent.log target for a crew.
 func CrewTarget(crew string) string { return "crew:" + crew }
 
 // sentSep separates the fields of a sent.log line. Tabs are stripped from the

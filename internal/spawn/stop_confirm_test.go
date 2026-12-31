@@ -16,10 +16,7 @@ import (
 
 // These tests pin the two false-positive branches of a confirmed stop: an
 // empty `agent list` must not read as absence while `agent get` still finds
-// the agent, nor while `agent get` fails. A confirmed StopMate is the
-// precondition context refresh relies on before it freezes the Mate's
-// transcript for harness.TranscriptParser.ParseTranscriptFinal, which flushes
-// the last message group on the assumption that no writer remains.
+// the agent, nor while `agent get` fails.
 
 // errHerdrDown is a transport failure: it is not agent_not_found, so it says
 // nothing about whether the agent exists.
@@ -63,96 +60,6 @@ func assertEmptyList(t *testing.T, rt *runtime.Fake, handle runtime.AgentHandle)
 		if obs.Handle.Name == handle.Name {
 			t.Fatalf("the inventory still lists %q; the scenario needs it absent", handle.Name)
 		}
-	}
-}
-
-func TestStopMateRefusesAnEmptyListWhileInspectFindsTheAgent(t *testing.T) {
-	w := newWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
-	started, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
-	if err != nil {
-		t.Fatalf("StartMate: %v", err)
-	}
-	handle, _, err := spawn.MateHandle(context.Background(), w, deps, "shop")
-	if err != nil {
-		t.Fatalf("MateHandle: %v", err)
-	}
-	listOmitsLiveAgent(rt, handle)
-
-	_, err = spawn.StopMate(context.Background(), w, deps, "shop")
-	if err == nil {
-		t.Fatal("an empty inventory while `agent get` still finds the agent must not confirm a stop")
-	}
-	if !strings.Contains(err.Error(), "not confirmed") {
-		t.Fatalf("error = %v, want it to say the stop is not confirmed", err)
-	}
-	assertEmptyList(t, rt, handle)
-	if _, err := rt.InspectAgent(context.Background(), handle); err != nil {
-		t.Fatalf("the scenario needs `agent get` to still find the agent: %v", err)
-	}
-	assertMateNotReleased(t, w, rt, started)
-}
-
-func TestStopMateRefusesAnEmptyListWhileInspectFails(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		// passes is how many InspectAgent calls succeed before Herdr is
-		// lost: 0 fails the liveness check that precedes the stop, 1 lets
-		// the stop happen and fails its confirmation.
-		passes int
-	}{
-		{name: "before the stop", passes: 0},
-		{name: "at the confirmation", passes: 1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			w := newWorkspace(t, "shop")
-			fake := runtime.NewFake()
-			deps := fakeDeps(t, fake)
-			started, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
-			if err != nil {
-				t.Fatalf("StartMate: %v", err)
-			}
-			handle, _, err := spawn.MateHandle(context.Background(), w, deps, "shop")
-			if err != nil {
-				t.Fatalf("MateHandle: %v", err)
-			}
-			if tc.passes == 0 {
-				// The agent is already out of the inventory when the
-				// stop begins.
-				fake.ListOmit = map[string]bool{listKey(handle): true}
-			}
-			deps.Runtime = &inspectFailsAfter{Fake: fake, n: tc.passes}
-
-			_, err = spawn.StopMate(context.Background(), w, deps, "shop")
-			if err == nil {
-				t.Fatal("an empty inventory while `agent get` fails must not confirm a stop")
-			}
-			if !errors.Is(err, errHerdrDown) {
-				t.Fatalf("error = %v, want it to carry the inspect failure", err)
-			}
-			assertEmptyList(t, fake, handle)
-			assertMateNotReleased(t, w, fake, started)
-		})
-	}
-}
-
-// assertMateNotReleased checks that a refused stop left the Mate's record and
-// tab as they were: nothing downstream may treat it as stopped.
-func assertMateNotReleased(t *testing.T, w *store.Workspace, rt *runtime.Fake, started spawn.StartResult) {
-	t.Helper()
-	meta, err := w.ReadMateMeta("shop")
-	if err != nil {
-		t.Fatalf("ReadMateMeta: %v", err)
-	}
-	if meta[spawn.MetaAgent] != started.Agent || meta[spawn.MetaPane] != started.Pane {
-		t.Fatalf("meta = %v, want the agent and pane kept after an unconfirmed stop", meta)
-	}
-	if meta[spawn.MetaStoppedAt] != "" {
-		t.Fatalf("meta stopped_at = %q after an unconfirmed stop", meta[spawn.MetaStoppedAt])
-	}
-	if slices.Contains(rt.Calls, "RemoveTab") {
-		t.Fatalf("calls %v: an unconfirmed stop must not close the tab", rt.Calls)
 	}
 }
 

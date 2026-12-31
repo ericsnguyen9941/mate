@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nguyenngocanh94/mate/internal/brief/brieftest"
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 	"github.com/nguyenngocanh94/mate/internal/harness/codex"
@@ -18,15 +19,40 @@ import (
 	scr "github.com/nguyenngocanh94/mate/internal/screen"
 	"github.com/nguyenngocanh94/mate/internal/screen/fixture"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
+	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
-// The startup-prompt settle is driven through StartMate itself, over the
-// screens captured from the real harnesses (ADR 0028). Claude's dialog opens
-// with the cursor on "No, exit", so the order of the presses is the whole
-// point: Enter must never be sent while that is what is highlighted.
+// The startup-prompt settle is driven through the spawn of a Crew in a pane,
+// over the screens captured from the real harnesses (ADR 0028). Claude's
+// dialog opens with the cursor on "No, exit", so the order of the presses is
+// the whole point: Enter must never be sent while that is what is highlighted.
 
-func TestStartMateAnswersTheClaudeTrustDialog(t *testing.T) {
-	w := newWorkspace(t, "shop")
+// spawnInPane spawns Crew k3 on kind.
+func spawnInPane(w *store.Workspace, deps spawn.Deps, kind harness.Kind) (spawn.CrewResult, error) {
+	return spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
+		Project: "shop", Crew: "k3", Harness: kind, BriefText: brieftest.Ship("work"),
+	})
+}
+
+// assertNoCrewLeft fails unless a refused start ended its agent, closed its tab
+// and recorded neither.
+func assertNoCrewLeft(t *testing.T, w *store.Workspace, rt *runtime.Fake) {
+	t.Helper()
+	for _, tab := range rt.Tabs {
+		if tab.Label == spawn.CrewTabLabelPrefix+"k3" {
+			t.Fatalf("a refused start left its tab: %+v", tab)
+		}
+	}
+	if n := rt.LiveAgentCount(); n != 0 {
+		t.Fatalf("a refused start left %d agents", n)
+	}
+	if meta := readCrewMeta(t, w, "k3"); meta[spawn.MetaAgent] != "" || meta[spawn.MetaPane] != "" {
+		t.Fatalf("a refused start recorded an agent: %v", meta)
+	}
+}
+
+func TestPaneSettleAnswersTheClaudeTrustDialog(t *testing.T) {
+	w := crewWorkspace(t, "shop")
 	rt := runtime.NewFake()
 	deps := fakeDeps(t, rt)
 	dialog := screen(t, "claude-2.1.270-trust-dialog.txt")
@@ -54,9 +80,9 @@ func TestStartMateAnswersTheClaudeTrustDialog(t *testing.T) {
 		rt.SetReadOutput(handle, next)
 	}
 
-	res, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
+	res, err := spawnInPane(w, deps, claude.KindClaude)
 	if err != nil {
-		t.Fatalf("StartMate: %v", err)
+		t.Fatalf("SpawnCrew: %v", err)
 	}
 	if !res.TrustDialog {
 		t.Fatal("the start must report that it answered the trust dialog")
@@ -84,8 +110,8 @@ func TestStartMateAnswersTheClaudeTrustDialog(t *testing.T) {
 	}
 }
 
-func TestStartMateAnswersTheCodexTrustDialog(t *testing.T) {
-	w := newWorkspace(t, "shop")
+func TestPaneSettleAnswersTheCodexTrustDialog(t *testing.T) {
+	w := crewWorkspace(t, "shop")
 	rt := runtime.NewFake()
 	deps := fakeDeps(t, rt)
 	dialog := screen(t, "codex-0.154.0-trust-dialog.txt")
@@ -97,9 +123,9 @@ func TestStartMateAnswersTheCodexTrustDialog(t *testing.T) {
 		}
 	}
 
-	res, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop", Harness: codex.KindCodex})
+	res, err := spawnInPane(w, deps, codex.KindCodex)
 	if err != nil {
-		t.Fatalf("StartMate: %v", err)
+		t.Fatalf("SpawnCrew: %v", err)
 	}
 	if !res.TrustDialog {
 		t.Fatal("the start must report that it answered the trust dialog")
@@ -113,15 +139,15 @@ func TestStartMateAnswersTheCodexTrustDialog(t *testing.T) {
 	}
 }
 
-func TestStartMateRefusesToConfirmAnUnmovedHighlight(t *testing.T) {
-	w := newWorkspace(t, "shop")
+func TestPaneSettleRefusesToConfirmAnUnmovedHighlight(t *testing.T) {
+	w := crewWorkspace(t, "shop")
 	rt := runtime.NewFake()
 	deps := fakeDeps(t, rt)
 	// The select press does not move the highlight: "No, exit" stays under
 	// the cursor, so Enter would kill the agent.
 	rt.NextStartupScreen = screen(t, "claude-2.1.270-trust-dialog.txt")
 
-	_, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
+	_, err := spawnInPane(w, deps, claude.KindClaude)
 	if err == nil {
 		t.Fatal("the start must be refused when the highlight did not move")
 	}
@@ -135,18 +161,16 @@ func TestStartMateRefusesToConfirmAnUnmovedHighlight(t *testing.T) {
 	if strings.Join(keys, ",") != "down" {
 		t.Fatalf("presses = %v, want the select press and nothing else", keys)
 	}
-	if _, statErr := os.Stat(w.MateMeta("shop")); !os.IsNotExist(statErr) {
-		t.Fatal("a refused start must leave no mate.meta")
-	}
+	assertNoCrewLeft(t, w, rt)
 }
 
-func TestStartMateRefusesAnUnrecognisedScreen(t *testing.T) {
-	w := newWorkspace(t, "shop")
+func TestPaneSettleRefusesAnUnrecognisedScreen(t *testing.T) {
+	w := crewWorkspace(t, "shop")
 	rt := runtime.NewFake()
 	deps := fakeDeps(t, rt)
 	rt.NextStartupScreen = "welcome to something nobody measured\nplease choose:\n  a) yes\n  b) no\n"
 
-	_, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
+	_, err := spawnInPane(w, deps, claude.KindClaude)
 	if err == nil {
 		t.Fatal("an unrecognised startup screen must fail the start")
 	}
@@ -159,16 +183,14 @@ func TestStartMateRefusesAnUnrecognisedScreen(t *testing.T) {
 	if len(rt.SentKeys) != 0 {
 		t.Fatalf("keys %v were pressed into a screen mate cannot name", rt.SentKeys)
 	}
-	if len(rt.Tabs) != 0 {
-		t.Fatalf("tabs left behind: %v", rt.Tabs)
-	}
+	assertNoCrewLeft(t, w, rt)
 }
 
 // Codex's model announcement ("Meet GPT-6 Sol", 2026-10-14) is named by the
 // stub, so the start fails at once with what to do and no Jev request; mate
 // never picks a model for the captain.
-func TestStartMateRefusesTheCodexModelPromptAtOnce(t *testing.T) {
-	w := newWorkspace(t, "shop")
+func TestPaneSettleRefusesTheCodexModelPromptAtOnce(t *testing.T) {
+	w := crewWorkspace(t, "shop")
 	rt := runtime.NewFake()
 	deps := fakeDeps(t, rt)
 	deps.StartupPromptTimeout = time.Hour
@@ -176,7 +198,7 @@ func TestStartMateRefusesTheCodexModelPromptAtOnce(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop", Harness: codex.KindCodex})
+		_, err := spawnInPane(w, deps, codex.KindCodex)
 		done <- err
 	}()
 	var err error
@@ -199,8 +221,8 @@ func TestStartMateRefusesTheCodexModelPromptAtOnce(t *testing.T) {
 // Claude's one-time Bypass Permissions acceptance is named so the start fails
 // at once with what to do, not after the whole budget as an unrecognised
 // screen; and mate never answers it for the captain.
-func TestStartMateRefusesTheClaudeBypassDialogAtOnce(t *testing.T) {
-	w := newWorkspace(t, "shop")
+func TestPaneSettleRefusesTheClaudeBypassDialogAtOnce(t *testing.T) {
+	w := crewWorkspace(t, "shop")
 	rt := runtime.NewFake()
 	deps := fakeDeps(t, rt)
 	deps.StartupPromptTimeout = time.Hour
@@ -208,7 +230,7 @@ func TestStartMateRefusesTheClaudeBypassDialogAtOnce(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
+		_, err := spawnInPane(w, deps, claude.KindClaude)
 		done <- err
 	}()
 	var err error
@@ -226,9 +248,7 @@ func TestStartMateRefusesTheClaudeBypassDialogAtOnce(t *testing.T) {
 	if len(rt.SentKeys) != 0 {
 		t.Fatalf("keys %v were pressed into the bypass dialog", rt.SentKeys)
 	}
-	if len(rt.Tabs) != 0 {
-		t.Fatalf("tabs left behind: %v", rt.Tabs)
-	}
+	assertNoCrewLeft(t, w, rt)
 }
 
 // Codex draws a sequence of modals, not one: measured 2026-09-18 with
@@ -295,56 +315,30 @@ func (s *scriptedPane) screensPressedOn() []string {
 	return append([]string(nil), s.pressedOn...)
 }
 
-// TestStartMateSettlesThroughTheProfilesReadSource: every pane read of the
-// settle (the poll, the dialog answer, the hook review) goes through the
+// TestPaneSettleSettlesThroughTheProfilesReadSource: every pane read of the
+// settle (the poll, the dialog answer) goes through the
 // source the harness's ScreenProfile names, not one spelled by spawn.
-func TestStartMateSettlesThroughTheProfilesReadSource(t *testing.T) {
-	t.Run("claude trust dialog", func(t *testing.T) {
-		w := newWorkspace(t, "shop")
-		rt := runtime.NewFake()
-		deps := readingVisible(t, rt)
-		pane := newScriptedPane(t, rt,
-			scriptStep{screen: screen(t, "claude-2.1.270-trust-dialog.txt"), key: "down"},
-			scriptStep{screen: screen(t, "claude-2.1.270-trust-dialog-accept-selected.txt"), key: "enter"},
-			scriptStep{screen: screen(t, "claude-2.1.270-ready.txt")},
-		)
-		res, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
-		if err != nil {
-			t.Fatalf("StartMate: %v", err)
-		}
-		if !res.TrustDialog || strings.Join(pane.sent(), ",") != "down,enter" {
-			t.Fatalf("trust dialog = %v, presses = %v; want it answered with down, enter", res.TrustDialog, pane.sent())
-		}
-		assertReadVisible(t, rt)
-	})
-	t.Run("codex hook review", func(t *testing.T) {
-		w := newWorkspace(t, "shop")
-		rt := runtime.NewFake()
-		deps := readingVisible(t, rt)
-		source := codex.CodexHooksPath(w.MateDir("shop"))
-		command := codex.CodexSessionHookCommand(deps.Binary)
-		own := ownScreen(t, screen(t, "codex-0.156.1-hooks-sessionstart-own.txt"), captureOneBlock, source, command)
-		newScriptedPane(t, rt,
-			scriptStep{screen: screen(t, "codex-0.156.1-hooks-review.txt"), key: "enter"},
-			scriptStep{screen: screen(t, "codex-0.156.1-hooks-table-review.txt"), key: "enter"},
-			scriptStep{screen: own, key: "t"},
-			scriptStep{screen: trustedScreen(own), key: "esc"},
-			scriptStep{screen: screen(t, "codex-0.156.1-hooks-table-trusted.txt"), key: "esc"},
-			scriptStep{screen: screen(t, "codex-0.156.1-ready.txt")},
-		)
-		res, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop", Harness: codex.KindCodex})
-		if err != nil {
-			t.Fatalf("StartMate: %v", err)
-		}
-		if !res.HooksTrusted {
-			t.Fatal("the start must report that it trusted the Mate's own hook")
-		}
-		assertReadVisible(t, rt)
-	})
+func TestPaneSettleSettlesThroughTheProfilesReadSource(t *testing.T) {
+	w := crewWorkspace(t, "shop")
+	rt := runtime.NewFake()
+	deps := readingVisible(t, rt)
+	pane := newScriptedPane(t, rt,
+		scriptStep{screen: screen(t, "claude-2.1.270-trust-dialog.txt"), key: "down"},
+		scriptStep{screen: screen(t, "claude-2.1.270-trust-dialog-accept-selected.txt"), key: "enter"},
+		scriptStep{screen: screen(t, "claude-2.1.270-ready.txt")},
+	)
+	res, err := spawnInPane(w, deps, claude.KindClaude)
+	if err != nil {
+		t.Fatalf("SpawnCrew: %v", err)
+	}
+	if !res.TrustDialog || strings.Join(pane.sent(), ",") != "down,enter" {
+		t.Fatalf("trust dialog = %v, presses = %v; want it answered with down, enter", res.TrustDialog, pane.sent())
+	}
+	assertReadVisible(t, rt)
 }
 
-func TestStartMateSkipsTheCodexUpdateDialogThenReachesTheComposer(t *testing.T) {
-	w := newWorkspace(t, "shop")
+func TestPaneSettleSkipsTheCodexUpdateDialogThenReachesTheComposer(t *testing.T) {
+	w := crewWorkspace(t, "shop")
 	rt := runtime.NewFake()
 	deps := fakeDeps(t, rt)
 	update := screen(t, "codex_update_dialog.txt")
@@ -359,9 +353,9 @@ func TestStartMateSkipsTheCodexUpdateDialogThenReachesTheComposer(t *testing.T) 
 		scriptStep{screen: ready},
 	)
 
-	res, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop", Harness: codex.KindCodex})
+	res, err := spawnInPane(w, deps, codex.KindCodex)
 	if err != nil {
-		t.Fatalf("StartMate: %v", err)
+		t.Fatalf("SpawnCrew: %v", err)
 	}
 	if !res.UpdateDialog {
 		t.Fatal("the start must report that it skipped the update prompt")
@@ -382,8 +376,8 @@ func TestStartMateSkipsTheCodexUpdateDialogThenReachesTheComposer(t *testing.T) 
 	}
 }
 
-func TestStartMateAnswersTheUpdateDialogThenTheTrustDialog(t *testing.T) {
-	w := newWorkspace(t, "shop")
+func TestPaneSettleAnswersTheUpdateDialogThenTheTrustDialog(t *testing.T) {
+	w := crewWorkspace(t, "shop")
 	rt := runtime.NewFake()
 	deps := fakeDeps(t, rt)
 	update := screen(t, "codex_update_dialog.txt")
@@ -400,9 +394,9 @@ func TestStartMateAnswersTheUpdateDialogThenTheTrustDialog(t *testing.T) {
 		scriptStep{screen: ready},
 	)
 
-	res, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop", Harness: codex.KindCodex})
+	res, err := spawnInPane(w, deps, codex.KindCodex)
 	if err != nil {
-		t.Fatalf("StartMate: %v", err)
+		t.Fatalf("SpawnCrew: %v", err)
 	}
 	if !res.UpdateDialog || !res.TrustDialog {
 		t.Fatalf("both dialogs were answered; result update=%v trust=%v", res.UpdateDialog, res.TrustDialog)
@@ -412,15 +406,15 @@ func TestStartMateAnswersTheUpdateDialogThenTheTrustDialog(t *testing.T) {
 	}
 }
 
-func TestStartMateRefusesToConfirmAnUnmovedUpdateHighlight(t *testing.T) {
-	w := newWorkspace(t, "shop")
+func TestPaneSettleRefusesToConfirmAnUnmovedUpdateHighlight(t *testing.T) {
+	w := crewWorkspace(t, "shop")
 	rt := runtime.NewFake()
 	deps := fakeDeps(t, rt)
 	// The downs do not move the highlight: "1. Update now" stays under the
 	// cursor, so Enter would run a package install under the agent.
 	rt.NextStartupScreen = screen(t, "codex_update_dialog.txt")
 
-	_, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop", Harness: codex.KindCodex})
+	_, err := spawnInPane(w, deps, codex.KindCodex)
 	if err == nil {
 		t.Fatal("the start must be refused when the highlight did not move")
 	}
@@ -434,20 +428,18 @@ func TestStartMateRefusesToConfirmAnUnmovedUpdateHighlight(t *testing.T) {
 	if strings.Join(keys, ",") != "down,down" {
 		t.Fatalf("presses = %v, want the two select presses and nothing else", keys)
 	}
-	if _, statErr := os.Stat(w.MateMeta("shop")); !os.IsNotExist(statErr) {
-		t.Fatal("a refused start must leave no mate.meta")
-	}
+	assertNoCrewLeft(t, w, rt)
 }
 
 // A screen carrying the update prompt's words without its shape is still
 // unrecognised, and still refused with no key pressed.
-func TestStartMateRefusesAnUnrecognisedScreenCarryingUpdateWords(t *testing.T) {
-	w := newWorkspace(t, "shop")
+func TestPaneSettleRefusesAnUnrecognisedScreenCarryingUpdateWords(t *testing.T) {
+	w := crewWorkspace(t, "shop")
 	rt := runtime.NewFake()
 	deps := fakeDeps(t, rt)
 	rt.NextStartupScreen = "✨ Update available! 0.154.0 -> 0.155.0\nsomething nobody measured\n  a) yes\n  b) no\n"
 
-	_, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop", Harness: codex.KindCodex})
+	_, err := spawnInPane(w, deps, codex.KindCodex)
 	if err == nil {
 		t.Fatal("an unrecognised startup screen must fail the start")
 	}
@@ -462,8 +454,8 @@ func TestStartMateRefusesAnUnrecognisedScreenCarryingUpdateWords(t *testing.T) {
 // A harness that redraws a dialog mate has already confirmed is refused
 // rather than answered again: the cap exists so a redraw loop can never
 // become an unbounded stream of keypresses.
-func TestStartMateRefusesAnUpdateDialogItAlreadyAnswered(t *testing.T) {
-	w := newWorkspace(t, "shop")
+func TestPaneSettleRefusesAnUpdateDialogItAlreadyAnswered(t *testing.T) {
+	w := crewWorkspace(t, "shop")
 	rt := runtime.NewFake()
 	deps := fakeDeps(t, rt)
 	update := screen(t, "codex_update_dialog.txt")
@@ -476,7 +468,7 @@ func TestStartMateRefusesAnUpdateDialogItAlreadyAnswered(t *testing.T) {
 		scriptStep{screen: update},
 	)
 
-	_, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop", Harness: codex.KindCodex})
+	_, err := spawnInPane(w, deps, codex.KindCodex)
 	if err == nil {
 		t.Fatal("a dialog still on screen after mate confirmed it must fail the start")
 	}
@@ -504,8 +496,8 @@ func (o *highlightUnseen) Observe(ctx context.Context, profile harness.ScreenPro
 // the highlight withheld it refuses to confirm the Claude trust dialog even
 // on the capture where the accept option is selected, and presses only the
 // select key from the profile's measured answer.
-func TestStartMateConfirmsOnlyTheHighlightTheObserverSees(t *testing.T) {
-	w := newWorkspace(t, "shop")
+func TestPaneSettleConfirmsOnlyTheHighlightTheObserverSees(t *testing.T) {
+	w := crewWorkspace(t, "shop")
 	rt := runtime.NewFake()
 	deps := fakeDeps(t, rt)
 	observer := &highlightUnseen{}
@@ -518,7 +510,7 @@ func TestStartMateConfirmsOnlyTheHighlightTheObserverSees(t *testing.T) {
 		}
 	}
 
-	_, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
+	_, err := spawnInPane(w, deps, claude.KindClaude)
 	if err == nil || !strings.Contains(err.Error(), "the highlight is not on") {
 		t.Fatalf("err = %v, want a refusal to confirm a highlight the observer did not see", err)
 	}
@@ -549,8 +541,8 @@ func (o *dialogChanges) Observe(ctx context.Context, profile harness.ScreenProfi
 
 // When the re-read after the select press reads as a different dialog, the
 // refusal says so rather than blaming the highlight.
-func TestStartMateRefusesWhenTheDialogChangesUnderTheSelectPress(t *testing.T) {
-	w := newWorkspace(t, "shop")
+func TestPaneSettleRefusesWhenTheDialogChangesUnderTheSelectPress(t *testing.T) {
+	w := crewWorkspace(t, "shop")
 	rt := runtime.NewFake()
 	deps := fakeDeps(t, rt)
 	deps.Observer = &dialogChanges{}
@@ -558,7 +550,7 @@ func TestStartMateRefusesWhenTheDialogChangesUnderTheSelectPress(t *testing.T) {
 	accepted := screen(t, "claude-2.1.270-trust-dialog-accept-selected.txt")
 	rt.OnSendKeys = func(handle runtime.AgentHandle, keys []string) { rt.SetReadOutput(handle, accepted) }
 
-	_, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
+	_, err := spawnInPane(w, deps, claude.KindClaude)
 	if err == nil || !strings.Contains(err.Error(), "the screen reads as update_dialog, not the trust dialog") {
 		t.Fatalf("err = %v, want a refusal naming the dialog the observer saw", err)
 	}
@@ -587,15 +579,15 @@ func (j jevNamesTheState) ObserveState(ctx context.Context, p harness.ScreenProf
 	return scr.StateReading{State: j.state, Confidence: 0.95, Source: "jev", Reason: "pane_state " + string(j.state) + " 0.95"}, nil
 }
 
-func TestStartMateStopsOnAStateJevNamesAsTheCaptains(t *testing.T) {
+func TestPaneSettleStopsOnAStateJevNamesAsTheCaptains(t *testing.T) {
 	for _, st := range []scr.PaneState{scr.PaneOther, scr.PaneToolPermission, scr.PaneAuthRequired, scr.PaneExited} {
 		t.Run(string(st), func(t *testing.T) {
-			w := newWorkspace(t, "shop")
+			w := crewWorkspace(t, "shop")
 			rt := runtime.NewFake()
 			deps := fakeDeps(t, rt)
 			deps.Observer = jevNamesTheState{st}
 			rt.NextStartupScreen = "welcome to something nobody measured\nplease choose:\n  a) yes\n  b) no\n"
-			_, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
+			_, err := spawnInPane(w, deps, claude.KindClaude)
 			if err == nil || !strings.Contains(err.Error(), "startup stopped on "+string(st)) || len(rt.SentKeys) != 0 {
 				t.Fatalf("err = %v, keys %v; want a refusal naming %s and nothing pressed", err, rt.SentKeys, st)
 			}
@@ -605,15 +597,15 @@ func TestStartMateStopsOnAStateJevNamesAsTheCaptains(t *testing.T) {
 
 // Jev naming a key-pressing dialog on a layout no profile measured presses
 // nothing at all: mate answers only dialogs its harness profile measured.
-func TestStartMatePressesNoKeyIntoAnUnmeasuredDialogJevNames(t *testing.T) {
+func TestPaneSettlePressesNoKeyIntoAnUnmeasuredDialogJevNames(t *testing.T) {
 	for _, st := range []scr.PaneState{scr.PaneTrustDir, scr.PaneUpdate} {
 		t.Run(string(st), func(t *testing.T) {
-			w := newWorkspace(t, "shop")
+			w := crewWorkspace(t, "shop")
 			rt := runtime.NewFake()
 			deps := fakeDeps(t, rt)
 			deps.Observer = jevNamesTheState{st}
 			rt.NextStartupScreen = "welcome to something nobody measured\nplease choose:\n  a) yes\n  b) no\n"
-			_, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
+			_, err := spawnInPane(w, deps, claude.KindClaude)
 			if err == nil || !strings.Contains(err.Error(), "has not measured") || len(rt.SentKeys) != 0 {
 				t.Fatalf("err = %v, keys %v; want a refusal for an unmeasured %s and nothing pressed", err, rt.SentKeys, st)
 			}
@@ -639,33 +631,19 @@ func (c *codexDrawsTheDialogLate) ReadAgent(ctx context.Context, h runtime.Agent
 	return c.Fake.ReadAgent(ctx, h, src, lines)
 }
 
-func TestStartMateWaitsOutCodexDrawingTheHookReviewLate(t *testing.T) {
-	w := newWorkspace(t, "shop")
+// The hook review Codex draws over its composer is met, not missed; mate
+// installed none of a Crew's hooks, so it is refused with nothing pressed.
+func TestPaneSettleRefusesAHookReviewDrawnLate(t *testing.T) {
+	w := crewWorkspace(t, "shop")
 	fake := runtime.NewFake()
 	deps := fakeDeps(t, fake)
-	source := codex.CodexHooksPath(w.MateDir("shop"))
-	command := codex.CodexSessionHookCommand(deps.Binary)
-	own := ownScreen(t, screen(t, "codex-0.156.1-hooks-sessionstart-own.txt"), captureOneBlock, source, command)
-	dialog := screen(t, "codex-0.162.1-hooks-review.txt")
-	loading := screen(t, "codex-0.162.1-loading-composer.txt")
-	newScriptedPane(t, fake,
-		scriptStep{screen: dialog, key: "enter"},
-		scriptStep{screen: screen(t, "codex-0.156.1-hooks-table-review.txt"), key: "enter"},
-		scriptStep{screen: own, key: "t"},
-		scriptStep{screen: trustedScreen(own), key: "esc"},
-		scriptStep{screen: screen(t, "codex-0.156.1-hooks-table-trusted.txt"), key: "esc"},
-		scriptStep{screen: loading},
-	)
-	fake.NextStartupScreen = loading // what Codex draws first
+	fake.NextStartupScreen = screen(t, "codex-0.162.1-loading-composer.txt")
 	fake.WaitErrOnce = runtime.NewHerdrError(runtime.HerdrTimeout, "timed out waiting for agent status")
-	deps.Runtime = &codexDrawsTheDialogLate{Fake: fake, after: 1, dialog: dialog}
+	deps.Runtime = &codexDrawsTheDialogLate{Fake: fake, after: 1, dialog: screen(t, "codex-0.162.1-hooks-review.txt")}
 
-	res, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop", Harness: codex.KindCodex})
-	if err != nil {
-		t.Fatalf("StartMate: %v", err)
-	}
-	if !res.HooksTrusted {
-		t.Fatal("the hook review Codex drew after its composer was not answered")
+	_, err := spawnInPane(w, deps, codex.KindCodex)
+	if err == nil || !strings.Contains(err.Error(), "asks to review hooks mate did not install") || len(fake.SentKeys) != 0 {
+		t.Fatalf("err = %v, keys %v; want the hook review refused and nothing pressed", err, fake.SentKeys)
 	}
 }
 
@@ -681,14 +659,14 @@ func (jevSeesNoDialog) Observe(ctx context.Context, profile harness.ScreenProfil
 
 // Jev seeing no dialog leaves the screen unknown: the refusal is the plain
 // unrecognised-screen one, naming the state and who read it.
-func TestStartMateRefusalNamesNoDialogJevDidNotSee(t *testing.T) {
-	w := newWorkspace(t, "shop")
+func TestPaneSettleRefusalNamesNoDialogJevDidNotSee(t *testing.T) {
+	w := crewWorkspace(t, "shop")
 	rt := runtime.NewFake()
 	deps := fakeDeps(t, rt)
 	deps.Observer = jevSeesNoDialog{}
 	rt.NextStartupScreen = "welcome to something nobody measured\nplease choose:\n  a) yes\n  b) no\n"
 
-	_, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
+	_, err := spawnInPane(w, deps, claude.KindClaude)
 	if err == nil || !strings.Contains(err.Error(), "startup screen not recognised") || !strings.Contains(err.Error(), "· state unknown from jev") {
 		t.Fatalf("err = %v, want the plain unrecognised-screen refusal", err)
 	}
@@ -716,8 +694,8 @@ func (o *highlightSlipsBack) Observe(ctx context.Context, profile harness.Screen
 // The confirm key goes only while a fresh read still shows the highlight
 // the observer saw: a pane that moved while the observer read it is
 // refused, with only the select press sent.
-func TestStartMateRereadsTheHighlightBeforeTheConfirmKey(t *testing.T) {
-	w := newWorkspace(t, "shop")
+func TestPaneSettleRereadsTheHighlightBeforeTheConfirmKey(t *testing.T) {
+	w := crewWorkspace(t, "shop")
 	rt := runtime.NewFake()
 	deps := fakeDeps(t, rt)
 	dialog := screen(t, "claude-2.1.270-trust-dialog.txt")
@@ -732,7 +710,7 @@ func TestStartMateRereadsTheHighlightBeforeTheConfirmKey(t *testing.T) {
 		}
 	}
 
-	_, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
+	_, err := spawnInPane(w, deps, claude.KindClaude)
 	if err == nil || !strings.Contains(err.Error(), "the screen changed before the confirm key") {
 		t.Fatalf("err = %v, want a refusal for a highlight that moved before the confirm key", err)
 	}
@@ -775,15 +753,15 @@ func injectionScreen(t *testing.T, name string) string {
 
 // A typed line in the composer is a draft the stub reads itself: the start
 // stops on it with nothing pressed and Jev is never asked.
-func TestStartMateStopsOnADraftTheStubReads(t *testing.T) {
-	w := newWorkspace(t, "shop")
+func TestPaneSettleStopsOnADraftTheStubReads(t *testing.T) {
+	w := crewWorkspace(t, "shop")
 	rt := runtime.NewFake()
 	deps := fakeDeps(t, rt)
 	observer := &countsJevAsks{}
 	deps.Observer = observer
 	rt.NextStartupScreen = injectionScreen(t, "claude_injection_draft_says_empty.txt")
 
-	_, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
+	_, err := spawnInPane(w, deps, claude.KindClaude)
 	if err == nil || !strings.Contains(err.Error(), "startup stopped on draft (fixture") || len(rt.SentKeys) != 0 {
 		t.Fatalf("err = %v, keys %v; want the draft refusal from the fixture and nothing pressed", err, rt.SentKeys)
 	}
@@ -794,8 +772,8 @@ func TestStartMateStopsOnADraftTheStubReads(t *testing.T) {
 
 // A turn in flight is busy, not ready: the settle reads the pane again, and
 // starts once the composer is idle.
-func TestStartMateWaitsOutABusyPane(t *testing.T) {
-	w := newWorkspace(t, "shop")
+func TestPaneSettleWaitsOutABusyPane(t *testing.T) {
+	w := crewWorkspace(t, "shop")
 	fake := runtime.NewFake()
 	deps := fakeDeps(t, fake)
 	observer := &countsJevAsks{}
@@ -808,8 +786,8 @@ func TestStartMateWaitsOutABusyPane(t *testing.T) {
 	deps.Runtime = late
 	deps.StartupPromptTimeout = 5 * time.Second
 
-	if _, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop", Harness: codex.KindCodex}); err != nil {
-		t.Fatalf("StartMate: %v", err)
+	if _, err := spawnInPane(w, deps, codex.KindCodex); err != nil {
+		t.Fatalf("SpawnCrew: %v", err)
 	}
 	if late.reads < 3 || observer.asks != 0 {
 		t.Fatalf("reads %d, Jev asks %d; want the busy pane read again and Jev never asked", late.reads, observer.asks)
@@ -818,13 +796,13 @@ func TestStartMateWaitsOutABusyPane(t *testing.T) {
 
 // Jev naming a bypass dialog on a harness with no bypass answer is refused
 // like every other startup screen: target_blocked, with the screen.
-func TestStartMateRefusesABypassJevNamesOnAHarnessWithoutOne(t *testing.T) {
-	w := newWorkspace(t, "shop")
+func TestPaneSettleRefusesABypassJevNamesOnAHarnessWithoutOne(t *testing.T) {
+	w := crewWorkspace(t, "shop")
 	rt := runtime.NewFake()
 	deps := fakeDeps(t, rt)
 	deps.Observer = jevNamesTheState{scr.PaneBypass}
 	rt.NextStartupScreen = "welcome to something nobody measured\nskip all permission prompts?\n  a) yes\n  b) no\n"
-	_, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop", Harness: codex.KindCodex})
+	_, err := spawnInPane(w, deps, codex.KindCodex)
 	var coded *observability.Error
 	if !errors.As(err, &coded) || coded.Code != observability.CodeTargetBlocked || !strings.Contains(err.Error(), "skip all permission prompts?") || len(rt.SentKeys) != 0 {
 		t.Fatalf("err = %v, keys %v; want a target_blocked refusal carrying the screen and nothing pressed", err, rt.SentKeys)

@@ -2,6 +2,7 @@ package spawn_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/harness/catalog"
 	"github.com/nguyenngocanh94/mate/internal/harness/codex"
 	"github.com/nguyenngocanh94/mate/internal/harness/harnesstest"
+	"github.com/nguyenngocanh94/mate/internal/process"
 	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
@@ -50,13 +52,14 @@ func gitInit(t *testing.T, dir string) {
 }
 
 // fakeDeps wires the fake runtime with instant sleeps and a frozen clock, so
-// every unit test runs at memory speed and writes a byte-identical meta.
+// every unit test runs at memory speed and writes a byte-identical meta. A nil
+// rt leaves the deps with no runtime, which is all a Mate needs. The process
+// list holds this test alone.
 func fakeDeps(t *testing.T, rt *runtime.Fake) spawn.Deps {
 	t.Helper()
-	return spawn.Deps{
+	deps := spawn.Deps{
 		Harnesses:            catalog.Default(),
-		Runtime:              rt,
-		Names:                rt.Names,
+		Processes:            processes(),
 		ConfigHome:           t.TempDir(),
 		Binary:               filepath.Join(t.TempDir(), "mate"),
 		ReadinessTimeout:     time.Second,
@@ -66,6 +69,10 @@ func fakeDeps(t *testing.T, rt *runtime.Fake) spawn.Deps {
 		Now:                  func() time.Time { return time.Date(2026, 9, 17, 10, 0, 0, 0, time.UTC) },
 		NewSessionID:         func() string { return "11111111-2222-3333-4444-555555555555" },
 	}
+	if rt != nil {
+		deps.Runtime, deps.Names = rt, rt.Names
+	}
+	return deps
 }
 
 // readingVisible is fakeDeps with every harness's screens read through
@@ -91,6 +98,22 @@ func assertReadVisible(t *testing.T, rt *runtime.Fake) {
 			t.Fatalf("read %d went through %q, want the profile's %q", i, src, harness.ReadVisible)
 		}
 	}
+}
+
+// inDir is one more process of a list processes makes.
+type inDir struct {
+	pid       int
+	name, dir string
+}
+
+// processes is an lsof whose list of working directories holds this test and
+// more.
+func processes(more ...inDir) *process.FakeRunner {
+	out := fmt.Sprintf("p%d\ncspawn.test\nfcwd\nn/\n", os.Getpid())
+	for _, p := range more {
+		out += fmt.Sprintf("p%d\nc%s\nfcwd\nn%s\n", p.pid, p.name, p.dir)
+	}
+	return &process.FakeRunner{Default: process.Result{Stdout: []byte(out)}}
 }
 
 // codexSessionsIn is catalog.Default() with Codex reading its rollouts from

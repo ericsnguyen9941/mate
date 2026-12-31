@@ -118,9 +118,8 @@ const replHistory = 200
 const (
 	linkRetryFirst = 100 * time.Millisecond
 	linkRetryMax   = 2 * time.Second
-	// linkGrace is how long a REPL started beside its host (they start
-	// together in the Mate's pane) waits for it before saying it is not
-	// there.
+	// linkGrace is how long a REPL opened while its host starts waits for
+	// it before saying it is not there.
 	linkGrace = 1500 * time.Millisecond
 )
 

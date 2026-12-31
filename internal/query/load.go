@@ -141,12 +141,11 @@ func loadProject(ws Workspace, ref store.ProjectRef, live Liveness, w *warnings)
 	view, viewOK, boxField := loadBox(ws, ref.Name)
 	p.Box = boxField
 	if viewOK {
-		// The Mate's own activity is every line typed into its pane
-		// (target `mate`, by the captain or the app) and every line it
-		// sent to a crew.
+		// The Mate's own activity is every line given to it (target `mate`,
+		// by the captain or the app) and every line it sent to a crew.
 		p.Mate.LastEvent = lastActivityOf(view.Entries, func(e box.Entry) bool {
 			return e.Kind == box.KindMessage && (e.Crew == "" || e.Source == box.SourceMate)
-		}, "nothing has been typed into the Mate's pane yet")
+		}, "nothing has been said to the Mate yet")
 	}
 	p.Crews, p.ClosedCrews = loadCrews(ws, ref.Name, p.Repos, view, viewOK, live, w)
 	for i := range p.Crews {
@@ -160,11 +159,10 @@ func loadProject(ws Workspace, ref store.ProjectRef, live Liveness, w *warnings)
 // does: mvp.md has no separate designation record, so the file's presence is
 // the designation.
 //
-// The status is derived from the keys the file carries, and from Herdr's
-// answer when LoadLive has one. A recorded pane means the Mate was started;
-// without an answer the caveat that this does not prove the agent is alive
-// rides on the Binding field, which is where the Console already renders
-// it. With one, a pane Herdr does not list reads as stopped.
+// The status is derived from the keys the file carries, and from what the
+// Mate's host answered when LoadLive asked it. Without an answer the caveat
+// that a record does not prove the Mate alive rides on the Binding field,
+// which is where the Console already renders it.
 func loadMate(ws Workspace, project string, live Liveness, w *warnings) MateNode {
 	row := RowRef{Kind: RowMate, ID: project, Label: project}
 	path := ws.MateMeta(project)
@@ -181,12 +179,10 @@ func loadMate(ws Workspace, project string, live Liveness, w *warnings) MateNode
 	}
 
 	kind := HarnessKind(meta["harness"])
-	pane := meta["pane"]
 	status := MateCreated
-	// A recorded pane Herdr does not list is a Mate the machine lost, not
-	// one that is running; it is stopped, and `s` resumes it. So is a
-	// headless Mate's host of its own (CON-225) that does not answer on
-	// its socket: Herdr does not answer for that one.
+	// A recorded host that does not answer on its socket is a Mate the
+	// machine lost, not one that is running; it is stopped, and `s` resumes
+	// it.
 	gone := live.MateGone(project, meta)
 	switch {
 	case gone:
@@ -211,38 +207,20 @@ func loadMate(ws Workspace, project string, live Liveness, w *warnings) MateNode
 	} else {
 		out.AgentName = AbsentField[string]("mate.meta records no agent name")
 	}
-	if store.MateHostDetached(meta) {
-		out.Binding = detachedBinding(project, meta, out.AgentName.Value, live, gone)
-		return out
+	switch {
+	case store.MateHosted(meta):
+		out.Binding = hostBinding(project, meta, out.AgentName.Value, live, gone)
+	case store.MateInPane(meta):
+		out.Binding = AbsentField[BindingValue]("mate.meta records a Mate that an older mate ran in a Herdr pane (" + meta["pane"] + "); a Mate runs headless only: end that agent if it still runs, then start the Mate")
+	default:
+		out.Binding = AbsentField[BindingValue]("mate.meta records no host; the Mate is not started")
 	}
-	if pane == "" {
-		out.Binding = AbsentField[BindingValue]("mate.meta records no pane; the Mate has not been started")
-		return out
-	}
-	if gone {
-		out.Binding = AbsentField[BindingValue]("mate.meta records pane " + pane + " but Herdr lists no agent " + meta["agent"] + "; the Mate is stopped")
-		return out
-	}
-	note := "recorded in mate.meta; this does not prove the agent is alive"
-	if live.Asked {
-		note = "recorded in mate.meta; Herdr lists the agent"
-	}
-	out.Binding = KnownNote(BindingValue{
-		Status:    BindingActive,
-		AgentName: out.AgentName.Value,
-		Runtime:   "herdr",
-		Session:   meta["session"],
-		Workspace: meta["workspace"],
-		Tab:       meta["tab"],
-		Pane:      pane,
-	}, note)
 	return out
 }
 
-// detachedBinding is loadMate's binding for a headless Mate whose host runs
-// as a process of its own (CON-225): no Herdr handle, and the host's
-// answer on its socket in the note.
-func detachedBinding(project string, meta map[string]string, agent string, live Liveness, gone bool) Field[BindingValue] {
+// hostBinding is loadMate's binding for a Mate whose host is recorded
+// (CON-225): the host's answer on its socket is in the note.
+func hostBinding(project string, meta map[string]string, agent string, live Liveness, gone bool) Field[BindingValue] {
 	if gone {
 		return AbsentField[BindingValue]("mate.meta records the headless host (pid " + meta[store.MetaMatePID] + ") but it does not answer on its socket; the Mate is stopped")
 	}

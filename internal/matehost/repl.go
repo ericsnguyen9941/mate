@@ -10,10 +10,10 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// The REPL is what the captain sees in the Mate's pane: a chat with the
-// Mate, laid out as the design of 2026-10-15 (CON-78) has it: a header, the
-// conversation, the captain's queued messages, a composer whose border
-// says what the Mate is doing, and the keys that work now. The
+// The REPL is what the captain sees of the Mate: a chat with it, laid out as
+// the design of 2026-10-15 (CON-78) has it: a header, the conversation, the
+// captain's queued messages, a composer whose border says what the Mate is
+// doing, and the keys that work now. The
 // conversation is the captain's messages and the Mate's replies, nothing
 // else: app lines, their turns and the tools any turn called stay out
 // (CON-151).
@@ -41,7 +41,7 @@ type Config struct {
 	// Crews counts the project's open crews, for the header; nil hides it.
 	Crews func() (int, error)
 	// Quit lets ^C on an empty composer, with no turn running, end the
-	// REPL. The host's own pane leaves it false: that pane stays open.
+	// REPL. The console's stage leaves it false: that pane stays open.
 	Quit bool
 }
 

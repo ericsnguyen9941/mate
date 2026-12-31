@@ -45,15 +45,16 @@ func (e *Engine) explainNotice(ctx context.Context, req coreapi.ActionRequest) (
 	var kind harness.Kind
 	var screen string
 	switch {
-	case req.TargetKind == "mate" && req.Crew == "" && fresh.MateHeadless(req.Target):
-		// A headless Mate has no screen: its host's last turns are
-		// what a screen would show (CON-225).
-		screen, err = hostScreen(ctx, matehost.Dial(fresh.MateDir(req.Target)))
+	case req.TargetKind == "mate" && req.Crew == "":
+		// A Mate has no screen: its host's last turns are what a screen
+		// would show (CON-225).
+		host, err := spawn.MateHost(fresh, req.Target)
 		if err != nil {
+			return "", err
+		}
+		if screen, err = hostScreen(ctx, host); err != nil {
 			return "", fmt.Errorf("cannot read the headless Mate's host for notice explanation: %w", err)
 		}
-	case req.TargetKind == "mate" && req.Crew == "":
-		handle, kind, err = spawn.MateHandle(ctx, fresh, deps, req.Target)
 	case req.TargetKind == "crew" && req.Crew != "":
 		var meta map[string]string
 		if meta, err = fresh.ReadCrewMeta(req.Target, req.Crew); err != nil {
@@ -93,11 +94,10 @@ func (e *Engine) explainNotice(ctx context.Context, req coreapi.ActionRequest) (
 		label, captured.Format(time.RFC3339), result.Confidence, notice.Model, result.InputTokens), nil
 }
 
-// hostScreenTurns is how many of a headless Mate's last turns stand in for
-// its screen.
+// hostScreenTurns is how many of a Mate's last turns stand in for its screen.
 const hostScreenTurns = 5
 
-// hostScreen is what a headless Mate's host shows of its last turns, as a
+// hostScreen is what a Mate's host shows of its last turns, as a
 // screen would: each turn's message, its reply and its error, the last
 // notice.MaxLines lines. A quota or sign-in failure of `claude -p` is in a
 // turn's error. A host with no turn yet has nothing to explain.

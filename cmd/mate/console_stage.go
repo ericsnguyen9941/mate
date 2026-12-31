@@ -36,7 +36,7 @@ type consoleColumns struct {
 	dir   string
 	stage string
 	herdr string
-	// mate is this binary, which the stage runs as a headless Mate's REPL.
+	// mate is this binary, which the stage runs as a Mate's REPL.
 	mate string
 	// findTool is a tool binary's absolute path, "" when it is not
 	// installed.
@@ -198,19 +198,24 @@ func (c *consoleColumns) close() {
 // agent and stays there. Configured commands have their own keys. A nil columns
 // yields a nil StageFunc, which the Console reads as "no next pane".
 //
-// A headless Mate is shown by its REPL, run in the stage as a client of
-// the Mate's host (CON-224): it has no TUI to attach to, and its host
-// leaves Herdr (CON-216), so neither its pane nor the Herdr session is
-// asked. Its news and work requests (open_news and open_work, which
-// internal/core runs) reach that REPL through the host. A Mate with a TUI -
-// `mate.mode: pane` - and a crew are attached as before. A crew that runs
-// without a terminal is shown by `mate peek --follow`, which reads its log.
+// A Mate is shown by its REPL, run in the stage as a client of the Mate's
+// host (CON-224): it has no TUI to attach to. Its news and work requests
+// (open_news and open_work, which internal/core runs) reach that REPL through
+// the host. A crew in a pane is attached; one that runs without a terminal is
+// shown by `mate peek --follow`, which reads its log.
 func consoleStage(ws *store.Workspace, deps spawn.Deps, c *consoleColumns) console.StageFunc {
 	if c == nil {
 		return nil
 	}
 	return func(ctx context.Context, target console.StageTarget) error {
-		if target.Kind == console.StageMate && target.ProjectID != "" && ws.MateHeadless(target.ProjectID) {
+		if target.Kind == console.StageMate && target.ProjectID != "" {
+			meta, err := ws.ReadMateMeta(target.ProjectID)
+			if err != nil {
+				return err
+			}
+			if !store.MateHosted(meta) {
+				return errMateStopped(target.ProjectID)
+			}
 			return c.show(ctx, c.cols, c.stage, panerun.Command{Argv: host.REPLArgv(c.mate, ws.Root(), target.ProjectID), Env: c.env})
 		}
 		if target.Kind == console.StageCrew && target.ProjectID != "" && target.ID != "" {
@@ -273,7 +278,7 @@ func herdrSession(ctx context.Context, ws *store.Workspace, deps spawn.Deps) err
 // runtime notice use for a session that is positively not up.
 func herdrDown(session string) error {
 	return observability.NewError(observability.CodeRuntimeUnavailable,
-		fmt.Sprintf("herdr is not running; start or resume the Mate with s to bring it back (session %s)", session))
+		fmt.Sprintf("herdr is not running; mate core brings it back with its Crews when it next starts (session %s)", session))
 }
 
 // showRoleTab tells the tab of col's role what to run, leaving other tabs
@@ -322,9 +327,9 @@ func reviewReport(ws *store.Workspace, target console.StageTarget) (dir, file st
 	return dir, "", nil
 }
 
-// stageRef resolves the Herdr identity of the agent a target names out
-// of its `.meta` - `mate.meta` for a Mate, `crews/<id>.meta` for a crew -
-// which is the only record there is (internal/spawn/doc.go). The meta is
+// stageRef resolves the Herdr identity of the crew a target names out of its
+// `crews/<id>.meta`, which is the only record there is
+// (internal/spawn/doc.go). The meta is
 // re-read on every open rather than captured from the Console's snapshot:
 // the snapshot can be a refresh old, and attaching a pane to an agent
 // nobody owns is exactly the failure that record is a hint about, not
@@ -340,9 +345,6 @@ func stageRef(ws *store.Workspace, target console.StageTarget) (runtime.AgentSes
 		stopped error
 	)
 	switch target.Kind {
-	case console.StageMate:
-		meta, err = ws.ReadMateMeta(target.ProjectID)
-		stopped = errMateStopped(target.ProjectID)
 	case console.StageCrew:
 		if target.ID == "" {
 			return runtime.AgentSessionRef{}, nil, observability.NewError(observability.CodeUsage,
@@ -365,7 +367,7 @@ func stageRef(ws *store.Workspace, target console.StageTarget) (runtime.AgentSes
 	}
 	if meta[spawn.MetaAgent] == "" || meta[spawn.MetaPane] == "" {
 		// An agent with no pane is the same stopped record seen from the
-		// other side: StopMate and StopCrew drop both keys together, so one
+		// other side: StopCrew drops both keys together, so one
 		// without the other is a half-written meta, and neither is
 		// something to attach a pane to.
 		return runtime.AgentSessionRef{}, meta, stopped

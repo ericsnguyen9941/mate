@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -268,10 +269,10 @@ func TestCrewStopOpensTheOldLayout(t *testing.T) {
 	}
 }
 
-// TestMateStopOpensTheOldLayout: with no herdr on PATH, a mate.meta that
-// records a pane makes migrate refuse; mate mate-agent stop opens the old layout
-// (it fails asking Herdr, not on the layout), and the refusal names the way
-// out: with herdr on PATH, mate mate-agent stop stops it and migrate moves.
+// TestMateStopOpensTheOldLayout: a mate.meta that records a Mate in a pane
+// makes migrate refuse and name mate mate-agent stop; that command opens the
+// old layout, clears the record only once the process list says that no agent
+// works for the Mate, and the migrate that follows moves the repo.
 // Not parallel: it sets HERDR_CONFIG_PATH, PATH in the process environment through gitOnlyPath.
 func TestMateStopOpensTheOldLayout(t *testing.T) {
 	w, root := oldShopWorkspace(t)
@@ -282,24 +283,24 @@ func TestMateStopOpensTheOldLayout(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 	if code := testCLI().mainRun([]string{"migrate", root, "--dry-run"}, &stdout, &stderr); code != 1 ||
-		!strings.Contains(stderr.String(), "Herdr could not be asked; with herdr on PATH, run mate migrate again, or stop it with mate mate-agent stop shop") {
-		t.Fatalf("migrate with no herdr: exit %d, stderr %q", code, stderr.String())
+		!strings.Contains(stderr.String(), "stop it with mate mate-agent stop shop before migrating") {
+		t.Fatalf("migrate over a Mate of a pane: exit %d, stderr %q", code, stderr.String())
 	}
+	stop := []string{"mate-agent", "stop", "shop", "--no-stow", "--workspace", root}
 	stderr.Reset()
-	if code := testCLI().mainRun([]string{"mate-agent", "stop", "shop", "--no-stow", "--workspace", root}, &stdout, &stderr); code == 0 ||
-		strings.Contains(stderr.String(), store.ErrLayoutOld.Error()) || !strings.Contains(stderr.String(), "herdr") {
-		t.Fatalf("mate stop with no herdr: exit %d, stderr %q; want a Herdr failure, not the layout", code, stderr.String())
+	if code := testCLI().mainRun(stop, &stdout, &stderr); code == 0 ||
+		strings.Contains(stderr.String(), store.ErrLayoutOld.Error()) || !strings.Contains(stderr.String(), "nobody can tell whether it still runs there") {
+		t.Fatalf("mate stop with no lsof: exit %d, stderr %q; want it unconfirmed, not the layout", code, stderr.String())
 	}
 
-	// herdr on PATH, its server not running: the stop the refusal names
-	// works, and so does the migrate.
-	if err := os.WriteFile(filepath.Join(bin, "herdr"), []byte("#!/bin/sh\necho '{\"sessions\":[]}'\n"), 0o755); err != nil {
+	// An lsof that lists this very process and no agent.
+	if err := os.WriteFile(filepath.Join(bin, "lsof"), []byte(fmt.Sprintf("#!/bin/sh\nprintf 'p%d\\ncmate.test\\nfcwd\\nn/\\n'\n", os.Getpid())), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := testCLI().mainRun([]string{"mate-agent", "stop", "shop", "--no-stow", "--workspace", root}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "shop: already gone") {
-		t.Fatalf("mate stop with herdr: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	if code := testCLI().mainRun(stop, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "shop: already gone") {
+		t.Fatalf("mate stop: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
 	stdout.Reset()
 	stderr.Reset()

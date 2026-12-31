@@ -13,8 +13,8 @@ import (
 
 // MateCrew is the crew field the daemon's own incidents carry. The Mate is
 // not a crew, but `incidents.log` has exactly one identity per line - a
-// (crew, kind) pair, mvp.md section 4b - and a wedged composer is a finding
-// about the Mate's pane, so this is the name it is filed under.
+// (crew, kind) pair, mvp.md section 4b - and a queue that does not move is a
+// finding about the Mate, so this is the name it is filed under.
 //
 // A crew could legally be called `mate` (store.ValidateCrewID allows it), so
 // the digest skips only the one combination the daemon itself writes: crew

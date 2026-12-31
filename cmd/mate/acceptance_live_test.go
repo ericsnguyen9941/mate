@@ -10,18 +10,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 	"github.com/nguyenngocanh94/mate/internal/process"
 	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/runtime/herdr"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
-// acceptanceRequest is the captain's line, typed into the Mate's pane the way
-// a human types it: no sentinel, no hints about which command to run. Every
+// acceptanceRequest is the captain's line, given to the Mate the way a human
+// types it: no sentinel, no hints about which command to run. Every
 // decision after this - crew id, brief, spawn, supervision, review, the
 // report back - has to come from the rendered manual alone, which is exactly
 // what docs/mvp.md task 17 is asking to prove.
@@ -53,7 +51,7 @@ func TestLiveAcceptanceMateRunsATask(t *testing.T) {
 	session, configHome := consoleLiveLab(t)
 
 	// TMPDIR must not go through a symlink (docs/mvp.md section 7).
-	root := t.TempDir()
+	root := liveWorkspaceRoot(t)
 	w, err := store.Init(root, workspaceDefaults())
 	if err != nil {
 		t.Fatalf("store.Init: %v", err)
@@ -110,32 +108,16 @@ func TestLiveAcceptanceMateRunsATask(t *testing.T) {
 		defer stopCancel()
 		_, _ = spawn.StopMate(stopCtx, w, deps, "shop")
 	})
-	t.Logf("mate %s in pane %s, cwd %s", started.Agent, started.Pane, started.MateDir)
-
-	mate := runtime.AgentHandle{
-		Session: runtime.SessionHandle{Name: session, ConfigHome: configHome},
-		Name:    started.Agent,
-		RawID:   "shop",
-		Kind:    claude.KindClaude,
-		Tab: runtime.TabHandle{
-			Session:     runtime.SessionHandle{Name: session, ConfigHome: configHome},
-			WorkspaceID: started.Workspace,
-			TabID:       started.Tab,
-			PaneID:      started.Pane,
-			Label:       "mate",
-		},
-	}
+	t.Logf("mate %s (host pid %d), cwd %s", started.Agent, started.PID, started.MateDir)
 
 	// The captain types one line. No marker: this is a human talking.
-	report, err := send.Send(ctx, send.Deps{Harnesses: harnesses, Runtime: rt}, mate, claude.KindClaude, acceptanceRequest, send.Options{})
-	if err != nil {
-		t.Fatalf("send the captain's request: %v (report %+v)", err, report)
-	}
-	t.Logf("captain → mate: %s (%s → enter ×%d → %s)", acceptanceRequest, report.Before.State, report.Presses, report.After.State)
+	mate := mateOf(t, w, "shop")
+	mate.say(t, ctx, acceptanceRequest)
+	evidence := func() string { return mateEvidence(mate, w, "shop") }
 
 	// Everything from here is the Mate's own doing, observed from the files.
 	budget := 4 * time.Minute
-	crew := waitForCrewRecord(t, ctx, w, "shop", budget, func() string { return acceptancePanes(ctx, rt, mate, w, "shop") })
+	crew := waitForCrewRecord(t, ctx, w, "shop", budget, evidence)
 	t.Logf("the mate spawned crew %q", crew)
 
 	meta, err := w.ReadCrewMeta("shop", crew)
@@ -146,7 +128,7 @@ func TestLiveAcceptanceMateRunsATask(t *testing.T) {
 	worktree := filepath.Join(w.Root(), meta[spawn.MetaWorktree])
 	t.Logf("crew %s: branch %s, worktree %s, task %q", crew, branch, worktree, meta[spawn.MetaTask])
 
-	status := waitForCrewStatus(t, ctx, w, "shop", crew, "wait-mate:", budget, func() string { return acceptancePanes(ctx, rt, mate, w, "shop") })
+	status := waitForCrewStatus(t, ctx, w, "shop", crew, "wait-mate:", budget, evidence)
 	t.Logf("crew status file:\n%s", status)
 
 	// The branch must actually carry the change; a `wait-mate:` line is a claim,
@@ -248,7 +230,7 @@ func waitForCrewStatus(t *testing.T, ctx context.Context, w *store.Workspace, pr
 // waitForMateReport polls sent.log for a mate → user line that names the
 // branch or says the work is ready. That entry is written by the Mate's own
 // Stop hook, so its presence proves the Mate finished a turn saying so,
-// rather than the test reading the pane and deciding for it.
+// rather than the test reading its turns and deciding for it.
 func waitForMateReport(t *testing.T, ctx context.Context, w *store.Workspace, project, branch string, budget time.Duration) string {
 	t.Helper()
 	deadline := time.Now().Add(budget)
@@ -282,18 +264,12 @@ func waitForMateReport(t *testing.T, ctx context.Context, w *store.Workspace, pr
 	}
 }
 
-// acceptancePanes is the failure evidence: the Mate's own pane, plus every
-// crew pane mate knows about. A failure of this test is the Mate doing
-// something the manual did not prepare it for, and the pane is where that is
-// visible.
-func acceptancePanes(ctx context.Context, rt runtime.Adapter, mate runtime.AgentHandle, w *store.Workspace, project string) string {
+// mateEvidence is what a failure prints: the Mate's own turns, plus every
+// crew mate knows about. A failure of this test is the Mate doing something
+// the manual did not prepare it for, and its turns are where that is visible.
+func mateEvidence(mate liveMate, w *store.Workspace, project string) string {
 	var b strings.Builder
-	b.WriteString("mate pane:\n")
-	if screen, err := rt.ReadAgent(ctx, mate, harness.ReadRecentUnwrapped, 60); err == nil {
-		b.WriteString(harness.StartupScreenTail(screen, 60))
-	} else {
-		fmt.Fprintf(&b, "(not readable: %v)", err)
-	}
+	b.WriteString("mate turns:\n" + mate.turns())
 	crews, err := spawn.ListCrews(w, project)
 	if err != nil {
 		fmt.Fprintf(&b, "\n(crew list failed: %v)", err)

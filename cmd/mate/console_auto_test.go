@@ -20,10 +20,10 @@ import (
 )
 
 // The console's auto-daemon wiring (mvp.md task 19): internal/autopilot over
-// the real spawn.MateHandle, and its state put into the snapshot the Console
-// draws. Nothing here stubs internal/autopilot - the point is that a Mate
-// started through the fake Herdr really is digested to, and that the row the
-// Console gets says so.
+// the real Mate's outbox, and its state put into the snapshot the Console
+// draws. Nothing here stubs internal/autopilot - the point is that a started
+// Mate really is digested to, in its host, and that the row the Console gets
+// says so.
 
 func TestConsolePilotDigestsToAStartedMate(t *testing.T) {
 	t.Parallel()
@@ -32,13 +32,6 @@ func TestConsolePilotDigestsToAStartedMate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartMate: %v", err)
 	}
-	rt := deps.Runtime.(*runtime.Fake)
-	handle, _, err := spawn.MateHandle(context.Background(), w, deps, "shop")
-	if err != nil {
-		t.Fatalf("MateHandle: %v", err)
-	}
-	rt.SetReadOutput(handle, claudeEmptyScreen)
-
 	if err := w.SetMode("shop", true); err != nil {
 		t.Fatalf("SetAuto: %v", err)
 	}
@@ -49,8 +42,6 @@ func TestConsolePilotDigestsToAStartedMate(t *testing.T) {
 	pilot := autopilot.New(w, autopilot.Deps{
 		Outbox: outbox.New(w, outbox.Deps{
 			Harnesses: harnesses,
-			Runtime:   deps.Runtime,
-			Handle:    spawn.MateOutboxDeps(w, deps).Handle,
 			Sleeper:   noSleep{},
 		}),
 		Sleeper: noSleep{},
@@ -59,8 +50,8 @@ func TestConsolePilotDigestsToAStartedMate(t *testing.T) {
 		t.Fatalf("Tick: %v", err)
 	}
 
-	if len(rt.SentText) != 1 || !strings.HasPrefix(rt.SentText[0].Text, send.Marker+"digest: 1 item(s)") {
-		t.Fatalf("typed %+v into %s, want one marked digest", rt.SentText, res.Agent)
+	if lines := playedMate(deps).Lines(); len(lines) != 1 || !strings.HasPrefix(lines[0], send.Marker+"digest: 1 item(s)") {
+		t.Fatalf("delivered %q to %s, want one marked digest", lines, res.Agent)
 	}
 
 	// And the snapshot the Console draws carries the daemon's own state.

@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -21,7 +20,7 @@ import (
 )
 
 // TestMain runs this test binary as a REPL client when a test starts it so
-// (replHelper), to be killed like the REPL process `mate mate-agent host` runs.
+// (replHelper), to be killed like a terminal's `mate mate-agent repl`.
 func TestMain(m *testing.M) {
 	if sock := os.Getenv("MATE_TEST_REPL_HELPER"); sock != "" {
 		os.Exit(replHelper(sock, os.Getenv("MATE_TEST_REPL_TYPE")))
@@ -210,7 +209,7 @@ func TestREPLClientDrivesTheHostOverTheSocket(t *testing.T) {
 }
 
 // A REPL killed in the middle of a turn takes nothing with it: the turn
-// ends and is kept, the host lives on, and the REPL is started again.
+// ends and is kept, and the host lives on.
 func TestREPLKilledMidTurnLeavesTheTurnRunning(t *testing.T) {
 	f := newFixture(t)
 	dir, err := os.MkdirTemp("/tmp", "mh")
@@ -220,47 +219,25 @@ func TestREPLKilledMidTurnLeavesTheTurnRunning(t *testing.T) {
 	defer os.RemoveAll(dir)
 	path := filepath.Join(dir, SocketName)
 	const text = "slow, giết REPL giữa chừng"
-	starts := make(chan *os.Process, 4)
-	var mu sync.Mutex
-	n := 0
-	repl := func(ctx context.Context) error {
-		mu.Lock()
-		first := n == 0
-		n++
-		mu.Unlock()
-		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^$")
-		cmd.Env = append(os.Environ(), "MATE_TEST_REPL_HELPER="+path)
-		if first {
-			cmd.Env = append(cmd.Env, "MATE_TEST_REPL_TYPE="+text)
-		}
-		if err := cmd.Start(); err != nil {
-			return err
-		}
-		starts <- cmd.Process
-		return cmd.Wait()
-	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	lived := make(chan error, 1)
-	var log strings.Builder
-	var logMu sync.Mutex
-	go func() {
-		lived <- f.host.Live(ctx, LiveOptions{Socket: path, NewsPoll: 50 * time.Millisecond, REPL: repl, Restart: 50 * time.Millisecond,
-			Log: writerFunc(func(p []byte) (int, error) { logMu.Lock(); defer logMu.Unlock(); return log.Write(p) })})
-	}()
+	go func() { lived <- f.host.Live(ctx, LiveOptions{Socket: path, NewsPoll: 50 * time.Millisecond}) }()
+	waitHost(t, "the socket up", func() bool { return Client{Path: path}.Ping(ctx) == nil })
 
-	first := <-starts
+	repl := exec.Command(os.Args[0], "-test.run=^$")
+	repl.Env = append(os.Environ(), "MATE_TEST_REPL_HELPER="+path, "MATE_TEST_REPL_TYPE="+text)
+	if err := repl.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = repl.Process.Kill() })
 	waitHost(t, "the REPL's message held", func() bool { return len(f.host.State().Held) == 1 })
 	f.timers.fire(t)
 	waitHost(t, "the REPL's message running", func() bool { return f.host.State().Busy })
-	if err := first.Kill(); err != nil {
+	if err := repl.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case <-starts:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the REPL was not started again")
-	}
+	_ = repl.Wait()
 	it := f.done(t, 1)[0]
 	if it.Text != text || it.Reply != "re: "+text || it.Interrupted || it.Error != "" {
 		t.Fatalf("the turn the REPL left: %+v", it)
@@ -270,12 +247,6 @@ func TestREPLKilledMidTurnLeavesTheTurnRunning(t *testing.T) {
 	}
 	if st := f.host.State(); st.Stopping {
 		t.Fatal("the host stopped with its REPL")
-	}
-	logMu.Lock()
-	said := log.String()
-	logMu.Unlock()
-	if !strings.Contains(said, "the REPL ended") {
-		t.Errorf("the host did not say its REPL ended: %q", said)
 	}
 	cancel()
 	select {
@@ -291,11 +262,7 @@ func TestREPLKilledMidTurnLeavesTheTurnRunning(t *testing.T) {
 	}
 }
 
-type writerFunc func([]byte) (int, error)
-
-func (w writerFunc) Write(p []byte) (int, error) { return w(p) }
-
-// The host's stop op ends Live, and its REPL with it.
+// The host's stop op ends Live.
 func TestLiveEndsOnTheStopOp(t *testing.T) {
 	f := newFixture(t)
 	dir, err := os.MkdirTemp("/tmp", "mh")
@@ -304,15 +271,9 @@ func TestLiveEndsOnTheStopOp(t *testing.T) {
 	}
 	defer os.RemoveAll(dir)
 	path := filepath.Join(dir, SocketName)
-	replEnded := make(chan struct{})
-	repl := func(ctx context.Context) error {
-		<-ctx.Done()
-		close(replEnded)
-		return nil
-	}
 	lived := make(chan error, 1)
 	go func() {
-		lived <- f.host.Live(context.Background(), LiveOptions{Socket: path, NewsPoll: 50 * time.Millisecond, REPL: repl})
+		lived <- f.host.Live(context.Background(), LiveOptions{Socket: path, NewsPoll: 50 * time.Millisecond})
 	}()
 	c := Client{Path: path}
 	waitHost(t, "the socket up", func() bool { return c.Ping(context.Background()) == nil })
@@ -327,10 +288,8 @@ func TestLiveEndsOnTheStopOp(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("Live did not return on stop")
 	}
-	select {
-	case <-replEnded:
-	default:
-		t.Fatal("Live returned with its REPL still running")
+	if c.Ping(context.Background()) == nil {
+		t.Fatal("the socket still answers")
 	}
 }
 

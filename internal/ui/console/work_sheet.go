@@ -55,8 +55,8 @@ type workOpenedMsg struct {
 	err     error
 }
 
-// beginWork is `w`: the board of the selected row's Mate, as a page in the
-// Mate's pane when it runs headless, else in the sheet.
+// beginWork is `w`: the board of the selected row's Mate, as a page of its
+// REPL when one is open, else in the sheet.
 func (m Model) beginWork() (Model, tea.Cmd) {
 	r, ok := m.selectedRow()
 	if !ok {

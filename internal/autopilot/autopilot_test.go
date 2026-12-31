@@ -2,7 +2,6 @@ package autopilot_test
 
 import (
 	"context"
-	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/autopilot"
 	"github.com/nguyenngocanh94/mate/internal/box"
+	"github.com/nguyenngocanh94/mate/internal/matehost"
 	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
@@ -25,8 +25,8 @@ func TestManualModeSendsNothing(t *testing.T) {
 
 	f.mustTick()
 
-	if typed := f.typed(); len(typed) != 0 {
-		t.Fatalf("typed %#v into the Mate in manual mode", typed)
+	if lines := f.delivered(); len(lines) != 0 {
+		t.Fatalf("delivered %#v into the Mate in manual mode", lines)
 	}
 	if sent := f.sent(); len(sent) != 0 {
 		t.Fatalf("sent.log = %+v, want nothing recorded", sent)
@@ -46,8 +46,8 @@ func TestNothingNewMeansNoSend(t *testing.T) {
 
 	f.mustTick()
 
-	if typed := f.typed(); len(typed) != 0 {
-		t.Fatalf("typed %#v with nothing to report", typed)
+	if lines := f.delivered(); len(lines) != 0 {
+		t.Fatalf("delivered %#v with nothing to report", lines)
 	}
 }
 
@@ -60,8 +60,8 @@ func TestContextHighWaitsForTheNextDigest(t *testing.T) {
 	f.incident("k3", box.IncidentContextHigh, store.IncidentOpen, "202.7k tokens of context, over 200k")
 
 	f.mustTick()
-	if typed := f.typed(); len(typed) != 0 {
-		t.Fatalf("typed %#v for a context-high item alone", typed)
+	if lines := f.delivered(); len(lines) != 0 {
+		t.Fatalf("delivered %#v for a context-high item alone", lines)
 	}
 
 	f.status("k3", "wait-mate: report.md is ready")
@@ -87,8 +87,8 @@ func TestBudgetItemsWakeTheMateOnlyAtTheHardCeiling(t *testing.T) {
 	f.incident("k4", box.IncidentBudget, store.IncidentOpen, "8.6M tokens of 8M tokens")
 
 	f.mustTick()
-	if typed := f.typed(); len(typed) != 0 {
-		t.Fatalf("typed %#v for budget items below the hard ceiling", typed)
+	if lines := f.delivered(); len(lines) != 0 {
+		t.Fatalf("delivered %#v for budget items below the hard ceiling", lines)
 	}
 
 	f.incident("k5", box.IncidentBudget, store.IncidentOpen, box.BudgetHardPrefix+"16.2M tokens of 8M tokens, over twice the budget; the app stops the crew")
@@ -116,8 +116,8 @@ func TestAQuietCrewWakesTheMateOnlyOnceItStaysQuiet(t *testing.T) {
 	f.incident("k4", box.IncidentNoTurn, store.IncidentResolved, "first turn")
 	f.clock.Advance(autopilot.SettleIncident - time.Second)
 	f.mustTick()
-	if typed := f.typed(); len(typed) != 0 {
-		t.Fatalf("typed %#v before the incidents settled", typed)
+	if lines := f.delivered(); len(lines) != 0 {
+		t.Fatalf("delivered %#v before the incidents settled", lines)
 	}
 
 	f.clock.Advance(time.Second)
@@ -137,15 +137,15 @@ func TestAHandBackWaitsForTheOthersWhileOneIsStillWorking(t *testing.T) {
 	f.statusAt("k3", "wait-mate: PR is open", f.clock.Now())
 
 	f.mustTick()
-	if typed := f.typed(); len(typed) != 0 {
-		t.Fatalf("typed %#v while another crew was still working", typed)
+	if lines := f.delivered(); len(lines) != 0 {
+		t.Fatalf("delivered %#v while another crew was still working", lines)
 	}
 
 	f.clock.Advance(2 * time.Minute)
 	f.statusAt("k4", "wait-mate: report.md is ready", f.clock.Now())
 	f.mustTick()
-	if typed := f.typed(); len(typed) != 0 {
-		t.Fatalf("typed %#v before the first hand-back had waited GatherWindow", typed)
+	if lines := f.delivered(); len(lines) != 0 {
+		t.Fatalf("delivered %#v before the first hand-back had waited GatherWindow", lines)
 	}
 
 	f.clock.Advance(autopilot.GatherWindow - 2*time.Minute)
@@ -182,8 +182,8 @@ func TestAnAppNoteRidesWithTheNextDigest(t *testing.T) {
 	}
 
 	f.mustTick()
-	if typed := f.typed(); len(typed) != 0 {
-		t.Fatalf("typed %#v for an app note alone", typed)
+	if lines := f.delivered(); len(lines) != 0 {
+		t.Fatalf("delivered %#v for an app note alone", lines)
 	}
 
 	f.status("k3", "needs-decision: pick A or B")
@@ -197,8 +197,8 @@ func TestAnAppNoteRidesWithTheNextDigest(t *testing.T) {
 	f.status("k3", "needs-decision: and C?")
 	f.clock.Advance(autopilot.DefaultInterval)
 	f.mustTick()
-	if typed := f.typed(); len(typed) != 2 || strings.Contains(typed[1], "app did") {
-		t.Fatalf("typed %#v, want the note in the first digest only", typed)
+	if lines := f.delivered(); len(lines) != 2 || strings.Contains(lines[1], "app did") {
+		t.Fatalf("delivered %#v, want the note in the first digest only", lines)
 	}
 }
 
@@ -288,31 +288,11 @@ func TestOneVerifiedDigestPerTick(t *testing.T) {
 		t.Fatalf("sent entry = %+v, want an app line to the Mate", sent[0])
 	}
 	if sent[0].Text != strings.TrimPrefix(line, send.Marker) {
-		t.Fatalf("sent.log text %q is not the line that was typed", sent[0].Text)
+		t.Fatalf("sent.log text %q is not the line that was delivered", sent[0].Text)
 	}
 
 	if status := f.daemonStatus(); status.Sends != 1 || !status.LastSentAt.Equal(f.clock.Now()) {
 		t.Fatalf("daemon status = %+v, want one send at %s", status, f.clock.Now())
-	}
-}
-
-// The line is typed and submitted; it is never handed to `herdr agent prompt`,
-// which reports success against a modal or a half-typed human line (mvp.md
-// section 7).
-func TestTheDigestIsTypedAndNeverPrompted(t *testing.T) {
-	f := newFixture(t)
-	f.auto(true)
-	f.status("k3", "needs-decision: pick A or B")
-
-	f.mustTick()
-
-	for _, call := range f.rt.Calls {
-		if call == "PromptAgent" {
-			t.Fatalf("the daemon used herdr agent prompt; calls = %v", f.rt.Calls)
-		}
-	}
-	if len(f.rt.SentKeys) == 0 {
-		t.Fatal("nothing was submitted: the line would be sitting in the composer")
 	}
 }
 
@@ -327,8 +307,8 @@ func TestAnItemIsNeverDigestedTwice(t *testing.T) {
 	f.clock.Advance(autopilot.DefaultInterval)
 	f.mustTick()
 
-	if typed := f.typed(); len(typed) != 1 {
-		t.Fatalf("typed %#v, want the question digested once", typed)
+	if lines := f.delivered(); len(lines) != 1 {
+		t.Fatalf("delivered %#v, want the question digested once", lines)
 	}
 }
 
@@ -340,8 +320,8 @@ func TestARestartDoesNotResendWhatWasAlreadyDigested(t *testing.T) {
 	f.auto(true)
 	f.status("k3", "needs-decision: pick A or B")
 	f.mustTick()
-	if typed := f.typed(); len(typed) != 1 {
-		t.Fatalf("typed %#v on the first tick", typed)
+	if lines := f.delivered(); len(lines) != 1 {
+		t.Fatalf("delivered %#v on the first tick", lines)
 	}
 
 	restarted := f.restart()
@@ -349,8 +329,8 @@ func TestARestartDoesNotResendWhatWasAlreadyDigested(t *testing.T) {
 	if err := restarted.Tick(context.Background()); err != nil {
 		t.Fatalf("Tick after restart: %v", err)
 	}
-	if typed := f.typed(); len(typed) != 1 {
-		t.Fatalf("typed %#v, want the restarted daemon to send nothing", typed)
+	if lines := f.delivered(); len(lines) != 1 {
+		t.Fatalf("delivered %#v, want the restarted daemon to send nothing", lines)
 	}
 
 	// And a genuinely new line still goes out.
@@ -359,29 +339,29 @@ func TestARestartDoesNotResendWhatWasAlreadyDigested(t *testing.T) {
 	if err := restarted.Tick(context.Background()); err != nil {
 		t.Fatalf("Tick: %v", err)
 	}
-	typed := f.typed()
-	if len(typed) != 2 || !strings.Contains(typed[1], "k9 needs-decision") {
-		t.Fatalf("typed %#v, want the new question and only it", typed)
+	lines := f.delivered()
+	if len(lines) != 2 || !strings.Contains(lines[1], "k9 needs-decision") {
+		t.Fatalf("delivered %#v, want the new question and only it", lines)
 	}
-	if strings.Contains(typed[1], "k3") {
-		t.Fatalf("the restarted daemon re-sent k3's question: %q", typed[1])
+	if strings.Contains(lines[1], "k3") {
+		t.Fatalf("the restarted daemon re-sent k3's question: %q", lines[1])
 	}
 }
 
-// The captain shares the Mate's composer. Unsubmitted text in it is theirs,
-// and the daemon must not type over it, must not lose the digest, and must
-// say once - not once per item - why nothing went out.
-func TestAPendingComposerRefusesAndRetriesNextTick(t *testing.T) {
+// The captain shares the Mate. A message of theirs that waits for its turn
+// goes first, and the daemon must not deliver over it, must not lose the
+// digest, and must say once - not once per item - why nothing went out.
+func TestACaptainsMessageWaitingRefusesAndRetriesNextTick(t *testing.T) {
 	f := newFixture(t)
 	f.auto(true)
 	f.status("k3", "needs-decision: pick A or B")
 	f.status("k9", "needs-decision: rebase or merge")
-	f.rt.SetReadOutput(f.handle, claudeScreen("half a thought the captain is stil"))
+	f.host.Set(matehost.State{Queued: 1})
 
 	f.mustTick()
 
-	if typed := f.typed(); len(typed) != 0 {
-		t.Fatalf("typed %#v over the captain's own text", typed)
+	if lines := f.delivered(); len(lines) != 0 {
+		t.Fatalf("delivered %#v ahead of the captain's own message", lines)
 	}
 	if sent := f.sent(); len(sent) != 0 {
 		t.Fatalf("sent.log = %+v, want nothing recorded for a line nobody received", sent)
@@ -390,15 +370,15 @@ func TestAPendingComposerRefusesAndRetriesNextTick(t *testing.T) {
 	if status.Notice == "" {
 		t.Fatal("the daemon recorded no notice for a refused digest")
 	}
-	if !strings.Contains(status.Notice, "unsubmitted text") {
-		t.Fatalf("notice = %q, want internal/send's own observation", status.Notice)
+	if !strings.Contains(status.Notice, matehost.ErrQueued.Error()) {
+		t.Fatalf("notice = %q, want the host's own refusal", status.Notice)
 	}
 	if n := strings.Count(status.Notice, "not delivered"); n != 1 {
 		t.Fatalf("notice names the failure %d times, want once per tick: %q", n, status.Notice)
 	}
 
-	// The composer clears; both questions are still owed and go out together.
-	f.rt.SetReadOutput(f.handle, claudeScreen(""))
+	// Their message went; both questions are still owed and go out together.
+	f.idle()
 	f.clock.Advance(autopilot.DefaultInterval)
 	f.mustTick()
 
@@ -411,27 +391,27 @@ func TestAPendingComposerRefusesAndRetriesNextTick(t *testing.T) {
 	}
 }
 
-// A harness mid-turn is the other refusal: the Mate is thinking, and a line
-// typed now would queue behind the turn rather than be read.
-func TestABusyComposerRefusesAndRetriesNextTick(t *testing.T) {
+// A Mate mid-turn is the other refusal: a line delivered now would have to
+// wait behind the turn.
+func TestABusyMateRefusesAndRetriesNextTick(t *testing.T) {
 	f := newFixture(t)
 	f.auto(true)
 	f.status("k3", "needs-decision: pick A or B")
-	f.rt.SetReadOutput(f.handle, claudeBusyScreen())
+	f.busy()
 
 	f.mustTick()
-	if typed := f.typed(); len(typed) != 0 {
-		t.Fatalf("typed %#v into a pane mid-turn", typed)
+	if lines := f.delivered(); len(lines) != 0 {
+		t.Fatalf("delivered %#v to a Mate mid-turn", lines)
 	}
-	if got := f.daemonStatus().Notice; !strings.Contains(got, "mid-turn") {
+	if got := f.daemonStatus().Notice; !strings.Contains(got, matehost.ErrBusy.Error()) {
 		t.Fatalf("notice = %q, want the busy observation", got)
 	}
 
-	f.rt.SetReadOutput(f.handle, claudeScreen(""))
+	f.idle()
 	f.clock.Advance(autopilot.DefaultInterval)
 	f.mustTick()
-	if typed := f.typed(); len(typed) != 1 {
-		t.Fatalf("typed %#v, want the digest on the tick the pane freed up", typed)
+	if lines := f.delivered(); len(lines) != 1 {
+		t.Fatalf("delivered %#v, want the digest on the tick the Mate was free", lines)
 	}
 }
 
@@ -442,7 +422,7 @@ func TestUndeliveredForTooLongOpensAndResolvesWedged(t *testing.T) {
 	f := newFixture(t)
 	f.auto(true)
 	f.status("k3", "needs-decision: pick A or B")
-	f.rt.SetReadOutput(f.handle, claudeScreen("the captain is mid-sentence"))
+	f.busy()
 
 	f.mustTick()
 	if got := f.incidents(); len(got) != 0 {
@@ -483,7 +463,7 @@ func TestUndeliveredForTooLongOpensAndResolvesWedged(t *testing.T) {
 	}
 
 	// A verified send resolves it.
-	f.rt.SetReadOutput(f.handle, claudeScreen(""))
+	f.idle()
 	f.clock.Advance(autopilot.DefaultInterval)
 	f.mustTick()
 	resolved := f.incidents()
@@ -504,11 +484,11 @@ func TestAMissingMateWedgesToo(t *testing.T) {
 	f := newFixture(t)
 	f.auto(true)
 	f.status("k3", "needs-decision: pick A or B")
-	f.handleErr = errors.New("the Mate of shop is not running")
+	f.mate(false)
 
 	f.mustTick()
 	if got := f.daemonStatus().Notice; !strings.Contains(got, "not running") {
-		t.Fatalf("notice = %q, want the handle failure named", got)
+		t.Fatalf("notice = %q, want the missing Mate named", got)
 	}
 	f.clock.Advance(autopilot.DefaultWedgedAfter)
 	f.mustTick()
@@ -528,7 +508,7 @@ func TestARestartDoesNotReopenAnOpenWedge(t *testing.T) {
 	f := newFixture(t)
 	f.auto(true)
 	f.status("k3", "needs-decision: pick A or B")
-	f.rt.SetReadOutput(f.handle, claudeScreen("mid-sentence"))
+	f.busy()
 	f.mustTick()
 	f.clock.Advance(autopilot.DefaultWedgedAfter)
 	f.mustTick()
@@ -556,8 +536,8 @@ func TestTheFlagDisappearingStopsTheDaemonWithinOneTick(t *testing.T) {
 	f.auto(true)
 	f.status("k3", "needs-decision: pick A or B")
 	f.mustTick()
-	if typed := f.typed(); len(typed) != 1 {
-		t.Fatalf("typed %#v on the first tick", typed)
+	if lines := f.delivered(); len(lines) != 1 {
+		t.Fatalf("delivered %#v on the first tick", lines)
 	}
 
 	f.auto(false)
@@ -565,29 +545,29 @@ func TestTheFlagDisappearingStopsTheDaemonWithinOneTick(t *testing.T) {
 	f.clock.Advance(autopilot.DefaultInterval)
 	f.mustTick()
 
-	if typed := f.typed(); len(typed) != 1 {
-		t.Fatalf("typed %#v after .auto was deleted, want nothing more", typed)
+	if lines := f.delivered(); len(lines) != 1 {
+		t.Fatalf("delivered %#v after .auto was deleted, want nothing more", lines)
 	}
 	if got := f.daemonStatus().Notice; got != "" {
 		t.Fatalf("notice = %q, want manual mode to clear it: nothing is pending", got)
 	}
 }
 
-// The flag is read again immediately before the line is typed, because the
-// merge and the handle lookup both take time, and a captain who takes the
+// The flag is read again immediately before the line is delivered, because the
+// merge and the look at the Mate both take time, and a captain who takes the
 // composer during that window has already had `.auto` deleted by the Mate's
 // own hook. Answering them a moment later is exactly the takeover auto mode
 // promises not to fight.
-func TestTheFlagIsReadAgainRightBeforeTyping(t *testing.T) {
+func TestTheFlagIsReadAgainRightBeforeDelivery(t *testing.T) {
 	f := newFixture(t)
 	f.auto(true)
 	f.status("k3", "needs-decision: pick A or B")
-	f.onHandle = func() { f.auto(false) }
+	f.onMeta = func() { f.auto(false) }
 
 	f.mustTick()
 
-	if typed := f.typed(); len(typed) != 0 {
-		t.Fatalf("typed %#v after the captain took over mid-tick", typed)
+	if lines := f.delivered(); len(lines) != 0 {
+		t.Fatalf("delivered %#v after the captain took over mid-tick", lines)
 	}
 	if got := f.incidents(); len(got) != 0 {
 		t.Fatalf("incidents = %+v: a captain taking over is not a wedge", got)
@@ -597,7 +577,7 @@ func TestTheFlagIsReadAgainRightBeforeTyping(t *testing.T) {
 	}
 	// Nothing was digested, so the question is still owed when auto returns.
 	f.auto(true)
-	f.onHandle = nil
+	f.onMeta = nil
 	f.clock.Advance(autopilot.DefaultInterval)
 	f.mustTick()
 	if line := f.requireOneDigest(); !strings.Contains(line, "k3 needs-decision") {
@@ -657,7 +637,7 @@ func TestStartTicksAndStopEndsIt(t *testing.T) {
 	}
 	f.pilot.Stop()
 
-	if typed := f.typed(); len(typed) == 0 {
+	if lines := f.delivered(); len(lines) == 0 {
 		t.Fatal("the running daemon sent nothing")
 	}
 }
@@ -671,7 +651,7 @@ func TestTheDigestGoesThroughTheOutboxAndTheCursorWaitsForSent(t *testing.T) {
 	f := newFixture(t)
 	f.auto(true)
 	f.status("k3", "needs-decision: pick A or B")
-	f.rt.SetReadOutput(f.handle, claudeBusyScreen())
+	f.busy()
 
 	f.mustTick()
 
@@ -684,7 +664,7 @@ func TestTheDigestGoesThroughTheOutboxAndTheCursorWaitsForSent(t *testing.T) {
 		!strings.HasPrefix(queued.Text, "digest: 1 item(s) — k3 needs-decision") {
 		t.Fatalf("outbox item = %+v, want a queued digest carrying k3's question", queued)
 	}
-	if queued.Attempts != 1 || !strings.Contains(queued.LastRefusal, "mid-turn") {
+	if queued.Attempts != 1 || !strings.Contains(queued.LastRefusal, matehost.ErrBusy.Error()) {
 		t.Fatalf("outbox item = %+v, want the tick's one immediate attempt refused as mid-turn", queued)
 	}
 	if cursor := f.cursor(); len(cursor) != 0 {
@@ -699,12 +679,12 @@ func TestTheDigestGoesThroughTheOutboxAndTheCursorWaitsForSent(t *testing.T) {
 	}
 
 	// The Mate's turn ends; the console's sender loop delivers it.
-	f.rt.SetReadOutput(f.handle, claudeScreen(""))
+	f.idle()
 	f.drain()
 
 	line := f.requireOneDigest()
 	if line != send.Marker+queued.Text {
-		t.Fatalf("typed %q, want the queued digest %q", line, queued.Text)
+		t.Fatalf("delivered %q, want the queued digest %q", line, queued.Text)
 	}
 	items = f.outboxItems()
 	if len(items) != 1 || items[0].State != store.OutboxSent || !items[0].SentAt.Equal(f.clock.Now()) {
@@ -719,8 +699,8 @@ func TestTheDigestGoesThroughTheOutboxAndTheCursorWaitsForSent(t *testing.T) {
 	f.clock.Advance(autopilot.DefaultInterval)
 	f.mustTick()
 	f.drain()
-	if typed := f.typed(); len(typed) != 1 {
-		t.Fatalf("typed %#v, want the one digest only", typed)
+	if lines := f.delivered(); len(lines) != 1 {
+		t.Fatalf("delivered %#v, want the one digest only", lines)
 	}
 	if status := f.daemonStatus(); status.Sends != 1 || status.Notice != "" {
 		t.Fatalf("daemon status = %+v, want one delivered digest and no notice", status)
@@ -734,7 +714,7 @@ func TestAQueuedDigestIsRefreshedNotDuplicated(t *testing.T) {
 	f := newFixture(t)
 	f.auto(true)
 	f.status("k3", "needs-decision: pick A or B")
-	f.rt.SetReadOutput(f.handle, claudeBusyScreen())
+	f.busy()
 	f.mustTick()
 	first := f.outboxItems()[0]
 
@@ -753,29 +733,29 @@ func TestAQueuedDigestIsRefreshedNotDuplicated(t *testing.T) {
 		t.Fatalf("refreshed digest = %q, want both questions", items[0].Text)
 	}
 
-	f.rt.SetReadOutput(f.handle, claudeScreen(""))
+	f.idle()
 	f.drain()
 	if line := f.requireOneDigest(); !strings.Contains(line, "k3") || !strings.Contains(line, "k9") {
 		t.Fatalf("digest = %q, want both questions in the one line", line)
 	}
 }
 
-// A digest queued while auto mode was on is withdrawn, not typed, once the
+// A digest queued while auto mode was on is withdrawn, not lines, once the
 // captain takes the composer back - even by the sender loop, long after the
 // tick that queued it.
 func TestAQueuedDigestIsWithdrawnWhenAutoGoesOff(t *testing.T) {
 	f := newFixture(t)
 	f.auto(true)
 	f.status("k3", "needs-decision: pick A or B")
-	f.rt.SetReadOutput(f.handle, claudeBusyScreen())
+	f.busy()
 	f.mustTick()
 
 	f.auto(false)
-	f.rt.SetReadOutput(f.handle, claudeScreen(""))
+	f.idle()
 	f.drain()
 
-	if typed := f.typed(); len(typed) != 0 {
-		t.Fatalf("typed %#v after auto mode went off", typed)
+	if lines := f.delivered(); len(lines) != 0 {
+		t.Fatalf("delivered %#v after auto mode went off", lines)
 	}
 	items := f.outboxItems()
 	if len(items) != 1 || items[0].State != store.OutboxDropped {

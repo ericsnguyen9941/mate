@@ -161,20 +161,15 @@ func (p *hostPlay) endAll() {
 	}
 }
 
-// noHerdr fails when rt was asked for anything a headless Mate outside
-// Herdr must not need: a session, a workspace, a tab, a pane or an agent.
+// noHerdr fails when rt was asked for anything past its first from calls.
 func noHerdr(t *testing.T, rt *runtime.Fake, from int) {
 	t.Helper()
-	for _, c := range rt.Calls[from:] {
-		switch strings.Fields(c)[0] {
-		case "EnsureSession", "EnsureProjectWorkspace", "LookupProjectWorkspace", "CreateAgentTab", "RunInPane",
-			"StartAgent", "WaitAgent", "InspectAgent", "ListAgents", "StopAgent", "RemoveTab", "LookupSession":
-			t.Fatalf("Herdr was asked %s: %q", c, rt.Calls[from:])
-		}
+	if len(rt.Calls) != from {
+		t.Fatalf("Herdr was asked %q", rt.Calls[from:])
 	}
 }
 
-func TestStartMateHeadlessRunsTheHostOutsideHerdrAndRecordsIt(t *testing.T) {
+func TestStartMateRunsItsHostAndRecordsIt(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv(claude.ClaudeConfigDirEnv, "")
 	// A start run from a Herdr pane: the host must not take that pane.
@@ -185,19 +180,16 @@ func TestStartMateHeadlessRunsTheHostOutsideHerdrAndRecordsIt(t *testing.T) {
 	deps := fakeDeps(t, rt)
 	play := playHost(t, w, &deps, "shop")
 
-	res, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop", Mode: spawn.ModeHeadless})
+	res, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
 	if err != nil {
 		t.Fatalf("StartMate: %v", err)
 	}
-	if !res.Headless || res.Agent != "mate-shop" || res.SessionID != "11111111-2222-3333-4444-555555555555" || res.Pane != "" || res.PID != 4101 {
+	if res.Agent != "mate-shop" || res.SessionID != "11111111-2222-3333-4444-555555555555" || res.PID != 4101 || res.ModeNote != "" {
 		t.Fatalf("result = %+v", res)
 	}
 	if res.Place() != "headless, host pid 4101" {
 		t.Fatalf("place = %q", res.Place())
 	}
-	// Herdr is asked for the captain's shell pane beside the Mate
-	// (CON-227), and for nothing the Mate runs in.
-	onlyShellPane(t, rt, 0)
 	if len(play.starts) != 1 {
 		t.Fatalf("host starts = %+v", play.starts)
 	}
@@ -228,11 +220,11 @@ func TestStartMateHeadlessRunsTheHostOutsideHerdrAndRecordsIt(t *testing.T) {
 	}
 	for _, key := range []string{spawn.MetaPane, spawn.MetaTab, spawn.MetaWorkspace} {
 		if meta[key] != "" {
-			t.Fatalf("meta %s = %q, want none for a host outside Herdr", key, meta[key])
+			t.Fatalf("meta %s = %q, want none for a host", key, meta[key])
 		}
 	}
-	if !store.MateHostDetached(meta) {
-		t.Fatalf("meta = %v, want a host of its own", meta)
+	if !store.MateHosted(meta) {
+		t.Fatalf("meta = %v, want a host recorded", meta)
 	}
 	l, err := matehost.ReadLaunch(w.MateDir("shop"))
 	if err != nil {
@@ -261,7 +253,6 @@ func TestStartMateHeadlessRunsTheHostOutsideHerdrAndRecordsIt(t *testing.T) {
 		t.Fatalf("status = %+v, %v", status, err)
 	}
 
-	calls := len(rt.Calls)
 	stop, err := spawn.StopMate(context.Background(), w, deps, "shop")
 	if err != nil {
 		t.Fatalf("StopMate: %v", err)
@@ -269,7 +260,7 @@ func TestStartMateHeadlessRunsTheHostOutsideHerdrAndRecordsIt(t *testing.T) {
 	if !stop.Confirmed || stop.Forced != "" || stop.AlreadyGone {
 		t.Fatalf("stop = %+v, want the host's own clean exit", stop)
 	}
-	noHerdr(t, rt, calls)
+	noHerdr(t, rt, 0)
 	if len(play.signals) != 0 {
 		t.Fatalf("signals = %q, want none after a clean stop", play.signals)
 	}
@@ -291,7 +282,7 @@ func TestStopMateSignalsAHostThatDoesNotLeave(t *testing.T) {
 	deps := fakeDeps(t, runtime.NewFake())
 	play := playHost(t, w, &deps, "shop")
 	play.stays = true
-	res, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop", Mode: spawn.ModeHeadless})
+	res, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
 	if err != nil {
 		t.Fatalf("StartMate: %v", err)
 	}
@@ -317,7 +308,7 @@ func TestAKilledHostReadsAsStoppedAndAStartResumesIt(t *testing.T) {
 	deps := fakeDeps(t, rt)
 	deps.NewSessionID = idSequence(t, "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222")
 	play := playHost(t, w, &deps, "shop")
-	first, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop", Mode: spawn.ModeHeadless})
+	first, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
 	if err != nil {
 		t.Fatalf("StartMate: %v", err)
 	}
@@ -342,13 +333,12 @@ func TestAKilledHostReadsAsStoppedAndAStartResumesIt(t *testing.T) {
 		t.Fatalf("mate status = %+v, %v, want stale", status, err)
 	}
 
-	calls := len(rt.Calls)
 	again, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop", Resume: true})
 	if err != nil {
 		t.Fatalf("StartMate again: %v", err)
 	}
-	onlyShellPane(t, rt, calls)
-	if !again.StaleMeta || !again.Headless || !again.Resumed || again.SessionID != first.SessionID || again.PID == first.PID {
+	noHerdr(t, rt, 0)
+	if !again.StaleMeta || !again.Resumed || again.SessionID != first.SessionID || again.PID == first.PID {
 		t.Fatalf("restart = %+v, want the dead host's session %s resumed in a new host", again, first.SessionID)
 	}
 	if got := snapshot(); got != query.MateRunning {
@@ -362,7 +352,7 @@ func TestAKilledHostReadsAsStoppedAndAStartResumesIt(t *testing.T) {
 
 // A host that exits before it answers fails the start with the end of its
 // log, and leaves no meta.
-func TestStartMateHeadlessReportsAHostThatExitedAtOnce(t *testing.T) {
+func TestStartMateReportsAHostThatExitedAtOnce(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv(claude.ClaudeConfigDirEnv, "")
 	w := shortWorkspace(t, "shop")
@@ -375,7 +365,7 @@ func TestStartMateHeadlessReportsAHostThatExitedAtOnce(t *testing.T) {
 		close(exited)
 		return 4321, exited, nil
 	}}
-	_, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop", Mode: spawn.ModeHeadless})
+	_, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
 	if err == nil || !strings.Contains(err.Error(), "exited before it answered") || !strings.Contains(err.Error(), "the launch is missing") {
 		t.Fatalf("err = %v, want the host's exit and its log", err)
 	}
@@ -384,10 +374,11 @@ func TestStartMateHeadlessReportsAHostThatExitedAtOnce(t *testing.T) {
 	}
 }
 
-// A headless Mate an older binary runs in its Herdr pane (CON-225) is
-// stopped through Herdr, its pane closed, and the next start brings it
-// back as a host of its own on the same session.
-func TestRestartMovesAPaneHostOutOfHerdrAndKeepsItsSession(t *testing.T) {
+// A host that an older mate started in a Herdr pane is reached over its
+// socket like any other, though its meta names the pane and no pid: a start
+// over it is refused, its stop is its own clean exit, and the next start
+// resumes the same session.
+func TestAHostInAPaneIsStoppedOverItsSocketAndItsSessionKept(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv(claude.ClaudeConfigDirEnv, "")
 	w := shortWorkspace(t, "shop")
@@ -395,70 +386,48 @@ func TestRestartMovesAPaneHostOutOfHerdrAndKeepsItsSession(t *testing.T) {
 	deps := fakeDeps(t, rt)
 	const old = "99999999-2222-3333-4444-555555555555"
 	ctx := context.Background()
-	spec, err := spawn.SessionSpec(deps, w)
-	if err != nil {
-		t.Fatal(err)
-	}
-	session, err := rt.EnsureSession(ctx, spec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tab := runtime.TabHandle{Session: session, WorkspaceID: "w1", TabID: "w1:t1", PaneID: "w1:p1", Label: spawn.MateTabLabel}
-	handle := runtime.AgentHandle{Session: session, Name: "mate-shop", RawID: "shop", Kind: claude.KindClaude, Tab: tab}
-	rt.SeedAgent(handle, runtime.AgentIdle)
 	if err := w.WriteMateMeta("shop", map[string]string{
-		spawn.MetaHarness: "claude", spawn.MetaMode: spawn.ModeHeadless, spawn.MetaAgent: "mate-shop", spawn.MetaSession: session.Name,
-		spawn.MetaPane: tab.PaneID, spawn.MetaTab: tab.TabID, spawn.MetaWorkspace: tab.WorkspaceID, spawn.MetaSessionID: old,
+		spawn.MetaHarness: "claude", spawn.MetaMode: spawn.ModeHeadless, spawn.MetaAgent: "mate-shop", spawn.MetaSession: w.Session(),
+		spawn.MetaPane: "w1:p1", spawn.MetaTab: "w1:t1", spawn.MetaWorkspace: "w1", spawn.MetaSessionID: old,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := matehost.WriteLaunch(w.MateDir("shop"), matehost.Launch{Project: "shop", Agent: "mate-shop", Harness: "claude", Program: "claude", Dir: w.MateDir("shop"), SessionID: old}); err != nil {
 		t.Fatal(err)
 	}
-	// The old host: in its pane, no host lock of this binary's making,
-	// and Herdr drops its agent once it exits.
-	l, _ := matehost.ReadLaunch(w.MateDir("shop"))
-	oldHost := matehost.New(&matehost.Runner{Launch: l, Turns: claude.Claude{}}, matehost.Options{})
-	serveCtx, endOld := context.WithCancel(ctx)
-	served := make(chan struct{})
-	go func() {
-		defer close(served)
-		_ = oldHost.Serve(serveCtx, matehost.SocketPath(w.MateDir("shop")), func() {
-			endOld()
-			_ = rt.StopAgent(context.Background(), handle, runtime.StopForce)
-		})
-	}()
-	t.Cleanup(func() { endOld(); <-served })
 	play := playHost(t, w, &deps, "shop")
+	if _, _, err := play.start(spawn.HostSpec{Dir: w.MateDir("shop")}); err != nil {
+		t.Fatal(err)
+	}
 	waitPing(t, w.MateDir("shop"))
-	if live := spawn.HostLiveness(ctx, w); len(live) != 0 {
-		t.Fatalf("host liveness = %v, want the pane host left to Herdr", live)
+	if live := spawn.HostLiveness(ctx, w); !live["shop"] {
+		t.Fatalf("host liveness = %v, want shop answering", live)
+	}
+	if status, err := spawn.MateStatus(ctx, w, deps, "shop"); err != nil || status.State != spawn.StateRunning {
+		t.Fatalf("status = %+v, %v", status, err)
+	}
+	if _, err := spawn.StartMate(ctx, w, deps, spawn.StartRequest{Project: "shop", Resume: true}); err == nil || !strings.Contains(err.Error(), spawn.ErrMateRunning.Error()) {
+		t.Fatalf("start over it = %v, want ErrMateRunning", err)
 	}
 
 	stop, err := spawn.StopMate(ctx, w, deps, "shop")
 	if err != nil {
 		t.Fatalf("StopMate: %v", err)
 	}
-	if !stop.Confirmed || !stop.TabClosed || stop.Forced != "" {
-		t.Fatalf("stop = %+v, want the pane host's clean exit and its tab closed", stop)
+	if !stop.Confirmed || stop.AlreadyGone || stop.Forced != "" || len(play.signals) != 0 {
+		t.Fatalf("stop = %+v, signals %q; want the host's clean exit", stop, play.signals)
 	}
-	if !slices.Contains(rt.Calls, "RemoveTab") {
-		t.Fatalf("calls = %q, want the old pane closed", rt.Calls)
-	}
-	<-served
-	calls := len(rt.Calls)
 	res, err := spawn.StartMate(ctx, w, deps, spawn.StartRequest{Project: "shop", Resume: true})
 	if err != nil {
 		t.Fatalf("StartMate: %v", err)
 	}
-	onlyShellPane(t, rt, calls)
-	if !res.Headless || !res.Resumed || res.ResumedFrom != old || res.SessionID != old || res.Pane != "" || len(play.starts) != 1 {
-		t.Fatalf("start = %+v, want session %s resumed by a host outside Herdr", res, old)
+	if !res.Resumed || res.ResumedFrom != old || res.SessionID != old || res.ModeNote != "" || len(play.starts) != 2 {
+		t.Fatalf("start = %+v, want session %s resumed in a new host", res, old)
 	}
-	meta, _ := w.ReadMateMeta("shop")
-	if !store.MateHostDetached(meta) || meta[spawn.MetaSessionID] != old {
+	if meta := readMeta(t, w, "shop"); !store.MateHosted(meta) || meta[spawn.MetaPane] != "" || meta[spawn.MetaSessionID] != old {
 		t.Fatalf("meta = %v", meta)
 	}
+	noHerdr(t, rt, 0)
 }
 
 func waitPing(t *testing.T, mateDir string) {
@@ -472,7 +441,8 @@ func waitPing(t *testing.T, mateDir string) {
 	}
 }
 
-func TestStartMateKeepsTheModeOfTheLastRun(t *testing.T) {
+// A stop keeps the session, and the next start resumes it.
+func TestStartMateResumesTheSessionAStopKept(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv(claude.ClaudeConfigDirEnv, "")
 	w := shortWorkspace(t, "shop")
@@ -486,7 +456,7 @@ func TestStartMateKeepsTheModeOfTheLastRun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartMate: %v", err)
 	}
-	if !res.Headless || !res.Resumed || res.SessionID != "99999999-2222-3333-4444-555555555555" {
+	if !res.Resumed || res.ModeNote != "" || res.SessionID != "99999999-2222-3333-4444-555555555555" {
 		t.Fatalf("result = %+v, want a headless resume", res)
 	}
 	l, _ := matehost.ReadLaunch(w.MateDir("shop"))
@@ -508,67 +478,6 @@ func setMateMode(t *testing.T, w *store.Workspace, project, mode string) {
 	}
 }
 
-// project.yaml's `mate.mode: pane` wins over the headless mode the last
-// run recorded (CON-220): a Mate that once ran headless comes back in its
-// pane at the next start that names no mode.
-func TestStartMateProjectConfigBeatsTheModeOfTheLastRun(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv(claude.ClaudeConfigDirEnv, "")
-	w := shortWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
-	deps.DefaultMode = spawn.ModeHeadless
-	play := playHost(t, w, &deps, "shop")
-	if err := w.WriteMateMeta("shop", map[string]string{spawn.MetaHarness: "claude", spawn.MetaMode: spawn.ModeHeadless}); err != nil {
-		t.Fatal(err)
-	}
-	setMateMode(t, w, "shop", spawn.ModePane)
-
-	res, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop", Resume: true})
-	if err != nil {
-		t.Fatalf("StartMate: %v", err)
-	}
-	if res.Headless || res.ModeNote != "" || len(play.starts) != 0 || !slices.Contains(rt.Calls, "StartAgent") {
-		t.Fatalf("result = %+v, host starts %+v; want the harness's TUI in its pane", res, play.starts)
-	}
-	meta, _ := w.ReadMateMeta("shop")
-	if meta[spawn.MetaMode] == spawn.ModeHeadless || w.MateHeadless("shop") {
-		t.Fatalf("meta = %v, want the pane mode recorded", meta)
-	}
-}
-
-// A start from a UI that cannot show a pane runs headless over
-// project.yaml's `mate.mode: pane`, and its result says why (CON-220).
-func TestStartMateHeadlessOnlyOverConfigPaneSaysSo(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv(claude.ClaudeConfigDirEnv, "")
-	w := shortWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
-	playHost(t, w, &deps, "shop")
-	setMateMode(t, w, "shop", spawn.ModePane)
-
-	res, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop", HeadlessOnly: true})
-	if err != nil {
-		t.Fatalf("StartMate: %v", err)
-	}
-	if !res.Headless || !w.MateHeadless("shop") {
-		t.Fatalf("result = %+v, want a headless Mate", res)
-	}
-	if !strings.Contains(res.ModeNote, "mate.mode is pane") || !strings.Contains(res.ModeNote, "running headless") {
-		t.Fatalf("mode note = %q, want it to say project.yaml's pane was overridden", res.ModeNote)
-	}
-}
-
-func TestStartMateHeadlessRefusesOtherHarnesses(t *testing.T) {
-	w := shortWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	_, err := spawn.StartMate(context.Background(), w, fakeDeps(t, rt), spawn.StartRequest{Project: "shop", Harness: "codex", Mode: spawn.ModeHeadless})
-	if err == nil || !strings.Contains(err.Error(), "cannot run a headless Mate") {
-		t.Fatalf("err = %v", err)
-	}
-}
-
 func TestReloadMateKeepsTheHostAndStartsAFreshSession(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv(claude.ClaudeConfigDirEnv, "")
@@ -584,12 +493,11 @@ func TestReloadMateKeepsTheHostAndStartsAFreshSession(t *testing.T) {
 			}
 		})
 	})
-	start, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop", Mode: spawn.ModeHeadless})
+	start, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
 	if err != nil {
 		t.Fatalf("StartMate: %v", err)
 	}
 	before, _ := w.ReadMateMeta("shop")
-	calls := len(rt.Calls)
 
 	res, err := spawn.ReloadMate(context.Background(), w, deps, "shop")
 	if err != nil {
@@ -602,7 +510,7 @@ func TestReloadMateKeepsTheHostAndStartsAFreshSession(t *testing.T) {
 	if len(play.starts) != 1 {
 		t.Fatalf("host starts = %+v, want the host started once", play.starts)
 	}
-	noHerdr(t, rt, calls)
+	noHerdr(t, rt, 0)
 	meta, _ := w.ReadMateMeta("shop")
 	for _, key := range []string{spawn.MetaAgent, spawn.MetaPID, spawn.MetaSocket, spawn.MetaPane, spawn.MetaSession, spawn.MetaMode} {
 		if meta[key] != before[key] {
@@ -657,7 +565,7 @@ func TestAStopCutShortSendsSIGTERMFirst(t *testing.T) {
 	deps := fakeDeps(t, runtime.NewFake())
 	play := playHost(t, w, &deps, "shop")
 	play.stays = true
-	res, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop", Mode: spawn.ModeHeadless})
+	res, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
 	if err != nil {
 		t.Fatalf("StartMate: %v", err)
 	}
@@ -674,7 +582,7 @@ func TestAStopCutShortSendsSIGTERMFirst(t *testing.T) {
 
 // A start whose own host is not the one answering on the socket fails
 // rather than record the wrong pid.
-func TestStartMateHeadlessWantsItsOwnHostToAnswer(t *testing.T) {
+func TestStartMateWantsItsOwnHostToAnswer(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv(claude.ClaudeConfigDirEnv, "")
 	w := shortWorkspace(t, "shop")
@@ -702,7 +610,7 @@ func TestStartMateHeadlessWantsItsOwnHostToAnswer(t *testing.T) {
 			return nil
 		}
 	}
-	_, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop", Mode: spawn.ModeHeadless})
+	_, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
 	if err == nil || !strings.Contains(err.Error(), "did not answer") {
 		t.Fatalf("err = %v, want the start refused", err)
 	}

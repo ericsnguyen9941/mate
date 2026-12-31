@@ -49,12 +49,12 @@ type BoxEntry struct {
 	// Kind selects how the other fields are read.
 	Kind BoxEntryKind
 	// Source is who produced the line ("crew", "user", "mate", "app",
-	// "observer"), and Target is the pane a message went to ("mate",
+	// "observer"), and Target is who a message went to ("mate",
 	// "crew:<id>"). Both are empty only when the merge produced neither.
 	Source string
 	Target string
 	// Crew is the crew this entry belongs to, empty for a message addressed
-	// to the Mate's own pane.
+	// to the Mate itself.
 	Crew string
 	// Verb is the status state ("needs-decision", "done", ...) for a status
 	// entry, the incident kind ("stale", "wedged", ...) for an incident, and
@@ -444,7 +444,7 @@ func (e BoxEntry) BudgetHalf() bool {
 }
 
 // BoxResolveLine and BoxIncidentResolveLine are the two lines `[resolve]`
-// sends into the Mate's pane. They are spelled once, here, so the console,
+// sends to the Mate. They are spelled once, here, so the console,
 // the action that sends them, the manual the Mate reads (assets/mate,
 // section 10) and any test asserting on `sent.log` all agree.
 //

@@ -349,12 +349,6 @@ func TestEngineWithNoConsoleRearmsAndDigests(t *testing.T) {
 	if _, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"}); err != nil {
 		t.Fatalf("StartMate: %v", err)
 	}
-	rt := deps.Runtime.(*runtime.Fake)
-	handle, _, err := spawn.MateHandle(context.Background(), w, deps, "shop")
-	if err != nil {
-		t.Fatalf("MateHandle: %v", err)
-	}
-	rt.SetReadOutput(handle, claudeEmptyScreen)
 	if err := w.SetMode("shop", false); err != nil {
 		t.Fatal(err)
 	}
@@ -370,11 +364,11 @@ func TestEngineWithNoConsoleRearmsAndDigests(t *testing.T) {
 	deps.Sleep = nil
 	digested := make(chan struct{})
 	var once sync.Once
-	rt.OnSendText = func(_ runtime.AgentHandle, text string) {
+	playedMate(deps).OnDeliver(func(text string) {
 		if strings.HasPrefix(text, send.Marker+"digest: 1 item(s)") {
 			once.Do(func() { close(digested) })
 		}
-	}
+	})
 
 	opts, err := engineOptions(w, deps, func() bool { return false })
 	if err != nil {
@@ -393,7 +387,7 @@ func TestEngineWithNoConsoleRearmsAndDigests(t *testing.T) {
 	select {
 	case <-digested:
 	case <-time.After(10 * time.Second):
-		t.Fatal("no digest typed into the Mate")
+		t.Fatal("no digest delivered to the Mate")
 	}
 	if !w.Auto("shop") {
 		t.Error("the Manual project the captain left was not turned back to Auto")

@@ -1564,7 +1564,7 @@
       }, [])));
     }
     if (list.some(function (x) { return x.mcp; })) {
-      nodes.push(el("p", { class: "loading-note", text: "Login and tool status: check /mcp in the Mate's Claude pane" }));
+      nodes.push(el("p", { class: "loading-note", text: "Login and tool status: check /mcp in the Mate's TUI" }));
     }
     return el("section", { class: "ds", "aria-label": "Apps" }, nodes);
   }
@@ -1972,7 +1972,7 @@
     var nodes = [];
     if (x.loading) nodes.push(el("p", { class: "loading-note", text: "loading…" }));
     else if (x.error) nodes.push(el("p", { class: "err-note", text: "The chat could not be read: " + (x.error.reason || x.error.message) }));
-    else if (!x.list.length) nodes.push(el("p", { class: "chat-note", text: x.headless ? "No messages yet." : "This Mate is not headless: its chat is in its own pane." }));
+    else if (!x.list.length) nodes.push(el("p", { class: "chat-note", text: x.headless ? "No messages yet." : "This Mate is not running." }));
     else {
       var list = x.list.slice(-TURNS_SHOWN);
       list.forEach(function (it, i) {
@@ -2896,7 +2896,7 @@
     if (!all.length) {
       nodes.push(el("p", { class: "cab-empty", text: logged
         ? "No Mate has sent you news yet."
-        : "No Mate has opened a news log. News comes from a headless Mate (mate news open)." }));
+        : "No Mate has opened a news log yet (mate news open)." }));
     } else {
       nodes.push(newsSection("Waiting on you", owedList, "Nothing is waiting on you."));
       if (working.length) nodes.push(newsSection("The Mate is on it", working));

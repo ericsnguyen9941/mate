@@ -28,16 +28,15 @@ import (
 // slows one read and never freezes the UIs.
 const livenessBound = 3 * time.Second
 
-// liveness asks Herdr which agents are up, and each headless Mate's host of
-// its own (CON-225) and each direct Crew's whether it is alive, for
-// query.LoadLive.
+// liveness asks Herdr which Crews' agents are up, and each Mate's host
+// (CON-225) and each direct Crew's whether it is alive, for query.LoadLive.
 // It never starts a server; a question that cannot be asked is left
 // unasked and the rows keep their recorded state. It was the console's
 // consoleLiveness.
 //
 // They are asked side by side, each within its own bound: a Herdr that is
-// slow to answer must not use up the hosts' time, or every headless Mate
-// would read as stopped.
+// slow to answer must not use up the hosts' time, or every Mate would read
+// as stopped.
 func liveness(ctx context.Context, ws *store.Workspace, deps spawn.Deps) query.Liveness {
 	hosts := make(chan map[string]bool, 1)
 	go func() {

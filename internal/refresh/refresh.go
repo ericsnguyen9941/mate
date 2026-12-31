@@ -6,7 +6,7 @@
 //
 // The caller hands in, through Deps, what it owns: where the request lives
 // and how the Mate's receipt is verified (`mate checkpoint`), and the outbox
-// sender over the live runtime.
+// sender.
 package refresh
 
 import (
@@ -201,7 +201,7 @@ func (a *attempt) ready(ctx context.Context) (bool, error) {
 	}
 	// Busy/pending is a deferral, not a failed stow: do not spend the retry
 	// cooldown before an LLM request was even possible. Stow rechecks this.
-	composer, err := mateComposer(ctx, a.ws, a.deps.Spawn, a.project)
+	composer, err := mateComposer(ctx, a.ws, a.project)
 	if err != nil {
 		return a.putOff(err)
 	}
@@ -338,15 +338,14 @@ func (a *attempt) captainSilent() error {
 }
 
 // swap archives the stowed session and starts the fresh one: in the Mate's
-// own pane when it can change session in place, else by a stop and a
-// fresh start.
+// own host when it can change session in place, else by a stop and a fresh
+// start.
 func (a *attempt) swap(ctx context.Context, current map[string]string) (bool, error) {
 	if err := a.ws.ArchiveMateSession(a.project, current); err != nil {
 		return false, err
 	}
-	// A headless Mate changes session in its own pane: stopping it closed
-	// the pane, and every attach to it - the console's stage among them -
-	// ended with "terminal ... not found" (CON-133).
+	// The host changes session in place: a stop would end every REPL
+	// connected to it, the console's stage among them (CON-133).
 	switch _, err := spawn.ReloadMate(ctx, a.ws, a.deps.Spawn, a.project); {
 	case err == nil:
 		// The host switched between turns, so no turn writes the old
@@ -366,24 +365,14 @@ func (a *attempt) swap(ctx context.Context, current map[string]string) (bool, er
 // restart stops the Mate and starts it fresh, for a Mate that cannot change
 // session in place.
 func (a *attempt) restart(ctx context.Context, current map[string]string) (bool, error) {
-	stopped, err := spawn.StopMate(ctx, a.ws, a.deps.Spawn, a.project)
-	if err != nil {
+	if _, err := spawn.StopMate(ctx, a.ws, a.deps.Spawn, a.project); err != nil {
 		return false, err
 	}
-	// Only a confirmed stop freezes the transcript. A Mate whose Herdr
-	// session was not reported running was cleared on inference alone, so
-	// its archive stays as written above, on the live transcript and not
-	// finalized: the timeline keeps its last message group pending rather
-	// than flushing a turn a writer may still extend.
-	if stopped.Confirmed {
-		if err := a.ws.FreezeMateSession(a.project, current); err != nil {
-			return false, fmt.Errorf("Mate stopped with checkpoint saved; archive failed: %w", err)
-		}
+	// The stop proved the host gone, so nothing writes the transcript now.
+	if err := a.ws.FreezeMateSession(a.project, current); err != nil {
+		return false, fmt.Errorf("Mate stopped with checkpoint saved; archive failed: %w", err)
 	}
-	// A refresh is the same Mate in a fresh session, not the captain's next
-	// start: it keeps the mode the Mate runs in, though project.yaml's
-	// `mate.mode` would choose another now (CON-220).
-	_, err = spawn.StartMate(ctx, a.ws, a.deps.Spawn, spawn.StartRequest{Project: a.project, Harness: harness.Kind(a.meta[spawn.MetaHarness]), Fresh: true, Mode: a.meta[spawn.MetaMode]})
+	_, err := spawn.StartMate(ctx, a.ws, a.deps.Spawn, spawn.StartRequest{Project: a.project, Harness: harness.Kind(a.meta[spawn.MetaHarness]), Fresh: true})
 	if err != nil {
 		return false, fmt.Errorf("checkpoint saved; fresh start failed: %w", err)
 	}

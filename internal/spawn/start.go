@@ -18,8 +18,7 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
-// ErrMateRunning is returned by StartMate when the recorded Mate is still
-// live in Herdr.
+// ErrMateRunning is returned by StartMate when the recorded Mate still runs.
 var ErrMateRunning = errors.New("mate is already running")
 
 func errUsage(msg string) error { return observability.NewError(observability.CodeUsage, msg) }
@@ -41,85 +40,48 @@ type StartRequest struct {
 	// Fresh forces a brand new harness session even when `mate.meta`
 	// carries one to resume: `mate mate-agent start --fresh`.
 	Fresh bool
-	// Mode is ModeHeadless or ModePane (`mate mate-agent start --mode`). Empty
-	// takes project.yaml's `mate.mode`, else the mode the last run
-	// recorded, else Deps.DefaultMode (headlessMode).
-	Mode string
-	// HeadlessOnly is the asking UI's word that it cannot show a pane
-	// Mate: a console in a terminal it cannot split (neither WezTerm nor
-	// Ghostty), or a dashboard page (CON-150, CON-205). A start with no
-	// Mode then runs headless when the harness can, whatever project.yaml
-	// or the last run chose, and in the pane without an error when it
-	// cannot. Mode still wins. Running headless over project.yaml's
-	// `mate.mode: pane` is said in StartResult.ModeNote. The CLI and the
-	// restarts mate makes on its own (context refresh, recovery) leave it
-	// false.
-	HeadlessOnly bool
-	// NoHerdrServer is a restart mate makes on its own (recovery, the
-	// core's watch over the hosts): a headless Mate's shell pane (CON-227)
-	// is then opened only in a Herdr session already running, so bringing
-	// a host back never starts a Herdr server.
-	NoHerdrServer bool
 }
 
-// StartResult is what a successful start recorded. Every field is also a
-// line of `mate/mate.meta`, except StaleMeta and TrustDialogAnswered, which
-// describe what this start had to deal with.
+// StartResult is what a successful start recorded. Every field but StaleMeta,
+// Adopted, MateDir, the notes and TUIScript is also a line of
+// `mate/mate.meta`.
 type StartResult struct {
-	Project     string
-	Harness     harness.Kind
-	Agent       string
-	Session     string
-	Workspace   string
-	Tab         string
-	Pane        string
-	SessionID   string
-	StartedAt   time.Time
-	MateDir     string
-	Status      runtime.AgentStatus
-	StaleMeta   bool
-	TrustDialog bool
-	// UpdateDialog is true when the startup settle skipped the harness's
-	// release-update prompt (Codex, measured 2026-09-18).
-	UpdateDialog bool
-	// HooksTrusted is true when the startup settle trusted the Codex Mate's
-	// own SessionStart hook in Codex's hook review (task 37).
-	HooksTrusted bool
+	Project string
+	Harness harness.Kind
+	Agent   string
+	// Session is the workspace's session name, which rides in the Mate's
+	// environment for the Crews it spawns.
+	Session   string
+	SessionID string
+	StartedAt time.Time
+	MateDir   string
+	StaleMeta bool
 	// Resumed is true when this start resumed the harness session recorded
 	// in `mate.meta` (task 10) instead of minting a fresh one.
 	Resumed bool
 	// ResumedFrom is the session id resumed from. Empty unless Resumed.
 	ResumedFrom string
 	// ResumeNote explains why a resume that was requested did not happen
-	// (harness mismatch, a Codex session with no rollout on disk, or a
-	// resumed launch that did not come up), so this start went fresh
-	// instead. Empty when nothing needed saying.
+	// (harness mismatch, or a session the harness no longer has), so this
+	// start went fresh instead. Empty when nothing needed saying.
 	ResumeNote string
 	// Adopted reports that nothing was launched: an interrupted start had
 	// left this Mate running without a mate.meta, and this start recorded it.
 	Adopted bool
-	// Headless is true when the Mate runs as a headless host (CON-78).
-	Headless bool
-	// PID is the headless host's pid when it runs as a process of its own
-	// (CON-225); 0 for a Mate in a pane, or a host that gave none.
+	// PID is the host's pid (CON-225); 0 for a host that gave none.
 	PID int
-	// ModeNote explains a mode the captain did not choose: a HeadlessOnly
-	// start ran headless although project.yaml's `mate.mode` is pane
-	// (CON-220). Empty when nothing needed saying.
+	// ModeNote says that project.yaml or the last run asked for a pane,
+	// which no Mate runs in any more. Empty when nothing needed saying.
 	ModeNote string
-	// ShellPane is the Herdr pane of a headless Mate's shell (CON-227),
-	// where `./tui` opens its session in the harness's TUI; ShellNote says
-	// why there is none. The Mate runs either way.
-	ShellPane string
-	ShellNote string
+	// TUIScript is the script that opens the Mate's session in the
+	// harness's own TUI from any terminal (CON-227); TUINote says why there
+	// is none. The Mate runs either way.
+	TUIScript string
+	TUINote   string
 }
 
-// Place is where the started Mate runs, for a one-line result: "in pane
-// <id>", or for a headless host of its own "headless, host pid <n>".
+// Place is where the started Mate runs, for a one-line result.
 func (r StartResult) Place() string {
-	if r.Pane != "" {
-		return "in pane " + r.Pane
-	}
 	if r.PID > 0 {
 		return fmt.Sprintf("headless, host pid %d", r.PID)
 	}
@@ -127,24 +89,16 @@ func (r StartResult) Place() string {
 }
 
 // StartMate starts the Mate of one project: it refreshes the Mate's
-// directory, creates the Herdr workspace and tab, launches the harness,
-// settles its startup screen, and records `mate.meta`. A headless Mate
-// instead gets its host started as a process of its own, outside Herdr
-// (startHost, CON-225).
+// directory, starts the Mate's host as a process of its own (startHost,
+// CON-225), and records `mate.meta`. The host then runs the harness once per
+// message (internal/matehost).
 //
-// A failure after the tab exists is compensated: the agent is stopped, the
-// tab is closed, and no `mate.meta` is left behind. The only state a
-// successful start depends on is what Herdr, or the host's socket,
-// reports, never the previous meta.
+// A failure after the host was started ends it and leaves no `mate.meta`. The
+// only state a successful start depends on is what the host's socket reports,
+// never the previous meta.
 func StartMate(ctx context.Context, w *store.Workspace, deps Deps, req StartRequest) (StartResult, error) {
 	if w == nil {
 		return StartResult{}, errUsage("spawn: a workspace is required")
-	}
-	if deps.Runtime == nil {
-		return StartResult{}, errUsage("spawn: a runtime adapter is required")
-	}
-	if deps.Names == nil {
-		deps.Names = runtime.NewMemoryNameRegistry()
 	}
 	project := req.Project
 	if err := store.ValidateProjectName(project); err != nil {
@@ -175,41 +129,38 @@ func StartMate(ctx context.Context, w *store.Workspace, deps Deps, req StartRequ
 			"the %s harness cannot run a Mate: it declares no verified Hooks capability (%s); it can still run a Crew",
 			kind, capReason(hooks.Status, hooks.Reason)))
 	}
-	if _, ok := profile.(harness.HeadlessTurns); deps.MateNeedsHeadless && !ok {
+	if _, ok := profile.(harness.HeadlessTurns); !ok {
 		return StartResult{}, observability.NewError(observability.CodeUsage, fmt.Sprintf(
 			"the %s harness cannot run a Mate: a Mate runs only on a harness with headless turns; it can still run a Crew", kind))
 	}
 
-	// 1. The recorded Mate, re-checked against Herdr. The meta alone is
-	// never trusted: a stale one is reported and overwritten.
-	staleMeta, err := refuseIfLive(ctx, w, deps, project)
+	// 1. The recorded Mate, re-checked. The meta alone is never trusted: a
+	// stale one is reported and overwritten.
+	priorMeta, err := w.ReadMateMeta(project)
+	if err != nil {
+		return StartResult{}, err
+	}
+	modeNote, err := paneModeNote(cfg.Mate, priorMeta)
+	if err != nil {
+		return StartResult{}, err
+	}
+	staleMeta, err := refuseIfLive(ctx, w, deps, project, priorMeta, req.Fresh)
 	if err != nil {
 		return StartResult{}, err
 	}
 
 	// 1b. Task 10: whether this start can resume the harness session
-	// `mate.meta` still carries from before the last stop. Read before
-	// prepareMateDir/startInTab touch anything.
-	priorMeta, err := w.ReadMateMeta(project)
-	if err != nil {
-		return StartResult{}, err
-	}
+	// `mate.meta` still carries from before the last stop.
 	if staleMeta && strings.TrimSpace(priorMeta[MetaSessionID]) == "" {
 		// A Mate that died without `mate mate-agent stop` never had a session named
-		// after launch recorded (StopMate is where Herdr is asked); what the
-		// harness wrote on disk can still say which one it was.
+		// after launch recorded; what the harness wrote on disk can still
+		// say which one it was.
 		prior, _ := deps.Harnesses.Parse(priorMeta[MetaHarness])
 		if id := sessionAtStop(deps, prior, w.MateDir(project), priorMeta, ""); id != "" {
 			priorMeta[MetaSessionID] = id
 		}
 	}
-	decision := decideResume(priorMeta, kind, req)
-	decision = checkResume(profile, decision)
-	_, canHeadless := profile.(harness.HeadlessTurns)
-	headless, modeNote, err := headlessMode(req, priorMeta, cfg.Mate, deps.DefaultMode, canHeadless)
-	if err != nil {
-		return StartResult{}, err
-	}
+	decision := checkResume(profile, decideResume(priorMeta, kind, req))
 
 	// 2. The Mate's directory: the manual, rendered again on every start,
 	// the skills of its plugins, and the files the harness launches with.
@@ -218,7 +169,7 @@ func StartMate(ctx context.Context, w *store.Workspace, deps Deps, req StartRequ
 		return StartResult{}, err
 	}
 	mateDir := w.MateDir(project)
-	if err := prepareMateDir(w, deps, project, cfg, profile, mateDir, plugins.skills, headless); err != nil {
+	if err := prepareMateDir(w, deps, project, cfg, profile, mateDir, plugins.skills); err != nil {
 		return StartResult{}, err
 	}
 	prep, err := prepareMateLaunch(ctx, w, deps, profile, mateDir, decision, plugins.servers)
@@ -226,109 +177,28 @@ func StartMate(ctx context.Context, w *store.Workspace, deps Deps, req StartRequ
 		return StartResult{}, err
 	}
 
-	sessionSpec, err := deps.sessionSpec(w)
-	if err != nil {
-		return StartResult{}, err
-	}
-	if headless {
-		// 3. A headless Mate's host is a process of its own (CON-225):
-		// Herdr is not asked, nothing is opened in it. The session's name
-		// still rides in the Mate's environment, for the Crews it spawns.
-		session := runtime.SessionHandle{Name: sessionSpec.Name, ConfigHome: sessionSpec.ConfigHome}
-		// 3b. A start interrupted after the host came up (the console quit
-		// mid-start) leaves it running with no mate.meta: it is adopted,
-		// not started a second time, which its host lock would refuse.
-		if strings.TrimSpace(priorMeta[MetaAgent]) == "" {
-			adopted, ok, err := adoptInterruptedHost(ctx, w, deps, project, kind, mateDir, session)
-			if err != nil || ok {
-				adopted.StaleMeta, adopted.ModeNote = staleMeta, modeNote
-				if err == nil {
-					withMateShell(ctx, w, deps, sessionSpec, req, mateDir, &adopted)
-				}
-				return adopted, err
-			}
-		}
-		result, err := startHost(ctx, w, deps, project, profile, mateDir, decision, prep, plugins.servers, session)
-		if err != nil {
-			return StartResult{}, err
-		}
-		result.StaleMeta, result.ModeNote = staleMeta, modeNote
-		withMateShell(ctx, w, deps, sessionSpec, req, mateDir, &result)
-		return result, nil
-	}
-
-	// 3. Herdr: the workspace session, a workspace labelled with the
-	// project, and the Mate tab. All three are cwd = the Mate directory.
-	session, err := deps.Runtime.EnsureSession(ctx, sessionSpec)
-	if err != nil {
-		return StartResult{}, err
-	}
-
-	// 3b. A start that was interrupted after Herdr launched the agent (the
-	// Console quit mid-start, the process was killed) leaves the Mate
-	// running with no mate.meta. It is this project's Mate, so it is
-	// adopted rather than launched a second time - which Herdr would refuse
-	// by name - or stopped, which would throw its conversation away.
+	// 3. A start interrupted after the host came up (the console quit
+	// mid-start) leaves it running with no mate.meta: it is adopted, not
+	// started a second time, which its host lock would refuse.
+	var result StartResult
+	adopted := false
 	if strings.TrimSpace(priorMeta[MetaAgent]) == "" {
-		adopted, ok, err := adoptInterruptedStart(ctx, w, deps, project, kind, mateDir, session)
-		if err != nil || ok {
-			adopted.StaleMeta = staleMeta
-			return adopted, err
-		}
-	}
-
-	tab, err := openMateTab(ctx, deps, session, project, mateDir)
-	if err != nil {
-		return StartResult{}, err
-	}
-
-	// From here on every failure must undo the tab and leave no meta.
-	result, err := startInTab(ctx, w, deps, project, profile, mateDir, decision, prep, plugins.servers, session, tab)
-	if err != nil {
-		compensate(ctx, deps, w, project, session, tab)
-		if !decision.Resume || ctx.Err() != nil {
-			return StartResult{}, err
-		}
-		// A resume that did not come up is not a reason to leave the
-		// project without a Mate: the conversation is a convenience, the
-		// files are the memory (docs/mvp.md M8). One fresh attempt, in a
-		// tab of its own, and the result says why it went fresh.
-		fresh := resumeDecision{Note: fmt.Sprintf(
-			"resuming the %s session %s failed (%v); started a fresh session instead",
-			kind, decision.SessionID, oneLineErr(err))}
-		if prep, err = prepareMateLaunch(ctx, w, deps, profile, mateDir, fresh, plugins.servers); err != nil {
-			return StartResult{}, err
-		}
-		tab, err = openMateTab(ctx, deps, session, project, mateDir)
-		if err != nil {
-			return StartResult{}, err
-		}
-		result, err = startInTab(ctx, w, deps, project, profile, mateDir, fresh, prep, plugins.servers, session, tab)
-		if err != nil {
-			compensate(ctx, deps, w, project, session, tab)
+		if result, adopted, err = adoptInterruptedHost(ctx, w, deps, project, kind, mateDir); err != nil {
 			return StartResult{}, err
 		}
 	}
-	result.StaleMeta = staleMeta
+	if !adopted {
+		if result, err = startHost(ctx, w, deps, project, profile, mateDir, decision, prep, plugins.servers); err != nil {
+			return StartResult{}, err
+		}
+	}
+	result.StaleMeta, result.ModeNote = staleMeta, modeNote
+	result.TUIScript, result.TUINote = writeTUIScript(w, deps, project, mateDir)
 	return result, nil
 }
 
-// openMateTab adopts or creates the project's Herdr workspace and opens the
-// Mate tab in it, cwd = the Mate directory.
-func openMateTab(ctx context.Context, deps Deps, session runtime.SessionHandle, project, mateDir string) (runtime.TabHandle, error) {
-	wsHandle, err := ensureProjectWorkspace(ctx, deps, session, project, mateDir)
-	if err != nil {
-		return runtime.TabHandle{}, err
-	}
-	return deps.Runtime.CreateAgentTab(ctx, runtime.TabSpec{
-		Workspace: wsHandle,
-		Label:     MateTabLabel,
-		Cwd:       mateDir,
-	})
-}
-
-// oneLineErr flattens an error for a one-line note: startup refusals carry
-// the pane's screen tail on the lines after the message.
+// oneLineErr flattens an error for a one-line note: a refusal can carry a
+// screen's or a log's tail on the lines after the message.
 func oneLineErr(err error) string {
 	msg, _, _ := strings.Cut(err.Error(), "\n")
 	return strings.TrimSpace(msg)
@@ -357,9 +227,9 @@ func checkResume(profile harness.Profile, decision resumeDecision) resumeDecisio
 	return decision
 }
 
-// resumeDecision is what task 10's resume logic concluded before a single
-// Herdr call is made: whether this start resumes a recorded session, and if
-// not, why not (so the caller can say so instead of silently going fresh).
+// resumeDecision is what task 10's resume logic concluded before anything is
+// started: whether this start resumes a recorded session, and if not, why not
+// (so the caller can say so instead of silently going fresh).
 type resumeDecision struct {
 	Resume    bool
 	SessionID string
@@ -389,162 +259,24 @@ func decideResume(meta map[string]string, kind harness.Kind, req StartRequest) r
 	return resumeDecision{Resume: true, SessionID: priorID}
 }
 
-// startInTab is everything a failure has to compensate for: the launch spec,
-// the agent, its startup screen, the readiness wait and the meta. The
-// session id is the one the launch was prepared with: the resumed one, a
-// fresh one for a harness that names its session at launch, or none for a
-// harness whose id exists only once the first prompt opens its session,
-// which StopMate records (task 35).
-func startInTab(ctx context.Context, w *store.Workspace, deps Deps, project string, profile harness.Profile, mateDir string, decision resumeDecision, prep harness.Prepared, servers []harness.MCPServer, session runtime.SessionHandle, tab runtime.TabHandle) (StartResult, error) {
-	env, err := mateEnv(deps.Harnesses, project, session)
-	if err != nil {
-		return StartResult{}, err
-	}
-	cfg, err := w.LoadProject(project)
-	if err != nil {
-		return StartResult{}, err
-	}
-	launch, err := buildLaunchSpec(ctx, profile, project, mateDir, decision, prep, servers, env, deps.Harnesses.EnvKeys(), cfg.Mate)
-	if err != nil {
-		return StartResult{}, err
-	}
-	reservation, err := runtime.AllocateAgentName(deps.Names, session.Name, AgentNamePrefix, project, runtime.FailOnCollision)
-	if err != nil {
-		return StartResult{}, err
-	}
-	spec, err := runtime.NewAgentStartSpec(tab, reservation, launch, deps.startTimeout())
-	if err != nil {
-		return StartResult{}, err
-	}
-	launchedAt := deps.now()
-	handle, err := deps.Runtime.StartAgent(ctx, spec)
-	if err != nil {
-		return StartResult{}, err
-	}
-	return settleAndRecord(ctx, w, deps, project, profile.Kind(), mateDir, decision, session, tab, handle, prep.SessionID, launchedAt, launch)
-}
-
-// settleAndRecord takes a launched Mate agent the rest of the way: the
-// startup dialogs, readiness, and the mate.meta that makes it this
-// project's Mate. A fresh launch and an adopted interrupted one share it.
-func settleAndRecord(ctx context.Context, w *store.Workspace, deps Deps, project string, kind harness.Kind, mateDir string, decision resumeDecision, session runtime.SessionHandle, tab runtime.TabHandle, handle runtime.AgentHandle, sessionID string, launchedAt time.Time, launches ...harness.LaunchSpec) (StartResult, error) {
-	resume, resumeNote := decision.Resume, decision.Note
-	profile, err := deps.Harnesses.Lookup(kind)
-	if err != nil {
-		return StartResult{}, err
-	}
-	trusted, err := ownHooks(deps, profile, mateDir)
-	if err != nil {
-		return StartResult{}, err
-	}
-	settled, err := settleStartupPrompt(ctx, deps.Runtime, handle, profile, deps.observer(), deps.startupPromptTimeout(), deps.sleep(), trusted...)
-	if err != nil {
-		return StartResult{}, err
-	}
-	observed, err := deps.Runtime.WaitAgent(ctx, handle, runtime.DefaultWait(deps.readinessTimeout()))
-	if err != nil {
-		return StartResult{}, err
-	}
-	if readiness := runtime.ClassifyObservation(observed); readiness.Kind == runtime.ReadinessFailed {
-		return StartResult{}, readiness.Err
-	}
-
-	startedAt := deps.now()
-	meta := map[string]string{
-		MetaHarness:   string(kind),
-		MetaAgent:     handle.Name,
-		MetaPane:      tab.PaneID,
-		MetaTab:       tab.TabID,
-		MetaWorkspace: tab.WorkspaceID,
-		MetaSession:   session.Name,
-		MetaSessionID: sessionID,
-		MetaStartedAt: startedAt.Format(time.RFC3339),
-		// Recorded so the next start without --mode keeps the pane rather
-		// than taking the headless default, unless project.yaml's
-		// `mate.mode` names one.
-		MetaMode: ModePane,
-		// See MetaLaunchedAt: a Codex Mate's rollout is adopted from it.
-		MetaLaunchedAt: launchedAt.Format(time.RFC3339),
-	}
-	if len(launches) > 0 {
-		if launches[0].Model() != "" {
-			meta[MetaModel] = launches[0].Model()
-		}
-		if launches[0].Effort() != "" {
-			meta[MetaEffort] = string(launches[0].Effort())
-		}
-	}
-	var resumedFrom string
-	if resume {
-		resumedFrom = decision.SessionID
-		meta[MetaResumed] = "true"
-		meta[MetaResumedFrom] = resumedFrom
-	}
-	if err := w.WriteMateMeta(project, meta); err != nil {
-		return StartResult{}, err
-	}
-	return StartResult{
-		Project:      project,
-		Harness:      kind,
-		Agent:        handle.Name,
-		Session:      session.Name,
-		Workspace:    tab.WorkspaceID,
-		Tab:          tab.TabID,
-		Pane:         tab.PaneID,
-		SessionID:    sessionID,
-		StartedAt:    startedAt,
-		MateDir:      mateDir,
-		Status:       observed.Status,
-		TrustDialog:  settled.TrustDialogAnswered,
-		UpdateDialog: settled.UpdateDialogAnswered,
-		HooksTrusted: settled.HooksTrusted,
-		Resumed:      resume,
-		ResumedFrom:  resumedFrom,
-		ResumeNote:   resumeNote,
-	}, nil
-}
-
-// refuseIfLive re-asks Herdr about the agent name in `mate.meta`. It returns
-// true when the meta named an agent Herdr does not have - a stale record the
-// caller may overwrite - and an error when the Mate really is running.
-func refuseIfLive(ctx context.Context, w *store.Workspace, deps Deps, project string) (stale bool, err error) {
-	meta, err := w.ReadMateMeta(project)
-	if err != nil {
-		return false, err
-	}
-	name := meta[MetaAgent]
-	if name == "" {
-		return false, nil
-	}
-	if store.MateHostDetached(meta) {
+// refuseIfLive asks whether the Mate that meta records still runs. It returns
+// true when that Mate is gone - a stale record the caller may overwrite - and
+// an error when it is not, or when nobody can tell. fresh is a start that
+// resumes no session.
+func refuseIfLive(ctx context.Context, w *store.Workspace, deps Deps, project string, meta map[string]string, fresh bool) (stale bool, err error) {
+	switch {
+	case store.MateHosted(meta):
 		return refuseIfHostLive(ctx, w, project, meta)
+	case store.MateInPane(meta):
+		return refuseIfPaneLive(ctx, w, deps, project, fresh)
 	}
-	spec, err := deps.sessionSpec(w)
-	if err != nil {
-		return false, err
-	}
-	session, running, err := deps.Runtime.LookupSession(ctx, spec)
-	if err != nil {
-		return false, err
-	}
-	if !running {
-		return true, nil
-	}
-	if _, err := deps.Runtime.InspectAgent(ctx, runtime.AgentHandle{Session: session, Name: name}); err != nil {
-		if runtime.IsAgentNotFound(err) {
-			return true, nil
-		}
-		return false, err
-	}
-	return false, observability.NewError(observability.CodeAlreadyExists,
-		fmt.Sprintf("%v: project %s is served by agent %q in session %s; stop it first", ErrMateRunning, project, name, session.Name)).
-		WithDetails(map[string]any{"agent_name": name, "herdr_session": session.Name})
+	return false, nil
 }
 
-// refuseIfHostLive is refuseIfLive for a headless Mate whose host runs as
-// a process of its own (CON-225): its socket, not Herdr, says whether it
-// runs. A host that holds its lock but does not answer is refused too: a
-// second one would not get the lock, and a stop is what ends the first.
+// refuseIfHostLive is refuseIfLive for a Mate that runs in a host: its socket
+// says whether it runs. A host that holds its lock but does not answer is
+// refused too: a second one would not get the lock, and a stop is what ends
+// the first.
 func refuseIfHostLive(ctx context.Context, w *store.Workspace, project string, meta map[string]string) (stale bool, err error) {
 	pid := meta[MetaPID]
 	if pingHost(ctx, w.MateDir(project)) == nil {
@@ -567,7 +299,7 @@ func refuseIfHostLive(ctx context.Context, w *store.Workspace, project string, m
 // prepareMateDir renders the Mate's cwd: the operating manual, the skills
 // - its own and its plugins' - where the harness finds them, and the memory
 // and backlog files mateassets creates only when missing.
-func prepareMateDir(w *store.Workspace, deps Deps, project string, cfg store.ProjectConfig, profile harness.Profile, mateDir string, pluginSkills []mateassets.PluginSkill, headless bool) error {
+func prepareMateDir(w *store.Workspace, deps Deps, project string, cfg store.ProjectConfig, profile harness.Profile, mateDir string, pluginSkills []mateassets.PluginSkill) error {
 	if err := os.MkdirAll(mateDir, 0o755); err != nil {
 		return err
 	}
@@ -599,7 +331,6 @@ func prepareMateDir(w *store.Workspace, deps Deps, project string, cfg store.Pro
 		MatevBin:         binary,
 		MateDir:          mateDir,
 		CrewsDir:         w.CrewsDir(project),
-		Headless:         headless,
 		ReviewDecided:    cfg.Review != "",
 		ProjectDocSeeded: mateassets.ProjectDocSeeded(w.ProjectDoc(project)),
 	}); err != nil {
@@ -640,27 +371,10 @@ func prepareMateLaunch(ctx context.Context, w *store.Workspace, deps Deps, profi
 	return prep, nil
 }
 
-// ownHooks is what the startup settle may trust in the harness's hook
-// review for this Mate launch: the hooks the harness says its own launch
-// wrote (harness.HookInstaller.Own), and nothing else. A harness without
-// verified hooks never gets this far as a Mate (StartMate), and a Crew
-// gets none.
-func ownHooks(deps Deps, profile harness.Profile, mateDir string) ([]harness.OwnHook, error) {
-	hooks := profile.Capabilities().Hooks
-	if !hooks.Verified() {
-		return nil, nil
-	}
-	binary, err := deps.binary()
-	if err != nil {
-		return nil, err
-	}
-	return hooks.Impl.Own(binary, mateDir), nil
-}
-
 // buildLaunchSpec asks the harness's launcher for the argv of the launch it
 // prepared, with the same MCP servers it was prepared with. The cwd is the
 // Mate directory, which is also where the manual is.
-func buildLaunchSpec(ctx context.Context, profile harness.Profile, project, mateDir string, decision resumeDecision, prep harness.Prepared, servers []harness.MCPServer, env []runtime.EnvVar, envKeys []string, profiles ...store.MateConfig) (harness.LaunchSpec, error) {
+func buildLaunchSpec(ctx context.Context, profile harness.Profile, project, mateDir string, decision resumeDecision, prep harness.Prepared, servers []harness.MCPServer, env []harness.EnvVar, envKeys []string, profiles ...store.MateConfig) (harness.LaunchSpec, error) {
 	spec := harness.AgentSpec{
 		ID:          AgentNamePrefix + "-" + project,
 		Role:        harness.RoleMate,
@@ -668,14 +382,9 @@ func buildLaunchSpec(ctx context.Context, profile harness.Profile, project, mate
 		Cwd:         mateDir,
 		ContextPath: prep.ContextPath,
 		Launch:      prep.Launch,
-		// The Mate's environment rides on the launch as well as on the
-		// workspace create: the runtime exports it into the pane before
-		// every start, which is the only way a Mate restarted into a fresh
-		// `tab create` (a Crew still holds the workspace) keeps its
-		// identity.
-		Env:        launchEnv(env, profile),
-		EnvKeys:    envKeys,
-		MCPServers: servers,
+		Env:         launchEnv(env, profile),
+		EnvKeys:     envKeys,
+		MCPServers:  servers,
 	}
 	if decision.Resume {
 		spec.ResumeSessionID = decision.SessionID
@@ -705,32 +414,34 @@ func ensureProjectWorkspace(ctx context.Context, deps Deps, session runtime.Sess
 	} else if found {
 		return deps.Runtime.EnsureProjectWorkspace(ctx, spec)
 	}
-	env, err := mateEnv(deps.Harnesses, project, session)
+	env, err := mateEnv(deps.Harnesses, project, session.Name)
 	if err != nil {
 		return runtime.WorkspaceHandle{}, err
 	}
-	spec.Env = env
+	for _, v := range env {
+		spec.Env = append(spec.Env, runtime.EnvVar{Key: v.Key, Value: v.Value})
+	}
 	return deps.Runtime.EnsureProjectWorkspace(ctx, spec)
 }
 
-// mateEnv is the Mate pane's environment: its identity, and what each
-// registered harness pins for a launch of it the Mate makes itself
-// (harness.Launcher.PaneEnv).
+// mateEnv is the Mate's environment: its identity, and what each registered
+// harness pins for a launch of it the Mate makes itself
+// (harness.Launcher.PaneEnv). session is the workspace's session name.
 //
 // MATE_CALLER is how `mate merge` knows a Mate typed it and applies the
 // rule that a Mate merges only reviewed work (docs/mvp.md M19), and MATE_AGENT_ROLE is
 // how `mate send` records a line as the Mate's. A harness's pane env is
 // pinned whichever harness the Mate runs on, because the Mate's own `mate
 // crew spawn` launches Crews of any of them and this process finds their
-// records from the same values: a Mate that inherited whatever the Herdr
-// server was started with would put its Crews' state somewhere this
-// process never looks.
-func mateEnv(harnesses harness.Registry, project string, session runtime.SessionHandle) ([]runtime.EnvVar, error) {
-	env := []runtime.EnvVar{
+// records from the same values: a Mate that inherited whatever the process
+// that started it had would put its Crews' state somewhere this process
+// never looks.
+func mateEnv(harnesses harness.Registry, project, session string) ([]harness.EnvVar, error) {
+	env := []harness.EnvVar{
 		{Key: config.EnvProjectID, Value: project},
 		{Key: config.EnvAgentID, Value: AgentNamePrefix + "-" + project},
 		{Key: config.EnvAgentRole, Value: string(harness.RoleMate)},
-		{Key: config.EnvRuntimeSessionID, Value: session.Name},
+		{Key: config.EnvRuntimeSessionID, Value: session},
 		{Key: config.EnvCaller, Value: CallerMate},
 	}
 	for _, k := range harnesses.Kinds() {
@@ -742,9 +453,7 @@ func mateEnv(harnesses harness.Registry, project string, session runtime.Session
 		if err != nil {
 			return nil, err
 		}
-		for _, v := range pinned {
-			env = append(env, runtime.EnvVar{Key: v.Key, Value: v.Value})
-		}
+		env = append(env, pinned...)
 	}
 	return env, nil
 }
@@ -753,94 +462,13 @@ func mateEnv(harnesses harness.Registry, project string, session runtime.Session
 // declares (harness.Info.EnvKeys) are its own to set, and a launch refuses a
 // second assignment, so they are left to it; another harness's variables
 // ride along, because the agent may launch that harness.
-func launchEnv(env []runtime.EnvVar, profile harness.Profile) []harness.EnvVar {
+func launchEnv(env []harness.EnvVar, profile harness.Profile) []harness.EnvVar {
 	own := profile.Info().EnvKeys
 	out := make([]harness.EnvVar, 0, len(env))
 	for _, v := range env {
-		if slices.Contains(own, v.Key) {
-			continue
+		if !slices.Contains(own, v.Key) {
+			out = append(out, v)
 		}
-		out = append(out, harness.EnvVar{Key: v.Key, Value: v.Value})
 	}
 	return out
-}
-
-// compensate undoes a start that failed after the tab existed: the agent is
-// force-stopped, the tab is closed, and any `mate.meta` is removed, because
-// a meta naming a pane nobody owns is worse than none. Its own failures are
-// deliberately swallowed: the caller must see why the start was refused.
-func compensate(ctx context.Context, deps Deps, w *store.Workspace, project string, session runtime.SessionHandle, tab runtime.TabHandle) {
-	ctx, cancel := cleanupContext(ctx)
-	defer cancel()
-	name, _ := runtime.SanitizeAgentName(AgentNamePrefix, project)
-	if name != "" {
-		// The agent is stopped only when Herdr has it in this attempt's own
-		// pane: a launch Herdr accepted whose answer was lost is ours to
-		// undo, but an agent of the same name anywhere else is not - it
-		// may be a Mate whose meta was lost, and stopping it would throw
-		// its conversation away.
-		handle := runtime.AgentHandle{Session: session, Name: name, RawID: project, Tab: tab}
-		if obs, err := deps.Runtime.InspectAgent(ctx, handle); err == nil && obs.Handle.Tab.PaneID == tab.PaneID {
-			_ = deps.Runtime.StopAgent(ctx, handle, runtime.StopForce)
-		}
-	}
-	if err := deps.Runtime.RemoveTab(ctx, tab); err != nil && !runtime.IsTabGone(err) {
-		_ = err
-	}
-	deps.Names.Release(session.Name, name)
-	_ = os.Remove(w.MateMeta(project))
-}
-
-// adoptInterruptedStart looks for this project's Mate agent already running
-// in Herdr although mate.meta records none. ok is false when there is none,
-// and the caller launches as usual. One running from the Mate directory is
-// what an interrupted start leaves behind; it is settled and recorded like
-// a fresh launch. One running anywhere else is not this Mate, and mate
-// neither adopts nor stops an agent it did not start.
-func adoptInterruptedStart(ctx context.Context, w *store.Workspace, deps Deps, project string, kind harness.Kind, mateDir string, session runtime.SessionHandle) (StartResult, bool, error) {
-	name, err := runtime.SanitizeAgentName(AgentNamePrefix, project)
-	if err != nil {
-		return StartResult{}, false, err
-	}
-	obs, err := deps.Runtime.InspectAgent(ctx, runtime.AgentHandle{Session: session, Name: name, RawID: project})
-	if err != nil {
-		if runtime.IsAgentNotFound(err) {
-			return StartResult{}, false, nil
-		}
-		return StartResult{}, false, err
-	}
-	pane := obs.Handle.Tab.PaneID
-	if !sameDir(obs.Cwd, mateDir) {
-		return StartResult{}, false, observability.NewError(observability.CodeAlreadyExists, fmt.Sprintf(
-			"Herdr already runs an agent named %s in pane %s of session %s, started in %s rather than this project's Mate directory %s; mate neither adopts nor stops an agent it did not start - stop or rename it in Herdr, then start again",
-			name, pane, session.Name, obs.Cwd, mateDir))
-	}
-	if obs.Handle.Kind != "" && obs.Handle.Kind != kind {
-		return StartResult{}, false, observability.NewError(observability.CodeAlreadyExists, fmt.Sprintf(
-			"an interrupted start left a %s Mate running as %s in pane %s; start with the %s harness to adopt it, or stop it in Herdr first",
-			obs.Handle.Kind, name, pane, obs.Handle.Kind))
-	}
-	handle := obs.Handle
-	handle.Session, handle.Name, handle.RawID, handle.Kind = session, name, project, kind
-	decision := resumeDecision{Note: fmt.Sprintf(
-		"adopted agent %s, left running in pane %s by a start that was interrupted before it finished", name, pane)}
-	// Herdr reports a Codex rollout's session id; Claude's is filled in by
-	// the Mate's own SessionStart hook on its next turn.
-	res, err := settleAndRecord(ctx, w, deps, project, kind, mateDir, decision, session, handle.Tab, handle, obs.SessionRef, deps.now())
-	res.Adopted = err == nil
-	return res, true, err
-}
-
-// sameDir reports whether two paths name the same directory, following
-// symlinks (a workspace under /tmp is /private/tmp on macOS).
-func sameDir(a, b string) bool {
-	if strings.TrimSpace(a) == "" || strings.TrimSpace(b) == "" {
-		return false
-	}
-	ra, errA := filepath.EvalSymlinks(a)
-	rb, errB := filepath.EvalSymlinks(b)
-	if errA != nil || errB != nil {
-		return filepath.Clean(a) == filepath.Clean(b)
-	}
-	return ra == rb
 }

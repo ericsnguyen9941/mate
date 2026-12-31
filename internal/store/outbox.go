@@ -103,10 +103,10 @@ type OutboxItem struct {
 	// records it once delivered.
 	Text  string `json:"text"`
 	State string `json:"state"`
-	// SentAt is when the line was verified into the composer.
+	// SentAt is when the Mate's host took the line.
 	SentAt time.Time `json:"sent_at,omitempty"`
-	// Attempts counts every try that reached the point of looking at the
-	// Mate's pane.
+	// Attempts counts every try that reached the point of asking the Mate's
+	// host.
 	Attempts int `json:"attempts"`
 	// LastRefusal is why the last attempt did not deliver, and TriedAt when
 	// that attempt was made.

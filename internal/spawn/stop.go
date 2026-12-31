@@ -21,22 +21,23 @@ type StopResult struct {
 	// Agent is the name that was stopped, as `mate.meta` recorded it. It is
 	// empty when the meta named none.
 	Agent string
-	// Session is the Herdr session the agent lived in.
+	// Session is the workspace's session name the agent was started with.
 	Session string
 	// SessionID is the harness session uuid kept for a later resume.
 	SessionID string
-	// AlreadyGone is true when Herdr had no such agent before the stop: the
-	// meta was stale and nothing had to be killed.
+	// AlreadyGone is true when the agent was gone before the stop: the meta
+	// was stale and nothing had to be killed.
 	AlreadyGone bool
-	// Confirmed is true when the stop proved the agent absent through
-	// confirmGone: `agent get` reported it not found and the session
-	// inventory did not list it. It is false when the absence was only
-	// inferred - Herdr's session list did not report the session running,
-	// so no agent could be asked about - and false on a stop that changed
-	// nothing because the record was already closed. Only a confirmed stop
-	// may be taken to mean the harness has stopped writing its transcript.
+	// Confirmed is true when the stop proved the agent gone: a Mate's host
+	// let its lock go, or, for a Crew in a pane, confirmGone found the agent
+	// neither by name nor in the session inventory. It is false when the
+	// absence was only inferred - Herdr's session list did not report the
+	// session running, so no agent could be asked about - and false on a
+	// stop that changed nothing because the record was already closed. Only a
+	// confirmed stop may be taken to mean the harness has stopped writing its
+	// transcript.
 	Confirmed bool
-	// TabClosed is true when the tab was removed (or was already).
+	// TabClosed is true when the tab was removed, or there was none.
 	TabClosed bool
 	// Forced says why the stop closed the agent's pane instead of letting
 	// the harness exit on its own: no verified graceful stop, or one that
@@ -148,29 +149,17 @@ func (res StopResult) CrewLine(project, crew string) string {
 	}
 }
 
-// StopMate stops the Mate of one project and proves it is gone.
+// StopMate stops the Mate of one project and proves it is gone. Its host's
+// socket and host lock say whether it runs, and endHost ends it, its stop op
+// first and signals to its pid after (CON-225). Confirmed means the host lock
+// is free, so no host process is left to write the transcript.
 //
-// `herdr agent stop` reporting success is not the proof: the agent must be
-// absent from the session inventory *and* unknown to `agent get`, which is
-// the pair v1 required after observing the two disagree for a window. When
-// Herdr's session list does not report the session running there is nothing
-// to ask; the stale record is cleared and the result says AlreadyGone with
-// Confirmed false. The
-// tab is then closed, and `mate.meta` keeps `session_id=` - task 10 resumes
-// the conversation from it - while `agent=` and `pane=` are dropped, because
-// nothing owns them any more.
-//
-// A headless Mate whose host runs as a process of its own (CON-225) is
-// stopped without Herdr: stopDetachedHost.
+// `mate.meta` keeps `session_id=` - task 10 resumes the conversation from it
+// - while what named the host is dropped. A Mate that an older mate ran in a
+// pane is not stopped here: stopPaneMate.
 func StopMate(ctx context.Context, w *store.Workspace, deps Deps, project string) (StopResult, error) {
 	if w == nil {
 		return StopResult{}, errUsage("spawn: a workspace is required")
-	}
-	if deps.Runtime == nil {
-		return StopResult{}, errUsage("spawn: a runtime adapter is required")
-	}
-	if deps.Names == nil {
-		deps.Names = runtime.NewMemoryNameRegistry()
 	}
 	if err := store.ValidateProjectName(project); err != nil {
 		return StopResult{}, err
@@ -185,101 +174,32 @@ func StopMate(ctx context.Context, w *store.Workspace, deps Deps, project string
 		Session:   meta[MetaSession],
 		SessionID: meta[MetaSessionID],
 	}
-	if out.Agent == "" {
+	if store.MateInPane(meta) {
+		return stopPaneMate(ctx, w, deps, project, meta, out)
+	}
+	if !store.MateHosted(meta) {
 		return out, observability.NewError(observability.CodeNotFound,
 			fmt.Sprintf("no Mate is recorded for project %s; %s names no agent", project, w.MateMeta(project)))
 	}
-	if store.MateHostDetached(meta) {
-		return stopDetachedHost(ctx, w, deps, project, meta, out)
-	}
-
-	spec, err := deps.sessionSpec(w)
-	if err != nil {
-		return StopResult{}, err
-	}
-	session, running, err := deps.Runtime.LookupSession(ctx, spec)
-	if err != nil {
-		return StopResult{}, err
-	}
-	tab := runtime.TabHandle{
-		Session:     session,
-		WorkspaceID: meta[MetaWorkspace],
-		TabID:       meta[MetaTab],
-		PaneID:      meta[MetaPane],
-		Cwd:         w.MateDir(project),
-		Label:       MateTabLabel,
-	}
-	kind, _ := deps.Harnesses.Parse(meta[MetaHarness])
-	if !running {
-		// Herdr does not report the session running, so there is no server
-		// to ask about the agent or the tab. The record is treated as stale
-		// and cleared, keeping a session the harness can still name from
-		// disk, but the absence is inferred, not confirmed: Confirmed stays
-		// false and nothing may treat the transcript as at rest.
-		out.AlreadyGone, out.TabClosed = true, true
-		if id := sessionAtStop(deps, kind, w.MateDir(project), meta, ""); id != "" {
-			meta[MetaSessionID] = id
-			out.SessionID = id
-		}
-		return out, clearRunMeta(w, project, meta, deps.now())
-	}
-
-	handle := runtime.AgentHandle{Session: session, Name: out.Agent, RawID: project, Kind: kind, Tab: tab}
-	observed, live, err := inspectLive(ctx, deps, handle)
-	if err != nil {
-		return StopResult{}, err
-	}
-	out.AlreadyGone = !live
-	// Read before the agent is gone: Herdr forgets agent_session with the
-	// agent, and a harness that names its session only after the first
-	// prompt (Codex) has it nowhere mate writes.
-	if id := sessionAtStop(deps, kind, w.MateDir(project), meta, observed.SessionRef); id != "" {
-		meta[MetaSessionID] = id
-		out.SessionID = id
-	}
-	if live && meta[MetaMode] == ModeHeadless {
-		out.Forced = stopHost(ctx, deps, w.MateDir(project), handle)
-	}
-	if live {
-		if out.Forced, err = stopLiveAgent(ctx, deps, handle, meta[MetaMode] == ModeHeadless, out.Forced); err != nil {
-			return StopResult{}, err
-		}
-	}
-	if err := confirmGone(ctx, deps, handle); err != nil {
-		return StopResult{}, err
-	}
-	out.Confirmed = true
-	deps.Names.Release(session.Name, handle.Name)
-
-	if tab.PaneID != "" || tab.TabID != "" {
-		if err := deps.Runtime.RemoveTab(ctx, tab); err != nil && !runtime.IsTabGone(err) {
-			return StopResult{}, err
-		}
-		out.TabClosed = true
-	}
-	return out, clearRunMeta(w, project, meta, deps.now())
-}
-
-// stopDetachedHost is StopMate for a headless Mate whose host runs as a
-// process of its own (CON-225). Herdr is not asked: the host's socket and
-// its host lock say whether it runs, and endHost ends it, its stop op first
-// and signals to its pid after. Confirmed means the host lock is free, so
-// no host process is left to write the transcript. There is no tab.
-func stopDetachedHost(ctx context.Context, w *store.Workspace, deps Deps, project string, meta map[string]string, out StopResult) (StopResult, error) {
-	mateDir := w.MateDir(project)
-	kind, _ := deps.Harnesses.Parse(meta[MetaHarness])
 	held, err := hostLockHeld(w, project)
 	if err != nil {
 		return StopResult{}, err
 	}
-	answers := pingHost(ctx, mateDir) == nil
+	answers := pingHost(ctx, w.MateDir(project)) == nil
 	out.AlreadyGone = !answers && !held
 	if !out.AlreadyGone {
 		if out.Forced, err = endHost(ctx, w, deps, project, hostPID(meta), answers); err != nil {
 			return StopResult{}, err
 		}
 	}
-	if id := sessionAtStop(deps, kind, mateDir, meta, ""); id != "" {
+	return closeMateRecord(w, deps, project, meta, out)
+}
+
+// closeMateRecord ends the stop of a Mate that is gone: its meta keeps what a
+// restart needs, with the session its harness names from disk when it can.
+func closeMateRecord(w *store.Workspace, deps Deps, project string, meta map[string]string, out StopResult) (StopResult, error) {
+	kind, _ := deps.Harnesses.Parse(meta[MetaHarness])
+	if id := sessionAtStop(deps, kind, w.MateDir(project), meta, ""); id != "" {
 		meta[MetaSessionID] = id
 		out.SessionID = id
 	}
@@ -291,23 +211,8 @@ func stopDetachedHost(ctx context.Context, w *store.Workspace, deps Deps, projec
 // forces. A name Herdr already does not know is success, not a failure.
 // forced says why the pane was closed instead, empty when the harness
 // exited on its own.
-//
-// A headless host has already been asked over its socket (stopHost); what
-// is left is only confirming it went, or closing its pane. The harness's
-// own exit prompt would be typed into the host's input, so it is never used.
-func stopLiveAgent(ctx context.Context, deps Deps, handle runtime.AgentHandle, headless bool, hostForced string) (string, error) {
-	if headless {
-		if confirmGone(ctx, deps, handle) == nil {
-			return hostForced, nil
-		}
-		if hostForced == "" {
-			hostForced = "the headless host was still in its pane after it was asked to stop"
-		}
-	}
+func stopLiveAgent(ctx context.Context, deps Deps, handle runtime.AgentHandle) (string, error) {
 	exit, forced := gracefulStop(deps, handle.Kind)
-	if headless {
-		exit, forced = nil, hostForced
-	}
 	if exit != nil {
 		failed := deps.Runtime.StopAgent(ctx, handle, runtime.StopGraceful(exit))
 		if failed == nil || runtime.IsAgentNotFound(failed) {
@@ -382,20 +287,13 @@ func confirmGone(ctx context.Context, deps Deps, handle runtime.AgentHandle) err
 
 // agentLive reports whether Herdr still knows the recorded name.
 func agentLive(ctx context.Context, deps Deps, handle runtime.AgentHandle) (bool, error) {
-	_, live, err := inspectLive(ctx, deps, handle)
-	return live, err
-}
-
-// inspectLive is agentLive that keeps what Herdr said about the agent.
-func inspectLive(ctx context.Context, deps Deps, handle runtime.AgentHandle) (runtime.ObservedAgent, bool, error) {
-	observed, err := deps.Runtime.InspectAgent(ctx, handle)
-	if err != nil {
+	if _, err := deps.Runtime.InspectAgent(ctx, handle); err != nil {
 		if runtime.IsAgentNotFound(err) {
-			return runtime.ObservedAgent{}, false, nil
+			return false, nil
 		}
-		return runtime.ObservedAgent{}, false, err
+		return false, err
 	}
-	return observed, true, nil
+	return true, nil
 }
 
 // sessionAtStop is the session a stopping Mate was in, for the next start to
@@ -419,8 +317,10 @@ func sessionAtStop(deps Deps, kind harness.Kind, mateDir string, meta map[string
 	return session.Impl.AtStop(mateDir, launched, herdrRef)
 }
 
-// clearRunMeta drops everything that named a live pane and keeps what a
-// restart needs: the harness, the Herdr session and the harness session id.
+// clearRunMeta drops everything that named a live agent and keeps what a
+// restart needs: the harness, the workspace's session and the harness
+// session id. The mode kept is the one the Mate ran in: the next start says
+// so when that was a pane.
 func clearRunMeta(w *store.Workspace, project string, meta map[string]string, now time.Time) error {
 	next := map[string]string{}
 	for _, key := range []string{MetaHarness, MetaSession, MetaSessionID, MetaStartedAt, MetaMode} {

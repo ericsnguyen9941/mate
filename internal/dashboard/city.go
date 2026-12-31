@@ -101,11 +101,8 @@ func harnessChoices(snap query.Snapshot) []HarnessChoice {
 // answer, fork and interrupt too) and removing the project.
 func (s *Server) mateMore(p query.ProjectNode) []Button {
 	say := Button{Action: actSay, Label: "Send", Available: true}
-	switch {
-	case !mateRunning(p):
+	if !mateRunning(p) {
 		say.Available, say.Reason = false, "the Mate is not running · start it first"
-	case !s.ws.MateHeadless(p.ProjectID):
-		say.Available, say.Reason = false, "this Mate is not headless · type in its pane"
 	}
 	remove := button(p.Actions, actRemoveProject, "Remove project…", "")
 	if remove.Available {

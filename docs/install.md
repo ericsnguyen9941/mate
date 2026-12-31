@@ -6,7 +6,7 @@ clone of the source.
 ## Requirements
 
 - Go 1.25 or later, to install or build mate.
-- Herdr, which runs the agents' terminal sessions. Put `herdr` on `PATH`.
+- Herdr, which runs the Crews' terminal sessions. Put `herdr` on `PATH`.
   The console also looks for it in `$XDG_BIN_HOME`, `~/.local/bin`,
   `/opt/homebrew/bin` and `/usr/local/bin`, but other `mate` commands do not.
 - git.
@@ -102,8 +102,8 @@ only for Crews that open pull requests (`--deliver pr`). `mate node check
 ## macOS
 
 - The console lays the agents out in panes of the terminal it runs in when that
-  terminal is WezTerm or Ghostty 1.3+. In any other terminal the agents run
-  headless and you follow them in Office and City in the browser.
+  terminal is WezTerm or Ghostty 1.3+. In any other terminal you follow them in
+  Office and City in the browser.
 - Native notifications need Xcode Command Line Tools (`xcode-select --install`).
   See [notifications.md](notifications.md).
 - The console shows the Office and City addresses on its status line. The
@@ -113,8 +113,8 @@ only for Crews that open pull requests (`--deliver pr`). `mate node check
 ## Linux
 
 - The console lays the agents out in panes only inside WezTerm. Ghostty on
-  Linux has no driver; there, and in any other terminal, the agents run
-  headless and you follow them in Office and City in the browser.
+  Linux has no driver; there, and in any other terminal, you follow them in
+  Office and City in the browser.
 - The console shows the Office and City addresses on its status line. The
   commands that open a browser, `mate dashboard --open` and plugin links in
   the console, use `xdg-open` (package `xdg-utils`). Without it, open the

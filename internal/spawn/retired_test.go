@@ -114,9 +114,7 @@ func TestACrewOfARetiredHarnessCanBeReadAndClosed(t *testing.T) {
 // A Mate recorded on a retired harness has a status, can be stopped, and is
 // started again on a harness there is.
 func TestAMateOfARetiredHarnessCanBeStopped(t *testing.T) {
-	w := newWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	w, deps, _ := mateFixture(t)
 	ctx := context.Background()
 	if _, err := spawn.StartMate(ctx, w, deps, spawn.StartRequest{Project: "shop"}); err != nil {
 		t.Fatal(err)
@@ -132,12 +130,11 @@ func TestAMateOfARetiredHarnessCanBeStopped(t *testing.T) {
 	if st, err := spawn.MateStatus(ctx, w, deps, "shop"); err != nil || st.State != spawn.StateRunning {
 		t.Errorf("status = %+v, %v", st, err)
 	}
-	res, err := spawn.StopMate(ctx, w, deps, "shop")
-	if err != nil {
+	if _, err := spawn.StopMate(ctx, w, deps, "shop"); err != nil {
 		t.Fatalf("StopMate: %v", err)
 	}
-	if rt.LiveAgentCount() != 0 || !strings.Contains(res.Forced, "removed from mate") {
-		t.Errorf("live agents = %d, forced = %q; want none, and why the pane was closed", rt.LiveAgentCount(), res.Forced)
+	if st, err := spawn.MateStatus(ctx, w, deps, "shop"); err != nil || st.State != spawn.StateStopped {
+		t.Errorf("status after the stop = %+v, %v", st, err)
 	}
 	// The next start is on the workspace's default again, and does not take
 	// the old harness's session for its own.

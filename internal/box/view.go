@@ -33,7 +33,7 @@ type View struct {
 	// only be ordered that coarsely.
 	Entries []Entry
 	// ByCrew groups Entries by Crew, in the same relative order, dropping
-	// entries with no crew (a message to Mate's own pane, for instance).
+	// entries with no crew (a message to the Mate itself, for instance).
 	ByCrew map[string][]Entry
 	// Attention is the subset that needs a human or Mate's eyes: a status
 	// entry whose state is Attention, or any incident. Newest first.

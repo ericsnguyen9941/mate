@@ -36,8 +36,9 @@ Setup:
   1. mate plugin add <package-path> --as <instance-id> [--set key=value ...]
   2. mate plugin doctor <instance-id>
   3. restart the Mate(s) that should receive it
-  4. if the package has an MCP server, run /mcp in the Mate's pane and log in;
-     verify one read through its tools.
+  4. if the package has an MCP server, open the Mate's TUI with
+     mate mate-agent tui <project>, run /mcp there and log in; verify one read
+     through its tools.
 
 add writes workspace config and an optional console key, replacing that
 instance's config/key while keeping other instances. The package path of an
@@ -164,7 +165,7 @@ func printAdded(stdout io.Writer, res plugin.AddResult, id, project string) {
 		}
 		fmt.Fprintln(stdout, "restart each Mate that should receive the plugin; new Mate starts inherit it automatically")
 		if res.Manifest.MCP != nil {
-			fmt.Fprintf(stdout, "then run /mcp in the Mate's pane and log in to %s; verify one read through its tools\n", id)
+			fmt.Fprintf(stdout, "then run /mcp in a Mate's TUI (mate mate-agent tui <project>) and log in to %s; verify one read through its tools\n", id)
 		}
 		fmt.Fprintf(stdout, "check offline: mate plugin doctor %s\n", id)
 		return
@@ -180,7 +181,7 @@ func printAdded(stdout io.Writer, res plugin.AddResult, id, project string) {
 	fmt.Fprintln(stdout, "next:")
 	fmt.Fprintf(stdout, "  1. restart the Mate: mate mate-agent stop %s, then mate mate-agent start %s\n", project, project)
 	if res.Manifest.MCP != nil {
-		fmt.Fprintf(stdout, "  2. in the Mate's pane, run /mcp and log in to %s\n", id)
+		fmt.Fprintf(stdout, "  2. open the Mate's TUI with mate mate-agent tui %s, run /mcp there and log in to %s\n", project, id)
 		fmt.Fprintf(stdout, "  3. ask the Mate for one read through %s's tools to see them answer\n", id)
 	} else {
 		fmt.Fprintf(stdout, "  2. %s has no MCP server: there is nothing to log in to\n", id)
@@ -310,8 +311,8 @@ func pluginKeyOwner(w *store.Workspace) func(string) string {
 }
 
 // pluginMateHarness is doctor's Harness: the harness of the Mate recorded
-// as running (mate.meta still names its pane or its headless host), else the workspace default,
-// else unknown.
+// as running (mate.meta still names it), else the workspace default, else
+// unknown.
 func pluginMateHarness(w *store.Workspace) func(string) (string, string) {
 	return func(project string) (string, string) {
 		if meta, err := w.ReadMateMeta(project); err == nil && store.MateRecorded(meta) && meta[spawn.MetaHarness] != "" {

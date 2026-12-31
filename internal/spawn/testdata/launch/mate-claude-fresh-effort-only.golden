@@ -1,116 +1,24 @@
 starts: 1
 
-== herdr argv (last start) ==
-"agent"
-"start"
-"mate-shop"
-"--kind"
-"claude"
-"--pane"
-"w1:p1"
-"--session"
-"{{HERDR_SESSION}}"
-"--timeout"
-"10000"
-"--"
-"--dangerously-skip-permissions"
-"--session-id"
-"11111111-2222-3333-4444-555555555555"
-"--settings"
-"{{WORKSPACE}}/.mate/projects/shop/mate/.claude/settings.json"
-"--setting-sources"
-"project"
-"--strict-mcp-config"
-"--tools"
-"Bash,Read,Write,Edit,Glob,Grep,Skill"
-"--autocompact"
-"300000"
-"--model"
-"opus"
-"--effort"
-"max"
+== host ==
+dir: {{WORKSPACE}}/.mate/projects/shop/mate
+log: {{WORKSPACE}}/.mate/projects/shop/mate/host.log
+"{{BIN_DIR}}/mate"
+"mate-agent"
+"host"
+"shop"
+"--workspace"
+"{{WORKSPACE}}"
+"--no-repl"
 
-== launch spec ==
-kind: claude
-cwd: {{WORKSPACE}}/.mate/projects/shop/mate
-delivery: cwd_manual
-context_path: 
-context_required: false
-max_inline_bytes: 100000
-max_file_bytes: 0
-model: opus
-effort: max
-effort_omitted: false
-codex_home: 
-claude_config_dir: {{HOME}}/.claude
-task_prompt: ""
-
-== launch args ==
-"--dangerously-skip-permissions"
-"--session-id"
-"11111111-2222-3333-4444-555555555555"
-"--settings"
-"{{WORKSPACE}}/.mate/projects/shop/mate/.claude/settings.json"
-"--setting-sources"
-"project"
-"--strict-mcp-config"
-"--tools"
-"Bash,Read,Write,Edit,Glob,Grep,Skill"
-"--autocompact"
-"300000"
-"--model"
-"opus"
-"--effort"
-"max"
-
-== launch env (set) ==
+== host env (mate's and the harness's own) ==
+CLAUDE_CONFIG_DIR=
 MATE_PROJECT_ID=shop
 MATE_AGENT_ID=mate-shop
 MATE_AGENT_ROLE=mate
 MATE_RUNTIME_SESSION_ID={{HERDR_SESSION}}
 MATE_CALLER=mate
 CODEX_HOME={{CODEX_HOME}}
-
-== launch env (exported into the pane before start) ==
-MATE_PROJECT_ID=shop
-MATE_AGENT_ID=mate-shop
-MATE_AGENT_ROLE=mate
-MATE_RUNTIME_SESSION_ID={{HERDR_SESSION}}
-MATE_CALLER=mate
-CODEX_HOME={{CODEX_HOME}}
-
-== launch env (unset) ==
-CLAUDE_CONFIG_DIR
-CLAUDECODE
-CLAUDE_CODE_SESSION_ID
-CLAUDE_CODE_CHILD_SESSION
-CLAUDE_CODE_SESSION_ATTENDED
-CLAUDE_CODE_ENTRYPOINT
-CLAUDE_CODE_EXECPATH
-CLAUDE_CODE_MESSAGING_SOCKET
-CLAUDE_CODE_MESSAGING_TOKEN
-CLAUDE_PID
-CLAUDE_EFFORT
-
-== pane env (tab create) ==
-label: mate
-cwd: {{WORKSPACE}}/.mate/projects/shop/mate
-MATE_PROJECT_ID=shop
-MATE_AGENT_ID=mate-shop
-MATE_AGENT_ROLE=mate
-MATE_RUNTIME_SESSION_ID={{HERDR_SESSION}}
-MATE_CALLER=mate
-CODEX_HOME={{CODEX_HOME}}
-
-== prompts ==
-
-== notes ==
-- the captain ruled on 2026-09-14 that Mate and Crew launches carry the harness permission bypass; there is no external sandbox of any kind, because a Crew runs on the operator's own machine on real project code
-- --dangerously-skip-permissions suppresses per-tool permission prompts; Claude exposes no sandbox option to remove
-- two separate one-time walls remain, neither cleared by this flag - naming only one, as an earlier version of this note did, is the exact understatement this record exists to correct: (1) Claude's per-absolute-path directory-trust confirmation, measured 2026-09-14; (2) --dangerously-skip-permissions itself raises a second, separate blocking 'Bypass Permissions mode' acceptance screen the first time a given CLAUDE_CONFIG_DIR sees it - measured 2026-09-14 on a linked worktree of an already-trusted primary repo with an isolated config dir, then persisted to that config dir's settings.json so it never reappears there (why a machine that accepted it long ago never surfaces it)
-- whether mate should auto-accept that second screen for the operator is a separate open captain call (gomate-claude-bypass-mode-screen), not implemented here
-- the bypass is unconditional: there is no config key or CLI flag to opt out, a deliberate choice consistent with unattended Crew/Mate operation
-- no context flag is passed: Claude Code loads CLAUDE.md from the directory it starts in, and the caller declared that file already loads the manual
 
 == files the launch created or changed ==
 
@@ -156,8 +64,8 @@ CODEX_HOME={{CODEX_HOME}}
 (rendered asset) sha256=291394b9afdf55f8bcb295417ad36f0f0d206aae9849060e31da6b969377dacb
 --- end {{WORKSPACE}}/.mate/projects/shop/mate/.claude/skills/crew-recovery/SKILL.md ---
 
---- created {{WORKSPACE}}/.mate/projects/shop/mate/.claude/skills/mate-commands/SKILL.md mode=-rw-r--r-- bytes=15633 ---
-(rendered asset) sha256=6fffc5c11d7236eee1503bedea7cd2c1ce24d04e023ed2367343dc82c791d72c
+--- created {{WORKSPACE}}/.mate/projects/shop/mate/.claude/skills/mate-commands/SKILL.md mode=-rw-r--r-- bytes=16015 ---
+(rendered asset) sha256=048e97d1d773277ba3e3cecfcf4c09d0ef40b29490dc8ad718c304caf4eca8d6
 --- end {{WORKSPACE}}/.mate/projects/shop/mate/.claude/skills/mate-commands/SKILL.md ---
 
 --- created {{WORKSPACE}}/.mate/projects/shop/mate/.claude/skills/new-task/SKILL.md mode=-rw-r--r-- bytes=21748 ---
@@ -184,8 +92,12 @@ CODEX_HOME={{CODEX_HOME}}
 (rendered asset) sha256=e0bc0ddabdd341c72229ec7ed34d7b5a6a7d4891a9592fab5f8582adca72cb07
 --- end {{WORKSPACE}}/.mate/projects/shop/mate/.claude/skills/wake/SKILL.md ---
 
---- created {{WORKSPACE}}/.mate/projects/shop/mate/AGENTS.md mode=-rw-r--r-- bytes=15419 ---
-(rendered asset) sha256=0b521d06e78cb18c1923351ef3b034453eefab4e099d77d536278a2275f83799
+--- created {{WORKSPACE}}/.mate/projects/shop/mate/.host.lock mode=-rw------- bytes=0 ---
+(empty)
+--- end {{WORKSPACE}}/.mate/projects/shop/mate/.host.lock ---
+
+--- created {{WORKSPACE}}/.mate/projects/shop/mate/AGENTS.md mode=-rw-r--r-- bytes=16146 ---
+(rendered asset) sha256=6d30448916ba5a085aa10be3c2d7eeddc3255c0d7fb64fa7df47cfbbc3bdd024
 --- end {{WORKSPACE}}/.mate/projects/shop/mate/AGENTS.md ---
 
 --- created {{WORKSPACE}}/.mate/projects/shop/mate/CLAUDE.md mode=-rw-r--r-- bytes=11 ---
@@ -202,19 +114,68 @@ CODEX_HOME={{CODEX_HOME}}
 ## Done
 --- end {{WORKSPACE}}/.mate/projects/shop/mate/backlog.md ---
 
---- created {{WORKSPACE}}/.mate/projects/shop/mate/mate.meta mode=-rw-r--r-- bytes=236 ---
+--- created {{WORKSPACE}}/.mate/projects/shop/mate/host.launch.json mode=-rw------- bytes=1159 ---
+{
+  "project": "shop",
+  "agent": "mate-shop",
+  "harness": "claude",
+  "program": "claude",
+  "args": [
+    "--dangerously-skip-permissions",
+    "--session-id",
+    "11111111-2222-3333-4444-555555555555",
+    "--settings",
+    "{{WORKSPACE}}/.mate/projects/shop/mate/.claude/settings.json",
+    "--setting-sources",
+    "project",
+    "--strict-mcp-config",
+    "--tools",
+    "Bash,Read,Write,Edit,Glob,Grep,Skill",
+    "--autocompact",
+    "300000",
+    "--model",
+    "opus",
+    "--effort",
+    "max"
+  ],
+  "dir": "{{WORKSPACE}}/.mate/projects/shop/mate",
+  "env": [
+    "MATE_PROJECT_ID=shop",
+    "MATE_AGENT_ID=mate-shop",
+    "MATE_AGENT_ROLE=mate",
+    "MATE_RUNTIME_SESSION_ID={{HERDR_SESSION}}",
+    "MATE_CALLER=mate",
+    "CODEX_HOME={{CODEX_HOME}}"
+  ],
+  "unset_env": [
+    "CLAUDE_CONFIG_DIR",
+    "CLAUDECODE",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_EXECPATH",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_PID",
+    "CLAUDE_EFFORT"
+  ],
+  "session_id": "11111111-2222-3333-4444-555555555555"
+}
+--- end {{WORKSPACE}}/.mate/projects/shop/mate/host.launch.json ---
+
+--- created {{WORKSPACE}}/.mate/projects/shop/mate/mate.meta mode=-rw-r--r-- bytes=271 ---
 agent=mate-shop
 effort=max
 harness=claude
 launched_at=2026-09-17T10:00:00Z
-mode=pane
+mode=headless
 model=opus
-pane=w1:p1
+pid=4101
 session={{HERDR_SESSION}}
 session_id=11111111-2222-3333-4444-555555555555
+socket={{WORKSPACE}}/.mate/projects/shop/mate/host.sock
 started_at=2026-09-17T10:00:00Z
-tab=w1:t1
-workspace=w1
 --- end {{WORKSPACE}}/.mate/projects/shop/mate/mate.meta ---
 
 --- created {{WORKSPACE}}/.mate/projects/shop/mate/memory.md mode=-rw-r--r-- bytes=75 ---
@@ -225,3 +186,9 @@ workspace=w1
 
 ## Lessons
 --- end {{WORKSPACE}}/.mate/projects/shop/mate/memory.md ---
+
+--- created {{WORKSPACE}}/.mate/projects/shop/mate/tui mode=-rwxr-xr-x bytes=163 ---
+#!/bin/sh
+# Opens the Mate's session in its harness's TUI; the host waits meanwhile (CON-227).
+exec {{BIN_DIR}}/mate mate-agent tui shop --workspace {{WORKSPACE}}
+--- end {{WORKSPACE}}/.mate/projects/shop/mate/tui ---

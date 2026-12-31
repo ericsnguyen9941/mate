@@ -42,7 +42,7 @@ func TestLiveUsageMatchesTheHarness(t *testing.T) {
 	requireConsoleLive(t)
 	session, configHome := consoleLiveLab(t)
 
-	root := t.TempDir()
+	root := liveWorkspaceRoot(t)
 	w, err := store.Init(root, workspaceDefaults())
 	if err != nil {
 		t.Fatalf("store.Init: %v", err)
@@ -106,15 +106,12 @@ func TestLiveUsageMatchesTheHarness(t *testing.T) {
 		t.Fatalf("start the Mate: %v", err)
 	}
 	t.Logf("start action: %s", startOut)
-	mateHandle, mateKind := mateHandleOrFatal(t, ctx, w, deps, "shop")
-	matePane := paneReader(rt, mateHandle)
-	t.Cleanup(func() { t.Logf("final Mate pane:\n%s", matePane()) })
+	mate := mateOf(t, w, "shop")
+	t.Cleanup(func() { t.Logf("final Mate turns:\n%s", mate.turns()) })
 
-	typeCaptainLine(t, ctx, deps, action, "shop", mateHandle, mateKind,
-		"Reply with exactly the single word ok and do nothing else.", 3*time.Minute, matePane)
+	mate.say(t, ctx, "Reply with exactly the single word ok and do nothing else.")
 	waitForMateTranscript(t, w, 3*time.Minute)
-	typeCaptainLine(t, ctx, deps, action, "shop", mateHandle, mateKind,
-		"Reply with exactly the single word ok again and do nothing else.", 3*time.Minute, matePane)
+	mate.say(t, ctx, "Reply with exactly the single word ok again and do nothing else.")
 	mateTranscript := waitForMateTranscript(t, w, 3*time.Minute)
 	t.Logf("mate transcript: %s", mateTranscript)
 

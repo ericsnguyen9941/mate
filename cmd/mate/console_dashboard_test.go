@@ -145,7 +145,7 @@ func TestTheConsoleAndAPageActOnOneTargetOneAtATime(t *testing.T) {
 		Mate:  query.MateNode{Actions: available("stop")},
 		Crews: []query.CrewNode{{CrewID: "buy", Actions: available("stop", "merge")}}}}}
 	base := pageServer(t, w, consoleDashboard(w, "", false), engine.Act, snap)
-	console := tuiAction(engine.Act, splitTerminal)
+	console := engine.Act
 	ctx := context.Background()
 
 	// The console's merge first: the page's stop of the same crew is
@@ -217,11 +217,11 @@ func pageServer(t *testing.T, w *store.Workspace, opts *core.DashboardOptions, a
 	return page.URL
 }
 
-// pageWorkspace is tmpShopWorkspace with shop's Mate running headless, and
-// the database a dashboard reads.
+// pageWorkspace is consoleFixture's workspace with shop's Mate recorded as
+// running, and the database a dashboard reads.
 func pageWorkspace(t *testing.T) *store.Workspace {
 	t.Helper()
-	w := tmpShopWorkspace(t)
+	w, _ := consoleFixture(t, "shop")
 	if err := w.WriteMateMeta("shop", map[string]string{"harness": "claude", "agent": "mate-shop", store.MetaMateMode: store.MateModeHeadless}); err != nil {
 		t.Fatal(err)
 	}

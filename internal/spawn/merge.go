@@ -13,10 +13,10 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
-// The three callers a `mate` command can have, as the pane environment
-// spells them. A Mate's pane carries CallerMate and a Crew's pane carries
-// CallerCrew because spawn injects them when the pane is made; the captain's
-// own shell carries nothing, which is CallerUser.
+// The three callers a `mate` command can have, as the environment spells
+// them. A Mate's turns carry CallerMate and a Crew carries CallerCrew because
+// spawn puts them there when the agent starts; the captain's own shell
+// carries nothing, which is CallerUser.
 //
 // The default is deliberately the captain: an environment mate did not
 // create is somebody typing, and the rule the variable exists for - a Mate
@@ -105,7 +105,7 @@ func shortCommit(sha string) string {
 }
 
 // mergeRefusal is every refusal of this command: a coded error whose message
-// starts with the same three words, because a reader scanning a Mate's pane
+// starts with the same three words, because a reader scanning a Mate's turn
 // needs to see at a glance that nothing happened.
 func mergeRefusal(code observability.Code, msg string) error {
 	return observability.NewError(code, "merge refused: "+msg)

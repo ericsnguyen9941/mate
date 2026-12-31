@@ -75,9 +75,9 @@ func newCLI() cli {
 	}
 }
 
-// caller is who typed the command, read from the pane environment rather
-// than from a flag: spawn injects MATE_CALLER=mate into a Mate's pane and
-// MATE_CALLER=crew into a Crew's, and anything else is the captain
+// caller is who runs the command, read from the environment rather than from
+// a flag: spawn gives a Mate MATE_CALLER=mate and a Crew MATE_CALLER=crew, and
+// anything else is the captain
 // (spawn.NormaliseCaller).
 func (c cli) caller() string {
 	return spawn.NormaliseCaller(c.getenv(config.EnvCaller))

@@ -23,7 +23,7 @@ const (
 	OpReload     = "reload"
 	// The captain's ops from a page (CON-142): what the REPL's composer,
 	// Esc, a news answer and a topic's session do, so a message typed on
-	// the dashboard is the same turn as one typed in the Mate's pane.
+	// the dashboard is the same turn as one typed in the REPL.
 	OpSubmit       = "submit"
 	OpInterrupt    = "interrupt"
 	OpAnswer       = "answer"

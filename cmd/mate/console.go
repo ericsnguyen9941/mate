@@ -163,7 +163,7 @@ func runConsole(dir string, stdout, stderr io.Writer) error {
 	_, build := core.Build()
 	hint := readFailedHint(ws, build)
 	load := boundedLoad(consoleLoad(client.Snapshot, bindings, coreNotices(client, status.Notices)), consoleReadWait, hint)
-	act := tuiAction(client.Act, h)
+	act := client.Act
 
 	notice := ""
 	dashboardURL := consoleDashboardURL(status)
@@ -300,19 +300,6 @@ func consoleLoad(snapshot coreapi.LoadFunc, bindings []query.CommandBinding, not
 			snap.Runtime.Notice += line
 		}
 		return snap, nil
-	}
-}
-
-// tuiAction is what the console's TUI presses: act, the core's Act, with
-// every request HeadlessOnly in a terminal the console cannot split (h is
-// nil: neither WezTerm nor Ghostty), which has no column to show a pane
-// Mate in (CON-205). A page's request says so itself (internal/dashboard's
-// coreRequest).
-func tuiAction(act coreapi.ActionFunc, h host.Host) coreapi.ActionFunc {
-	headlessOnly := h == nil
-	return func(ctx context.Context, req coreapi.ActionRequest) (string, error) {
-		req.HeadlessOnly = headlessOnly
-		return act(ctx, req)
 	}
 }
 

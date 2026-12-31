@@ -346,8 +346,8 @@ func TestMergeCrewRefusesADirtyPrimaryRepo(t *testing.T) {
 
 func TestCallerFromEnvDefaultsToTheCaptain(t *testing.T) {
 	// The default matters: a missing MATE_CALLER is somebody's own shell,
-	// and the yolo rule must never be skipped because a Mate's pane lost a
-	// variable. A Mate's pane always has it, because spawn injects it.
+	// and the yolo rule must never be skipped because a Mate lost a
+	// variable. A Mate always has it, because spawn sets it.
 	for _, tc := range []struct{ raw, want string }{
 		{"", spawn.CallerUser},
 		{"  ", spawn.CallerUser},

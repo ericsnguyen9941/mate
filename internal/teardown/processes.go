@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -13,18 +12,12 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/process"
 )
 
-// interactive are the programs a person may have open in a crew's
-// worktree - a shell, an editor. The worktree going away is all they need
-// to notice; mate does not kill them.
-var interactive = map[string]bool{
-	"zsh": true, "bash": true, "sh": true, "fish": true, "nu": true, "tmux": true,
-	"vim": true, "nvim": true, "emacs": true, "zed": true, "Zed": true, "Code": true, "code": true,
-}
-
 // Processes stops what still runs with its working directory inside the
 // worktree once the crew's agent is gone: a dev server, a file watcher, an
 // xcodebuild the crew started in the background. It asks with SIGTERM and
-// ends it with SIGKILL after Grace.
+// ends it with SIGKILL after Grace. A program a person may have open there
+// (process.InDir.Interactive) is left alone: the worktree going away is all
+// it needs to notice.
 type Processes struct {
 	Runner process.Runner
 	// Grace is how long a process gets after SIGTERM; zero is 5 s.
@@ -39,9 +32,7 @@ func (p Processes) Sweep(ctx context.Context, targets []Target, dry bool) ([]str
 	if run == nil {
 		run = process.ExecRunner{}
 	}
-	// -d cwd alone lists every process's working directory; -F pcn prints
-	// pid, command and path one field per line.
-	res, err := run.Run(ctx, process.Spec{Name: "lsof", Args: []string{"-n", "-w", "-d", "cwd", "-F", "pcn"}})
+	all, err := process.WorkingDirs(ctx, run)
 	if err != nil {
 		if missing(err) {
 			return nil, nil
@@ -49,26 +40,10 @@ func (p Processes) Sweep(ctx context.Context, targets []Target, dry bool) ([]str
 		return nil, fmt.Errorf("processes: %v", err)
 	}
 	self, parent := os.Getpid(), os.Getppid()
-	type proc struct {
-		pid  int
-		name string
-	}
-	var owned []proc
-	cur := proc{}
-	for _, line := range strings.Split(string(res.Stdout), "\n") {
-		if line == "" {
-			continue
-		}
-		switch line[0] {
-		case 'p':
-			cur = proc{}
-			cur.pid, _ = strconv.Atoi(line[1:])
-		case 'c':
-			cur.name = line[1:]
-		case 'n':
-			if cur.pid > 1 && cur.pid != self && cur.pid != parent && !interactive[cur.name] && owns(targets, line[1:]) {
-				owned = append(owned, cur)
-			}
+	var owned []process.InDir
+	for _, pr := range all {
+		if pr.PID > 1 && pr.PID != self && pr.PID != parent && !pr.Interactive() && owns(targets, pr.Dir) {
+			owned = append(owned, pr)
 		}
 	}
 	signal := p.Signal
@@ -82,27 +57,27 @@ func (p Processes) Sweep(ctx context.Context, targets []Target, dry bool) ([]str
 	var removed, failed []string
 	for _, pr := range owned {
 		if dry {
-			removed = append(removed, fmt.Sprintf("process %s %d", pr.name, pr.pid))
+			removed = append(removed, fmt.Sprintf("process %s %d", pr.Name, pr.PID))
 			continue
 		}
-		if err := signal(pr.pid, syscall.SIGTERM); err != nil {
+		if err := signal(pr.PID, syscall.SIGTERM); err != nil {
 			continue // already gone
 		}
 		deadline := time.Now().Add(grace)
-		for signal(pr.pid, 0) == nil && time.Now().Before(deadline) {
+		for signal(pr.PID, 0) == nil && time.Now().Before(deadline) {
 			select {
 			case <-ctx.Done():
 				return removed, ctx.Err()
 			case <-time.After(100 * time.Millisecond):
 			}
 		}
-		if signal(pr.pid, 0) == nil {
-			if err := signal(pr.pid, syscall.SIGKILL); err != nil {
-				failed = append(failed, fmt.Sprintf("process %s %d: %v", pr.name, pr.pid, err))
+		if signal(pr.PID, 0) == nil {
+			if err := signal(pr.PID, syscall.SIGKILL); err != nil {
+				failed = append(failed, fmt.Sprintf("process %s %d: %v", pr.Name, pr.PID, err))
 				continue
 			}
 		}
-		removed = append(removed, fmt.Sprintf("process %s %d", pr.name, pr.pid))
+		removed = append(removed, fmt.Sprintf("process %s %d", pr.Name, pr.PID))
 	}
 	if len(failed) > 0 {
 		return removed, fmt.Errorf("%s", strings.Join(failed, "; "))

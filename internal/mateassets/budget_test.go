@@ -24,16 +24,7 @@ const (
 )
 
 func TestRenderedManualFitsCodexProjectDocBudget(t *testing.T) {
-	for _, headless := range []bool{false, true} {
-		p := fixedParams()
-		p.Headless = headless
-		checkManualBudget(t, p)
-	}
-}
-
-func checkManualBudget(t *testing.T, p Params) {
-	t.Helper()
-	out, err := Render(p)
+	out, err := Render(fixedParams())
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}

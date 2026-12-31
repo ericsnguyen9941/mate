@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/nguyenngocanh94/mate/internal/memory"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
@@ -43,12 +42,6 @@ func TestMateRefresherVerifiesTheCheckpointReceipt(t *testing.T) {
 				t.Fatal(err)
 			}
 			deps.NewSessionID = func() string { return "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" }
-			rt := deps.Runtime.(*runtime.Fake)
-			handle, _, err := spawn.MateHandle(ctx, w, deps, "shop")
-			if err != nil {
-				t.Fatal(err)
-			}
-			rt.SetReadOutput(handle, claudeEmptyScreen)
 			finished := false
 			deps.Sleep = func(context.Context, time.Duration) error {
 				if finished {

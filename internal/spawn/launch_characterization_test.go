@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -24,9 +25,9 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
-// The launch characterization pins, byte for byte, what a Mate start and a
-// Crew spawn hand to Herdr and write to disk, for both harnesses: the Herdr
-// argv, every field of the harness LaunchSpec (env set, env unset, delivery,
+// The launch characterization pins, byte for byte, what a Mate start hands its
+// host and a Crew spawn hands Herdr, and what each writes to disk (a Mate's
+// launch among it, as launch.json), for every harness that runs one: the argv, every field of the harness LaunchSpec (env set, env unset, delivery,
 // profile), the pane environment, the first prompt, and every file the
 // launch leaves anywhere the test can see. It is the safety net for the
 // harness registry plan (docs/plans/harness-registry-2026-09-30.md, section
@@ -43,8 +44,6 @@ type launchFixture struct {
 	rt   *runtime.Fake
 	rec  *promptRecorder
 	deps spawn.Deps
-	// codexSessions is where the registered Codex reads its rollouts.
-	codexSessions string
 	// roots are the directories a launch could write to.
 	roots []string
 	// places are replaced by their names wherever they appear; sizes are
@@ -73,7 +72,7 @@ func newLaunchFixture(t *testing.T, crew bool, env map[string]string) *launchFix
 	if crew {
 		w = crewWorkspace(t, "shop")
 	} else {
-		w = newWorkspace(t, "shop")
+		w = shortWorkspace(t, "shop")
 	}
 	rt := runtime.NewFake()
 	rec := &promptRecorder{Fake: rt}
@@ -81,7 +80,7 @@ func newLaunchFixture(t *testing.T, crew bool, env map[string]string) *launchFix
 	deps.Runtime = rec
 	codexSessions := t.TempDir()
 	deps.Harnesses = codexSessionsIn(t, codexSessions)
-	f := &launchFixture{w: w, rt: rt, rec: rec, deps: deps, codexSessions: codexSessions}
+	f := &launchFixture{w: w, rt: rt, rec: rec, deps: deps}
 	f.places = []placeholder{
 		{w.Root(), "{{WORKSPACE}}"},
 		{home, "{{HOME}}"},
@@ -241,6 +240,41 @@ func (f *launchFixture) snapshot(t *testing.T, pane string) string {
 	for _, n := range launch.Notes() {
 		line("- %s", n)
 	}
+	f.writeFiles(t, &b)
+	return f.normalize(b.String())
+}
+
+// mateSnapshot renders the last host start of a Mate and every file the
+// starts since f.before created, changed or removed.
+func (f *launchFixture) mateSnapshot(t *testing.T, play *hostPlay) string {
+	t.Helper()
+	var b strings.Builder
+	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
+	spec := play.starts[len(play.starts)-1]
+	line("starts: %d", len(play.starts))
+	line("")
+	line("== host ==")
+	line("dir: %s", spec.Dir)
+	line("log: %s", spec.Log)
+	for _, a := range spec.Argv {
+		line("%q", a)
+	}
+	line("")
+	line("== host env (mate's and the harness's own) ==")
+	for _, kv := range spec.Env {
+		if key, _, _ := strings.Cut(kv, "="); strings.HasPrefix(key, "MATE_") || slices.Contains(catalog.Default().EnvKeys(), key) {
+			line("%s", kv)
+		}
+	}
+	f.writeFiles(t, &b)
+	return f.normalize(b.String())
+}
+
+// writeFiles renders every file the launches since f.before created, changed
+// or removed under the fixture's directories.
+func (f *launchFixture) writeFiles(t *testing.T, b *strings.Builder) {
+	t.Helper()
+	line := func(format string, args ...any) { fmt.Fprintf(b, format+"\n", args...) }
 	line("")
 	line("== files the launch created or changed ==")
 	after := f.collect(t)
@@ -265,10 +299,9 @@ func (f *launchFixture) snapshot(t *testing.T, pane string) string {
 		case existed && was == now:
 			continue
 		default:
-			f.writeFile(&b, path, now, was, existed)
+			f.writeFile(b, path, now, was, existed)
 		}
 	}
-	return f.normalize(b.String())
 }
 
 // fileState is one file as the snapshot sees it.
@@ -279,8 +312,7 @@ type fileState struct {
 
 // collect reads every regular file under the fixture's directories. Git's
 // own directories are skipped except the one file mate writes into them,
-// info/exclude. The Codex sessions directory holds only what the test
-// itself wrote to model a rollout, so it is not a launch output.
+// info/exclude.
 func (f *launchFixture) collect(t *testing.T) map[string]fileState {
 	t.Helper()
 	out := map[string]fileState{}
@@ -425,11 +457,6 @@ func TestLaunchCharacterizationMate(t *testing.T) {
 		// CLAUDE_CONFIG_DIR set: the launch assigns it instead of unsetting it.
 		{name: "mate-claude-fresh-config-dir", kind: claude.KindClaude, env: map[string]string{claude.ClaudeConfigDirEnv: "dir"}},
 		{name: "mate-claude-resume", kind: claude.KindClaude, resume: true},
-		{name: "mate-codex-fresh-default", kind: codex.KindCodex},
-		{name: "mate-codex-fresh-model-effort", kind: codex.KindCodex, mate: store.MateConfig{Model: "gpt-5.5", Effort: "high"}},
-		// Codex does not take max: recorded, left out of the argv.
-		{name: "mate-codex-fresh-effort-omitted", kind: codex.KindCodex, mate: store.MateConfig{Effort: "max"}},
-		{name: "mate-codex-resume", kind: codex.KindCodex, resume: true},
 		// Plugins add their skills to the Mate's directory and their MCP
 		// servers as mcp-plugins.json; the argv is mate-claude-fresh-default's
 		// plus --mcp-config last, fresh and resumed.
@@ -471,20 +498,16 @@ func TestLaunchCharacterizationMate(t *testing.T) {
 			}
 			f.before = f.collect(t)
 			ctx := context.Background()
+			play := playHost(t, f.w, &f.deps, "shop")
 			req := spawn.StartRequest{Project: "shop", Harness: tc.kind, Resume: true}
 			res, err := spawn.StartMate(ctx, f.w, f.deps, req)
 			if err != nil {
 				t.Fatalf("StartMate: %v", err)
 			}
 			if tc.resume {
-				if tc.kind == codex.KindCodex {
-					setSessionRef(t, f.rt, f.w, res.Agent, codexSessionA)
-					writeCodexRollout(t, f.codexSessions, codexSessionA, f.w.MateDir("shop"), f.deps.Now())
-				}
 				if _, err := spawn.StopMate(ctx, f.w, f.deps, "shop"); err != nil {
 					t.Fatalf("StopMate: %v", err)
 				}
-				f.rec.prompts = nil
 				res, err = spawn.StartMate(ctx, f.w, f.deps, req)
 				if err != nil {
 					t.Fatalf("resumed StartMate: %v", err)
@@ -495,7 +518,8 @@ func TestLaunchCharacterizationMate(t *testing.T) {
 			} else if res.Resumed {
 				t.Fatalf("a first start resumed: %+v", res)
 			}
-			checkLaunchGolden(t, tc.name, f.snapshot(t, res.Pane))
+			noHerdr(t, f.rt, 0)
+			checkLaunchGolden(t, tc.name, f.mateSnapshot(t, play))
 		})
 	}
 }

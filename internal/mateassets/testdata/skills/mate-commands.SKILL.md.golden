@@ -84,7 +84,7 @@ This is that form: "The repository has no files yet, so there is no page to add 
 - `/usr/local/bin/mate news list shop` - the open ones. When an event only adds to a matter that already has an open news, add the line to it with `news update shop <id> "<line>"` instead of opening another; `--ask` puts that news's question to the captain again, reworded: the text becomes its question and the old options go.
 - `/usr/local/bin/mate news close shop <id> --reason "<one line>"` - once its own question is answered and the captain's words are in the task. `--dropped` closes a news whose question went away before the captain answered.
 
-The captain answers a news by typing to you, often beginning `#<id>`.
+How an answer reaches you: a message that begins `[news #<id> · <title>]` is the captain answering that news, the question after `Hỏi:` and their answer after `Trả lời:`; it does not belong to the chat. Act on it as you would on their answer in the chat, and reply in a sentence or two (the reply shows in that news). When the captain writes `#<id> …` in the chat, the app turns it into that answer.
 
 When the captain's words left the question unclear, act on what they settled, leave the news open, and put its question again with `news update shop <id> "<question>" --ask`.
 
@@ -167,4 +167,4 @@ A board shortcut is a project-scoped command in `/ws/.mate/console.yaml`, follow
 
 Plugins are installed per workspace, by the captain: `mate plugin add <package-path> --as <instance-id> [--set key=value ...] [--key <key>]`, without `--project`; every project's Mate receives it at its next start. Give that command when asked.
 `mate plugin doctor [<instance-id>]` checks them offline and `mate plugin list` shows them.
-You never log in to a plugin: after a change and a restart, the captain runs `/mcp` in your pane, and only one live read through its tools proves it works.
+You never log in to a plugin: after a change and a restart, the captain runs `/mcp` in your session, opened with `mate mate-agent tui shop`, and only one live read through its tools proves it works.

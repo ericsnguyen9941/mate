@@ -2,28 +2,48 @@ package spawn_test
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
-	"github.com/nguyenngocanh94/mate/internal/harness/codex"
-	"github.com/nguyenngocanh94/mate/internal/observability"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
+	"github.com/nguyenngocanh94/mate/internal/matehost"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
-func TestStartMateWritesManualAndMeta(t *testing.T) {
-	// No captain settings.json: the Mate's settings are mate's alone.
+// mateFixture is a workspace whose Mate a test starts, and the host play that
+// stands in for its host. No captain settings.json is there: the Mate's
+// settings are mate's alone.
+func mateFixture(t *testing.T) (*store.Workspace, spawn.Deps, *hostPlay) {
+	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv(claude.ClaudeConfigDirEnv, "")
-	w := newWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	w := shortWorkspace(t, "shop")
+	deps := fakeDeps(t, nil)
+	play := playHost(t, w, &deps, "shop")
+	return w, deps, play
+}
+
+// launchArgv is the launch shop's host was last given.
+func launchArgv(t *testing.T, w *store.Workspace) []string {
+	t.Helper()
+	l, err := matehost.ReadLaunch(w.MateDir("shop"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return append([]string{l.Program}, l.Args...)
+}
+
+func TestStartMateWritesManualAndMeta(t *testing.T) {
+	w, deps, play := mateFixture(t)
 
 	res, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
 	if err != nil {
@@ -69,16 +89,15 @@ func TestStartMateWritesManualAndMeta(t *testing.T) {
 	want := map[string]string{
 		spawn.MetaHarness:    "claude",
 		spawn.MetaAgent:      "mate-shop",
-		spawn.MetaPane:       res.Pane,
-		spawn.MetaTab:        res.Tab,
-		spawn.MetaWorkspace:  res.Workspace,
+		spawn.MetaPID:        strconv.Itoa(res.PID),
+		spawn.MetaSocket:     matehost.SocketPath(mateDir),
 		spawn.MetaSession:    w.Session(),
 		spawn.MetaSessionID:  "11111111-2222-3333-4444-555555555555",
 		spawn.MetaStartedAt:  "2026-09-17T10:00:00Z",
 		spawn.MetaLaunchedAt: "2026-09-17T10:00:00Z",
 		spawn.MetaModel:      "opus",
 		spawn.MetaEffort:     "medium",
-		spawn.MetaMode:       spawn.ModePane,
+		spawn.MetaMode:       spawn.ModeHeadless,
 	}
 	for k, v := range want {
 		if meta[k] != v {
@@ -92,12 +111,12 @@ func TestStartMateWritesManualAndMeta(t *testing.T) {
 		t.Errorf("meta has %d keys (%v), want exactly %d", len(meta), meta, len(want))
 	}
 
-	// The launch carries the session id task 10 resumes from, and the pane
-	// the agent started in is the Mate's own cwd.
-	if len(rt.StartArgv) != 1 {
-		t.Fatalf("StartArgv = %v, want one start", rt.StartArgv)
+	// The launch carries the session id task 10 resumes from, and the host
+	// runs in the Mate's own directory.
+	if len(play.starts) != 1 || play.starts[0].Dir != mateDir {
+		t.Fatalf("host starts = %+v, want one in %s", play.starts, mateDir)
 	}
-	argv := rt.StartArgv[0]
+	argv := launchArgv(t, w)
 	if !slices.Contains(argv, "--session-id") || !slices.Contains(argv, "11111111-2222-3333-4444-555555555555") {
 		t.Fatalf("argv %v carries no --session-id", argv)
 	}
@@ -106,142 +125,120 @@ func TestStartMateWritesManualAndMeta(t *testing.T) {
 	if slices.Contains(argv, "--append-system-prompt-file") || slices.Contains(argv, "--append-system-prompt") {
 		t.Fatalf("argv %v carries a context flag; the cwd's CLAUDE.md already loads the manual", argv)
 	}
-	tab, ok := rt.Tabs[res.Pane]
-	if !ok {
-		t.Fatalf("pane %s is not a live tab", res.Pane)
+	// The `tui` script opens the session in the harness's own TUI, from any
+	// terminal: the start says where it is.
+	if res.TUIScript != filepath.Join(mateDir, matehost.TUIName) || res.TUINote != "" {
+		t.Fatalf("tui script = %q, note %q", res.TUIScript, res.TUINote)
 	}
-	if tab.Label != "mate" {
-		t.Fatalf("tab label = %q, want mate", tab.Label)
+	script, err := os.ReadFile(res.TUIScript)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if tab.Cwd != mateDir {
-		t.Fatalf("tab cwd = %q, want %q", tab.Cwd, mateDir)
+	if want := matehost.TUIScript(spawn.TUIArgv(deps.Binary, w.Root(), "shop")); string(script) != want {
+		t.Fatalf("tui script = %q, want %q", script, want)
+	}
+	if st, err := os.Stat(res.TUIScript); err != nil || st.Mode().Perm() != 0o755 {
+		t.Fatalf("tui script = %v, %v, want it executable", st, err)
 	}
 }
 
-func TestStartMateRefusesWhenHerdrStillHasTheAgent(t *testing.T) {
-	w := newWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+// A Mate whose `tui` script cannot be written runs all the same; the start
+// says what does the same.
+func TestStartMateRunsWithoutItsTUIScript(t *testing.T) {
+	w, deps, _ := mateFixture(t)
+	if err := os.MkdirAll(filepath.Join(w.MateDir("shop"), matehost.TUIName, "taken"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	res, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
+	if err != nil {
+		t.Fatalf("StartMate: %v", err)
+	}
+	if res.TUIScript != "" || !strings.Contains(res.TUINote, "mate mate-agent tui shop") || !w.MateHeadless("shop") {
+		t.Fatalf("result = %+v, want a running Mate and the command that opens its TUI", res)
+	}
+}
+
+func TestStartMateRefusesWhileTheHostRuns(t *testing.T) {
+	w, deps, play := mateFixture(t)
 	if _, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"}); err != nil {
 		t.Fatalf("first StartMate: %v", err)
 	}
-
-	_, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
-	if err == nil {
-		t.Fatal("a second start must be refused while Herdr still has the agent")
+	for _, req := range []spawn.StartRequest{{Project: "shop"}, {Project: "shop", Fresh: true}} {
+		_, err := spawn.StartMate(context.Background(), w, deps, req)
+		if err == nil || !strings.Contains(err.Error(), "already running") {
+			t.Fatalf("start over a running Mate = %v, want it to say the Mate is already running", err)
+		}
 	}
-	if !strings.Contains(err.Error(), "already running") {
-		t.Fatalf("error = %v, want it to say the Mate is already running", err)
-	}
-	if got := len(rt.StartArgv); got != 1 {
+	if got := len(play.starts); got != 1 {
 		t.Fatalf("%d starts, want the refusal to have launched nothing", got)
 	}
 }
 
-func TestStartMateProceedsOverStaleMeta(t *testing.T) {
-	w := newWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+// deafHost makes every host start from now on one that runs but never answers,
+// and calls started once it is there.
+func deafHost(play *hostPlay, deps *spawn.Deps, started func()) {
+	deps.Hosts = spawn.HostFuncs{Signal: play.signal, Start: func(spec spawn.HostSpec) (int, <-chan struct{}, error) {
+		release, ok, err := play.w.TryMateLock(play.project, matehost.HostLock)
+		if err != nil || !ok {
+			return 0, nil, fmt.Errorf("the host lock is held (%v)", err)
+		}
+		exited := make(chan struct{})
+		play.mu.Lock()
+		play.next++
+		pid := play.next
+		play.hosts[pid] = &playedHost{end: sync.OnceFunc(func() { release(); close(exited) }), exited: exited}
+		play.mu.Unlock()
+		started()
+		return pid, exited, nil
+	}}
+}
+
+// A start that fails after its host was started ends that host and leaves no
+// mate.meta, the stale one it found included: it names a host nobody owns.
+func TestStartMateCompensatesAfterItsHostStarted(t *testing.T) {
+	w, deps, play := mateFixture(t)
+	deps.ReadinessTimeout = 50 * time.Millisecond
 	first, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
 	if err != nil {
 		t.Fatalf("first StartMate: %v", err)
 	}
-
-	// The pane died behind mate's back: the meta still names the agent,
-	// Herdr no longer does.
-	rt.ClosePane(first.Pane)
-
-	second, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
-	if err != nil {
-		t.Fatalf("StartMate over a stale meta: %v", err)
-	}
-	if !second.StaleMeta {
-		t.Fatal("the start must report that the meta it found was stale")
-	}
-	meta := readMeta(t, w, "shop")
-	if meta[spawn.MetaPane] != second.Pane || meta[spawn.MetaPane] == first.Pane {
-		t.Fatalf("meta pane = %q, want the new pane %q", meta[spawn.MetaPane], second.Pane)
-	}
-}
-
-func TestStartMateCompensatesAfterTabCreation(t *testing.T) {
-	w := newWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
-	// Readiness fails after the agent is live: everything created by this
-	// start must be undone.
-	rt.WaitErr = errors.New("herdr wait exploded")
-
-	_, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
-	if err == nil {
-		t.Fatal("StartMate must fail when readiness cannot be observed")
-	}
-	if _, statErr := os.Stat(w.MateMeta("shop")); !os.IsNotExist(statErr) {
-		t.Fatalf("a failed start left a mate.meta: %v", statErr)
-	}
-	if len(rt.Agents) != 0 {
-		t.Fatalf("agents left behind: %v", rt.Agents)
-	}
-	if len(rt.Tabs) != 0 {
-		t.Fatalf("tabs left behind: %v", rt.Tabs)
-	}
-	if !slices.Contains(rt.Calls, "StopAgent:force") {
-		t.Fatalf("calls %v: compensation did not force-stop the agent", rt.Calls)
-	}
-}
-
-func TestStartMateCompensationClearsAStaleMeta(t *testing.T) {
-	w := newWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
-	first, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
-	if err != nil {
-		t.Fatalf("first StartMate: %v", err)
-	}
-	rt.ClosePane(first.Pane)
-	rt.WaitErr = errors.New("herdr wait exploded")
+	play.kill(t, first.PID)
+	deafHost(play, &deps, func() {})
 
 	if _, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"}); err == nil {
-		t.Fatal("StartMate must fail when readiness cannot be observed")
+		t.Fatal("StartMate must fail when its host never answers")
 	}
-	if _, statErr := os.Stat(w.MateMeta("shop")); !os.IsNotExist(statErr) {
-		t.Fatal("a failed start must not leave the previous mate.meta behind: it names a pane nobody owns")
-	}
+	assertNothingLeft(t, w, play, first.PID+1)
 }
 
-func TestStartMateCodexWritesTheDiscoveryFile(t *testing.T) {
-	w := newWorkspace(t, "blog")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+// Quitting the Console mid-start cancels the start's context. The
+// compensation must still end the host: with the cancelled context it would
+// fail at once and leave the Mate running unrecorded.
+func TestStartMateCleansUpAfterItsContextIsCancelled(t *testing.T) {
+	w, deps, play := mateFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	deafHost(play, &deps, cancel)
+	if _, err := spawn.StartMate(ctx, w, deps, spawn.StartRequest{Project: "shop"}); err == nil {
+		t.Fatal("StartMate succeeded although its context was cancelled mid-start")
+	}
+	assertNothingLeft(t, w, play, 4101)
+}
 
-	res, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "blog", Harness: codex.KindCodex})
-	if err != nil {
-		t.Fatalf("StartMate codex: %v", err)
+// assertNothingLeft fails unless a failed start signalled its host pid, which
+// is then gone, and left no mate.meta.
+func assertNothingLeft(t *testing.T, w *store.Workspace, play *hostPlay, pid int) {
+	t.Helper()
+	if want := fmt.Sprintf("%s %d", syscall.SIGTERM, pid); !slices.Contains(play.signals, want) {
+		t.Fatalf("signals = %q, want %q", play.signals, want)
 	}
-	if res.SessionID != "" {
-		t.Fatalf("session id = %q, want empty for Codex", res.SessionID)
+	release, ok, err := w.TryMateLock("shop", matehost.HostLock)
+	if err != nil || !ok {
+		t.Fatalf("the host of a failed start still runs (%v)", err)
 	}
-	override := codex.CodexInstructionPath(w.MateDir("blog"))
-	manual, err := os.ReadFile(override)
-	if err != nil {
-		t.Fatalf("%s: %v", override, err)
-	}
-	same, err := os.ReadFile(filepath.Join(w.MateDir("blog"), "AGENTS.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(manual) != string(same) {
-		t.Fatal("the Codex discovery file must carry the same manual as AGENTS.md")
-	}
-	meta := readMeta(t, w, "blog")
-	if meta[spawn.MetaHarness] != "codex" {
-		t.Fatalf("meta harness = %q, want codex", meta[spawn.MetaHarness])
-	}
-	// session_id is written for every harness and is empty for Codex, which
-	// has no launch-time session identity: the key's absence would be a
-	// different statement from "there is none".
-	if v, ok := meta[spawn.MetaSessionID]; !ok || v != "" {
-		t.Fatalf("meta session_id = %q (present %v), want present and empty for Codex", v, ok)
+	release()
+	if _, err := os.Stat(w.MateMeta("shop")); !os.IsNotExist(err) {
+		t.Fatalf("a failed start left a mate.meta: %v", err)
 	}
 }
 
@@ -249,9 +246,7 @@ func TestStartMateCodexWritesTheDiscoveryFile(t *testing.T) {
 // stop must resume the harness session mate.meta kept, passing --resume
 // (never --session-id) and keeping session_id= unchanged.
 func TestStartMateResumesRecordedSessionID(t *testing.T) {
-	w := newWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	w, deps, _ := mateFixture(t)
 
 	first, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop", Resume: true})
 	if err != nil {
@@ -278,7 +273,7 @@ func TestStartMateResumesRecordedSessionID(t *testing.T) {
 		t.Fatalf("session_id changed on resume: %q -> %q", first.SessionID, second.SessionID)
 	}
 
-	argv := rt.StartArgv[len(rt.StartArgv)-1]
+	argv := launchArgv(t, w)
 	if !slices.Contains(argv, "--resume") || !slices.Contains(argv, first.SessionID) {
 		t.Fatalf("resumed argv %v carries no --resume %s", argv, first.SessionID)
 	}
@@ -299,9 +294,7 @@ func TestStartMateResumesRecordedSessionID(t *testing.T) {
 // it must overwrite the recorded session_id with a brand new one rather
 // than resuming, even though mate.meta still carries one to resume.
 func TestStartMateFreshMintsANewSessionID(t *testing.T) {
-	w := newWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	w, deps, _ := mateFixture(t)
 	deps.NewSessionID = idSequence(t, "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222")
 
 	first, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop", Resume: true})
@@ -323,7 +316,7 @@ func TestStartMateFreshMintsANewSessionID(t *testing.T) {
 		t.Fatal("--fresh must mint a session id different from the recorded one")
 	}
 
-	argv := rt.StartArgv[len(rt.StartArgv)-1]
+	argv := launchArgv(t, w)
 	if !slices.Contains(argv, "--session-id") || !slices.Contains(argv, second.SessionID) {
 		t.Fatalf("fresh argv %v carries no --session-id %s", argv, second.SessionID)
 	}
@@ -345,32 +338,20 @@ func TestStartMateFreshMintsANewSessionID(t *testing.T) {
 // mate.meta's harness disagreeing with the requested start must start fresh
 // and say so, not silently resume (or fail).
 func TestStartMateHarnessMismatchFallsBackToFresh(t *testing.T) {
-	w := newWorkspace(t, "blog")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
-
-	first, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "blog", Harness: claude.KindClaude, Resume: true})
-	if err != nil {
-		t.Fatalf("first StartMate: %v", err)
+	w, deps, _ := mateFixture(t)
+	if err := w.WriteMateMeta("shop", map[string]string{spawn.MetaHarness: "codex", spawn.MetaSession: w.Session(), spawn.MetaSessionID: "codex-session", spawn.MetaMode: spawn.ModeHeadless}); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := spawn.StopMate(context.Background(), w, deps, "blog"); err != nil {
-		t.Fatalf("StopMate: %v", err)
-	}
-
-	second, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "blog", Harness: codex.KindCodex, Resume: true})
+	res, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop", Resume: true})
 	if err != nil {
 		t.Fatalf("StartMate with a different harness: %v", err)
 	}
-	if second.Resumed {
-		t.Fatal("a harness mismatch must never resume")
+	if res.Resumed || res.SessionID == "codex-session" || slices.Contains(launchArgv(t, w), "codex-session") {
+		t.Fatalf("result = %+v: a harness mismatch must never resume", res)
 	}
-	if second.ResumeNote == "" {
-		t.Fatal("a harness mismatch must say why this start went fresh")
+	if !strings.Contains(res.ResumeNote, `mate.meta recorded harness "codex"`) {
+		t.Fatalf("resume note = %q, want it to say why this start went fresh", res.ResumeNote)
 	}
-	if second.SessionID != "" {
-		t.Fatalf("session id = %q, want empty for Codex", second.SessionID)
-	}
-	_ = first
 }
 
 func idSequence(t *testing.T, ids ...string) func() string {
@@ -387,20 +368,19 @@ func idSequence(t *testing.T, ids ...string) func() string {
 }
 
 func TestStartMateRefusesAnUnregisteredProject(t *testing.T) {
-	w := newWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	if _, err := spawn.StartMate(context.Background(), w, fakeDeps(t, rt), spawn.StartRequest{Project: "ghost"}); err == nil {
+	w, deps, play := mateFixture(t)
+	if _, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "ghost"}); err == nil {
 		t.Fatal("an unregistered project must be refused")
 	}
-	if len(rt.Calls) != 0 {
-		t.Fatalf("calls %v, want nothing to have reached Herdr", rt.Calls)
+	if len(play.starts) != 0 {
+		t.Fatalf("host starts = %+v, want none", play.starts)
 	}
 }
 
 // startedManual starts a Mate for shop and returns the manual it was given.
-func startedManual(t *testing.T, w *store.Workspace) string {
+func startedManual(t *testing.T, w *store.Workspace, deps spawn.Deps) string {
 	t.Helper()
-	if _, err := spawn.StartMate(context.Background(), w, fakeDeps(t, runtime.NewFake()), spawn.StartRequest{Project: "shop"}); err != nil {
+	if _, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"}); err != nil {
 		t.Fatalf("StartMate: %v", err)
 	}
 	manual, err := os.ReadFile(filepath.Join(w.MateDir("shop"), "AGENTS.md"))
@@ -413,14 +393,11 @@ func startedManual(t *testing.T, w *store.Workspace) string {
 // TestStartMateForAProjectWithNoRepo: a project with no repo still gets a
 // Mate (docs/mvp.md M9); its manual says no Crew can be spawned yet.
 func TestStartMateForAProjectWithNoRepo(t *testing.T) {
-	w, err := store.Init(t.TempDir(), store.Defaults{})
-	if err != nil {
+	w, deps, _ := mateFixture(t)
+	if err := w.SaveProject("shop", store.ProjectConfig{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.AddProject("shop", store.ProjectConfig{}); err != nil {
-		t.Fatal(err)
-	}
-	manual := startedManual(t, w)
+	manual := startedManual(t, w, deps)
 	if !strings.Contains(manual, "no repo yet") || !strings.Contains(manual, "mate project repo add shop <git-url|repo-path>") {
 		t.Fatal("the manual of a project with no repo does not say so, or how one is added")
 	}
@@ -429,7 +406,7 @@ func TestStartMateForAProjectWithNoRepo(t *testing.T) {
 // TestStartMateForAProjectWithTwoRepos: the manual lists every repo with
 // its absolute path and its own default branch.
 func TestStartMateForAProjectWithTwoRepos(t *testing.T) {
-	w := newWorkspace(t, "shop")
+	w, deps, _ := mateFixture(t)
 	api := filepath.Join(w.ProjectHome("shop"), "api")
 	if err := os.MkdirAll(api, 0o755); err != nil {
 		t.Fatal(err)
@@ -438,7 +415,7 @@ func TestStartMateForAProjectWithTwoRepos(t *testing.T) {
 	if _, err := w.AddRepo("shop", store.RepoConfig{Name: "api", Path: api, DefaultBranch: "develop"}); err != nil {
 		t.Fatal(err)
 	}
-	manual := startedManual(t, w)
+	manual := startedManual(t, w, deps)
 	for _, row := range []string{
 		"| `shop` | `" + w.RepoDir("shop/shop") + "` | `main` |",
 		"| `api` | `" + api + "` | `develop` |",
@@ -449,15 +426,13 @@ func TestStartMateForAProjectWithTwoRepos(t *testing.T) {
 	}
 }
 
-// TestStartMateAdoptsAnInterruptedStart: a start interrupted after Herdr
-// launched the agent (the Console quit mid-start) leaves the Mate running
-// with no mate.meta. The next start adopts it - no second launch, which
-// Herdr would refuse by name, and no stop, which would lose its
-// conversation.
+// TestStartMateAdoptsAnInterruptedStart: a start interrupted after the host
+// came up (the Console quit mid-start) leaves the Mate running with no
+// mate.meta. The next start adopts it - no second host, which would not get
+// the host lock, and no stop, which would lose its conversation - and keeps
+// the harness it runs, whatever the start asked for.
 func TestStartMateAdoptsAnInterruptedStart(t *testing.T) {
-	w := newWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	w, deps, play := mateFixture(t)
 	first, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
 	if err != nil {
 		t.Fatalf("first StartMate: %v", err)
@@ -465,114 +440,27 @@ func TestStartMateAdoptsAnInterruptedStart(t *testing.T) {
 	if err := os.Remove(w.MateMeta("shop")); err != nil {
 		t.Fatal(err)
 	}
+	deps.NewSessionID = func() string { return "22222222-2222-2222-2222-222222222222" }
 
 	second, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
 	if err != nil {
 		t.Fatalf("StartMate over an interrupted start: %v", err)
 	}
-	if got := len(rt.StartArgv); got != 1 {
-		t.Fatalf("%d launches, want the running agent adopted, not launched again", got)
+	if len(play.starts) != 1 || len(play.signals) != 0 {
+		t.Fatalf("starts %+v, signals %q; want the running host adopted", play.starts, play.signals)
 	}
-	if slices.Contains(rt.Calls, "StopAgent:force") {
-		t.Fatalf("calls %v: the adopted Mate was stopped", rt.Calls)
+	if !second.Adopted || !strings.Contains(second.ResumeNote, fmt.Sprintf("adopted the headless host (pid %d)", first.PID)) {
+		t.Fatalf("result = %+v, want it to say the host was adopted", second)
 	}
 	meta := readMeta(t, w, "shop")
-	if meta[spawn.MetaPane] != first.Pane || meta[spawn.MetaAgent] != first.Agent || second.Pane != first.Pane {
-		t.Fatalf("meta %v / result pane %q, want the running agent %s in pane %s recorded", meta, second.Pane, first.Agent, first.Pane)
-	}
-	if !second.Adopted || !strings.Contains(second.ResumeNote, "adopted agent "+first.Agent) {
-		t.Fatalf("result note = %q, want it to say the agent was adopted", second.ResumeNote)
-	}
-}
-
-// TestStartMateLeavesASameNamedAgentElsewhereAlone: an agent holding the
-// Mate's name but started outside the Mate directory is not this project's
-// Mate. The start refuses, and neither adopts nor stops it.
-func TestStartMateLeavesASameNamedAgentElsewhereAlone(t *testing.T) {
-	w := newWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
-	first, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
-	if err != nil {
-		t.Fatalf("first StartMate: %v", err)
-	}
-	if err := os.Remove(w.MateMeta("shop")); err != nil {
-		t.Fatal(err)
-	}
-	tab := rt.Tabs[first.Pane]
-	tab.Cwd = t.TempDir()
-	rt.Tabs[first.Pane] = tab
-
-	_, err = spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
-	if err == nil || observability.ExitCode(err) != observability.ExitStateConflict || !strings.Contains(err.Error(), "neither adopts nor stops") {
-		t.Fatalf("err = %v, want an already-exists refusal saying the agent is left alone", err)
-	}
-	if slices.Contains(rt.Calls, "StopAgent:force") || len(rt.Agents) != 1 {
-		t.Fatalf("calls %v, agents %v: the unrelated agent was touched", rt.Calls, rt.Agents)
-	}
-	if _, statErr := os.Stat(w.MateMeta("shop")); !os.IsNotExist(statErr) {
-		t.Fatalf("a refused start wrote mate.meta: %v", statErr)
-	}
-}
-
-// TestStartMateAdoptionKeepsTheRunningHarness: adopting never swaps the
-// agent's harness; asking for another one is refused with the fix.
-func TestStartMateAdoptionKeepsTheRunningHarness(t *testing.T) {
-	w := newWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
-	if _, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop", Harness: claude.KindClaude}); err != nil {
-		t.Fatalf("first StartMate: %v", err)
-	}
-	if err := os.Remove(w.MateMeta("shop")); err != nil {
-		t.Fatal(err)
-	}
-	_, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop", Harness: codex.KindCodex})
-	if err == nil || !strings.Contains(err.Error(), "left a claude Mate running") {
-		t.Fatalf("err = %v, want a refusal naming the running claude Mate", err)
-	}
-	if len(rt.Agents) != 1 || slices.Contains(rt.Calls, "StopAgent:force") {
-		t.Fatalf("agents %v calls %v: the running Mate was touched", rt.Agents, rt.Calls)
-	}
-}
-
-// cancelOnWait cancels the start's context the moment readiness is awaited,
-// the way quitting the Console mid-start does, and fails the wait.
-type cancelOnWait struct {
-	*runtime.Fake
-	cancel context.CancelFunc
-}
-
-func (c cancelOnWait) WaitAgent(ctx context.Context, h runtime.AgentHandle, until runtime.WaitCondition) (runtime.ObservedAgent, error) {
-	c.cancel()
-	return runtime.ObservedAgent{}, context.Canceled
-}
-
-// TestStartMateCleansUpAfterItsContextIsCancelled: quitting the Console
-// mid-start cancels the start's context. The compensation must still stop
-// the agent and close the tab it created - with the cancelled context every
-// Herdr call would fail at once and leave the Mate running unrecorded.
-func TestStartMateCleansUpAfterItsContextIsCancelled(t *testing.T) {
-	w := newWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	deps := fakeDeps(t, rt)
-	deps.Runtime = cancelOnWait{Fake: rt, cancel: cancel}
-
-	if _, err := spawn.StartMate(ctx, w, deps, spawn.StartRequest{Project: "shop"}); err == nil {
-		t.Fatal("StartMate succeeded although its context was cancelled mid-start")
-	}
-	if len(rt.Agents) != 0 || len(rt.Tabs) != 0 {
-		t.Fatalf("agents %v tabs %v left behind by a cancelled start", rt.Agents, rt.Tabs)
-	}
-	if _, statErr := os.Stat(w.MateMeta("shop")); !os.IsNotExist(statErr) {
-		t.Fatalf("a cancelled start left a mate.meta: %v", statErr)
+	if second.PID != first.PID || second.Harness != first.Harness || second.SessionID != first.SessionID ||
+		meta[spawn.MetaPID] != strconv.Itoa(first.PID) || meta[spawn.MetaAgent] != first.Agent || meta[spawn.MetaSessionID] != first.SessionID {
+		t.Fatalf("meta %v / result %+v, want host %d and its session %s recorded", meta, second, first.PID, first.SessionID)
 	}
 }
 
 func TestMateProfileComesFromProjectConfig(t *testing.T) {
-	w := newWorkspace(t, "shop")
+	w, deps, _ := mateFixture(t)
 	cfg, err := w.LoadProject("shop")
 	if err != nil {
 		t.Fatal(err)
@@ -581,8 +469,6 @@ func TestMateProfileComesFromProjectConfig(t *testing.T) {
 	if err := w.SaveProject("shop", cfg); err != nil {
 		t.Fatal(err)
 	}
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
 	if _, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"}); err != nil {
 		t.Fatal(err)
 	}
@@ -590,7 +476,7 @@ func TestMateProfileComesFromProjectConfig(t *testing.T) {
 	if meta[spawn.MetaModel] != "sonnet" || meta[spawn.MetaEffort] != "high" {
 		t.Fatal(meta)
 	}
-	argv := rt.StartArgv[0]
+	argv := launchArgv(t, w)
 	for flag, want := range map[string]string{"--model": "sonnet", "--effort": "high"} {
 		i := slices.Index(argv, flag)
 		if i < 0 || i+1 >= len(argv) || argv[i+1] != want {

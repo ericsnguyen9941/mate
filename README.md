@@ -158,11 +158,11 @@ Bản đồ đầy đủ: [docs/architecture.md](docs/architecture.md). Cách ch
 | Process | Việc |
 | --- | --- |
 | mate core | Engine của workspace: observer và timeline, outbox, auto daemon, recovery, giám sát host của Mate và của Crew, Office/City, notification. Chạy foreground khi captain chạy `mate`, hoặc chạy nền khi console bật nó. Mỗi workspace một core: nó giữ flock trên `.mate/core.lock` và phục vụ client trên `.mate/core.sock`. |
-| Host của Mate headless | Process nền riêng, ngoài Herdr, mỗi Mate một host; bật khi Mate start. Mỗi tin là một lượt `claude -p`. Nghe trên `host.sock`. Core giám sát và bật lại khi host chết, tối đa 3 lần trong 10 phút; dừng core không dừng host. |
+| Host của Mate | Process nền riêng, không có terminal, mỗi Mate một host; bật khi Mate start. Mỗi tin là một lượt `claude -p`. Nghe trên `host.sock`. Core giám sát và bật lại khi host chết, tối đa 3 lần trong 10 phút; dừng core không dừng host. |
 | Console | Giao diện terminal, client của core qua `core.sock`, không chạy engine. Mỗi workspace một console (`console.lock`). |
-| REPL của Mate | Khung chat với Mate headless, console hiện nó ở pane bên cạnh. Client của `host.sock`. |
+| REPL của Mate | Khung chat với Mate, console hiện nó ở pane bên cạnh. Client của `host.sock`. |
 | Office, Agent City | Trang web core phục vụ ở `127.0.0.1:7777` (`/office/`, `/city/`). |
-| TUI của Mate | Session của Mate headless mở tạm trong TUI của Claude, từ pane shell của Mate. Giữ `.mate/tui.lock`; trong lúc đó mọi UI chỉ xem. |
+| TUI của Mate | Session của Mate mở tạm trong TUI của Claude, từ terminal bất kỳ: `mate mate-agent tui <project>`, hoặc script `tui` trong thư mục của Mate. Giữ `.mate/tui.lock`; trong lúc đó mọi UI chỉ xem. |
 | Crew | TUI của harness trong pane Herdr (mặc định), hoặc agent không có terminal trong một host của Crew; làm việc trong `<workspace>/.worktrees/<p>-<crew>`. Mate spawn nó bằng lệnh CLI. Ghi dòng trạng thái vào file `.status`. |
 | Host của Crew | Chỉ khi project đặt `mate project crew-runner <p> direct`: process nền riêng, mỗi Crew một host, giữ stdin và stdout của agent, nghe trên `host.sock` của Crew. Core giám sát như host của Mate; dừng core không dừng host. |
 | PR watcher | Một process cho mỗi PR của Crew, do lệnh CLI hoặc recovery và auto daemon của core bật. PR merge hay đóng thì báo Mate qua outbox. |
@@ -181,7 +181,7 @@ flowchart LR
   subgraph core["mate core"]
     act["Engine.Act<br/>một lối vào cho mọi UI,<br/>một khoá cho mỗi đích"]
   end
-  act -- "chat, giao tin<br/>host.sock" --> host["host của Mate headless<br/>claude -p mỗi lượt"]
+  act -- "chat, giao tin<br/>host.sock" --> host["host của Mate<br/>claude -p mỗi lượt"]
   act -- "start/stop Mate<br/>internal/spawn" --> host
   act -- "stop/restart Crew" --> herdr["runtime.Adapter → Herdr"]
   herdr --> pane["pane của Crew"]
@@ -258,9 +258,9 @@ Mate chỉ chạy Claude Code: chỉ harness có lượt headless mới chạy �
 chạy `codex` (mặc định), `claude` hoặc `agy`. Mỗi harness là một package trong
 `internal/harness/<tên>`, đăng ký ở `internal/harness/catalog`.
 
-Herdr chỉ là lớp pane, như tmux: nó chạy TUI của Crew (và của Mate ở `mate.mode:
-pane`) cùng pane shell của Mate. Host của Mate headless, và host của Crew khi project
-đặt `crew-runner direct` (`claude`, `codex`, `agy`), chạy ngoài Herdr. mate gọi
+Herdr chỉ là lớp pane, như tmux: nó chạy TUI của Crew. Host của Mate, và host của
+Crew khi project đặt `crew-runner direct` (`claude`, `codex`, `agy`), chạy ngoài
+Herdr: start một Mate không cần Herdr. mate gọi
 Herdr qua `runtime.Adapter`. Mỗi workspace một session Herdr; tên của nó là dòng
 `Herdr` core in ra.
 

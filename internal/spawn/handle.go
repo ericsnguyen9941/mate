@@ -11,32 +11,12 @@ import (
 )
 
 // Resolving a recorded `.meta` into the live Herdr handle a pane operation
-// needs. StopMate, StopCrew and MateStatus each did this inline for their
-// own step; the console's message box (mvp.md task 15) and `mate send`
-// need exactly the same resolution for a pane they only want to type into,
-// so it is spelled once here.
+// needs, spelled once here for StopCrew, CrewStatus, `mate send` and the
+// console's message box (mvp.md task 15).
 //
 // A handle is not a liveness claim. It is the recorded identity plus the
 // session Herdr currently answers for; whether an agent is behind it is
 // what the caller's own next call establishes (mvp.md decision 8).
-
-// MateHandle resolves the Mate pane of one project.
-func MateHandle(ctx context.Context, w *store.Workspace, deps Deps, project string) (runtime.AgentHandle, harness.Kind, error) {
-	if err := store.ValidateProjectName(project); err != nil {
-		return runtime.AgentHandle{}, "", err
-	}
-	meta, err := w.ReadMateMeta(project)
-	if err != nil {
-		return runtime.AgentHandle{}, "", err
-	}
-	if store.MateHostDetached(meta) {
-		// Its host is a process of its own (CON-225): HostClient reaches it.
-		return runtime.AgentHandle{}, "", observability.NewError(observability.CodeStateConflict,
-			fmt.Sprintf("the Mate of %s runs headless outside Herdr; it has no pane, only its host's socket", project))
-	}
-	return agentHandle(ctx, w, deps, meta, project, MateTabLabel,
-		fmt.Sprintf("the Mate of %s is not running; %s names no agent", project, w.MateMeta(project)))
-}
 
 // CrewHandle resolves one crew's pane.
 func CrewHandle(ctx context.Context, w *store.Workspace, deps Deps, project, crew string) (runtime.AgentHandle, harness.Kind, error) {
@@ -62,7 +42,7 @@ func agentHandle(ctx context.Context, w *store.Workspace, deps Deps, meta map[st
 	}
 	if meta[MetaAgent] == "" || meta[MetaPane] == "" {
 		// One without the other is a half-written record, and neither is
-		// something to type into: StopMate/StopCrew drop both keys together.
+		// something to type into: StopCrew drops both keys together.
 		return runtime.AgentHandle{}, "", observability.NewError(observability.CodeStateConflict, stopped)
 	}
 	spec, err := deps.sessionSpec(w)

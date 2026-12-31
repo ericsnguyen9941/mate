@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/nguyenngocanh94/mate/internal/brief/brieftest"
@@ -15,53 +16,8 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/mateassets"
 	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
+	"github.com/nguyenngocanh94/mate/internal/store"
 )
-
-func TestStopMateConfirmsTheAgentIsGone(t *testing.T) {
-	w := newWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
-	started, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
-	if err != nil {
-		t.Fatalf("StartMate: %v", err)
-	}
-
-	res, err := spawn.StopMate(context.Background(), w, deps, "shop")
-	if err != nil {
-		t.Fatalf("StopMate: %v", err)
-	}
-	if res.Agent != started.Agent || res.AlreadyGone {
-		t.Fatalf("stop result = %+v, want it to have stopped a live agent", res)
-	}
-	if len(rt.Agents) != 0 {
-		t.Fatalf("agents left behind: %v", rt.Agents)
-	}
-	if _, ok := rt.Tabs[started.Pane]; ok {
-		t.Fatal("the Mate tab was not closed")
-	}
-	if !slices.Contains(rt.Calls, "StopAgent:graceful") {
-		t.Fatalf("calls %v: Claude has a graceful stop and it must be tried first", rt.Calls)
-	}
-	if !slices.Equal(rt.ExitPrompts, []string{"/exit"}) || res.Forced != "" {
-		t.Fatalf("exit prompts %q, forced %q: the stop types the exit Claude declares, and is not forced", rt.ExitPrompts, res.Forced)
-	}
-
-	meta := readMeta(t, w, "shop")
-	for _, gone := range []string{spawn.MetaAgent, spawn.MetaPane, spawn.MetaTab, spawn.MetaWorkspace} {
-		if _, ok := meta[gone]; ok {
-			t.Errorf("meta still carries %s=%s after a stop", gone, meta[gone])
-		}
-	}
-	if meta[spawn.MetaSessionID] != started.SessionID {
-		t.Errorf("meta session_id = %q, want %q kept for resume", meta[spawn.MetaSessionID], started.SessionID)
-	}
-	if meta[spawn.MetaHarness] != "claude" || meta[spawn.MetaSession] != w.Session() {
-		t.Errorf("meta = %v, want the harness and Herdr session kept", meta)
-	}
-	if meta[spawn.MetaStoppedAt] != "2026-09-17T10:00:00Z" {
-		t.Errorf("meta stopped_at = %q", meta[spawn.MetaStoppedAt])
-	}
-}
 
 // claudeWithout is Claude's profile with one capability declared unknown,
 // so a test can show the core asks the capability, not the kind.
@@ -105,20 +61,30 @@ func onlyClaudeWithout(t *testing.T, capability string) harness.Registry {
 	return reg
 }
 
-// The stop asks the profile, not the kind: the same Claude Mate is forced
-// when the registered profile declares no verified graceful stop, and the
-// result says why.
-func TestStopMateForcesWhenGracefulStopIsNotVerified(t *testing.T) {
-	w := newWorkspace(t, "shop")
+// deliveredCrew spawns Crew k3 on kind in a pane.
+func deliveredCrew(t *testing.T, w *store.Workspace, deps spawn.Deps, kind harness.Kind) spawn.CrewResult {
+	t.Helper()
+	res, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
+		Project: "shop", Crew: "k3", Harness: kind, BriefText: brieftest.Ship("work"),
+	})
+	if err != nil {
+		t.Fatalf("SpawnCrew: %v", err)
+	}
+	return res
+}
+
+// The stop of a Crew in a pane asks the profile, not the kind: the same
+// Claude Crew is forced when the registered profile declares no verified
+// graceful stop, and the result says why.
+func TestStopCrewForcesWhenGracefulStopIsNotVerified(t *testing.T) {
+	w := crewWorkspace(t, "shop")
 	rt := runtime.NewFake()
 	deps := fakeDeps(t, rt)
-	if _, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"}); err != nil {
-		t.Fatalf("StartMate: %v", err)
-	}
+	deliveredCrew(t, w, deps, claude.KindClaude)
 	deps.Harnesses = onlyClaudeWithout(t, "GracefulStop")
-	res, err := spawn.StopMate(context.Background(), w, deps, "shop")
+	res, err := spawn.StopCrew(context.Background(), w, deps, "shop", "k3", false)
 	if err != nil {
-		t.Fatalf("StopMate: %v", err)
+		t.Fatalf("StopCrew: %v", err)
 	}
 	if slices.Contains(rt.Calls, "StopAgent:graceful") || !slices.Contains(rt.Calls, "StopAgent:force") {
 		t.Fatalf("calls %v: a harness without a verified graceful stop is forced, and only forced", rt.Calls)
@@ -131,84 +97,68 @@ func TestStopMateForcesWhenGracefulStopIsNotVerified(t *testing.T) {
 	}
 }
 
-// A verified graceful stop that does not end the agent is followed by a
-// force, and the result names the exit prompt that failed.
-func TestStopMateForcesWhenTheExitPromptLeavesTheAgent(t *testing.T) {
-	w := newWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
-	if _, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"}); err != nil {
-		t.Fatalf("StartMate: %v", err)
-	}
-	rt.GracefulStopLeavesAgent = true
-	res, err := spawn.StopMate(context.Background(), w, deps, "shop")
-	if err != nil {
-		t.Fatalf("StopMate: %v", err)
-	}
-	graceful := slices.Index(rt.Calls, "StopAgent:graceful")
-	force := slices.Index(rt.Calls, "StopAgent:force")
-	if graceful < 0 || force < graceful {
-		t.Fatalf("calls %v: want the graceful stop, then a force", rt.Calls)
-	}
-	if len(rt.Agents) != 0 || !res.Confirmed {
-		t.Fatalf("agents %v, confirmed %v: the force must end the agent", rt.Agents, res.Confirmed)
-	}
-	if !strings.Contains(res.Forced, `exit prompt "/exit" did not end the agent`) {
-		t.Fatalf("Forced = %q, want the exit prompt that did not end the agent", res.Forced)
-	}
-}
-
-// A Codex Mate has no verified graceful stop either: it is forced, and the
-// result says so rather than leaving the force to be guessed.
-func TestStopMateRecordsWhyACodexMateWasForced(t *testing.T) {
-	w := newWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps, _ := codexDeps(t, rt)
-	if _, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop", Harness: codex.KindCodex}); err != nil {
-		t.Fatalf("StartMate: %v", err)
-	}
-	res, err := spawn.StopMate(context.Background(), w, deps, "shop")
-	if err != nil {
-		t.Fatalf("StopMate: %v", err)
-	}
-	if slices.Contains(rt.Calls, "StopAgent:graceful") || !strings.Contains(res.Forced, "codex harness declares no verified graceful stop") {
-		t.Fatalf("calls %v, Forced %q: want a force with its reason", rt.Calls, res.Forced)
+// A verified graceful stop types the exit Claude declares. When that does not
+// end the agent it is followed by a force, and the result names the exit
+// prompt that failed.
+func TestStopCrewForcesWhenTheExitPromptLeavesTheAgent(t *testing.T) {
+	for _, stays := range []bool{false, true} {
+		w := crewWorkspace(t, "shop")
+		rt := runtime.NewFake()
+		deps := fakeDeps(t, rt)
+		deliveredCrew(t, w, deps, claude.KindClaude)
+		rt.GracefulStopLeavesAgent = stays
+		res, err := spawn.StopCrew(context.Background(), w, deps, "shop", "k3", false)
+		if err != nil {
+			t.Fatalf("StopCrew: %v", err)
+		}
+		graceful := slices.Index(rt.Calls, "StopAgent:graceful")
+		force := slices.Index(rt.Calls, "StopAgent:force")
+		if graceful < 0 || stays != (force > graceful) || !slices.Equal(rt.ExitPrompts, []string{"/exit"}) {
+			t.Fatalf("calls %v, exit prompts %q: want the graceful stop, then a force only when it left the agent (%v)", rt.Calls, rt.ExitPrompts, stays)
+		}
+		if len(rt.Agents) != 0 || !res.Confirmed {
+			t.Fatalf("agents %v, confirmed %v: the stop must end the agent", rt.Agents, res.Confirmed)
+		}
+		if stays != strings.Contains(res.Forced, `exit prompt "/exit" did not end the agent`) {
+			t.Fatalf("Forced = %q, want the exit prompt when it did not end the agent (%v)", res.Forced, stays)
+		}
 	}
 }
 
 // A harness without verified hooks cannot run a Mate: the start is refused
 // before anything is written or launched, naming the capability.
 func TestStartMateRefusesAHarnessWithoutHooks(t *testing.T) {
-	w := newWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	w, deps, play := mateFixture(t)
 	deps.Harnesses = onlyClaudeWithout(t, "Hooks")
 	_, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
 	if err == nil || !strings.Contains(err.Error(), "Hooks") || !strings.Contains(err.Error(), claudeUnmeasured) {
 		t.Fatalf("StartMate = %v, want a refusal naming Hooks and its reason", err)
 	}
-	if len(rt.StartArgv) != 0 || len(rt.Tabs) != 0 {
-		t.Fatalf("a refused Mate start launched %v and opened %d tab(s)", rt.StartArgv, len(rt.Tabs))
-	}
-	if _, err := os.Stat(filepath.Join(w.MateDir("shop"), mateassets.ManualName)); !os.IsNotExist(err) {
-		t.Fatalf("a refused Mate start rendered its manual (%v)", err)
-	}
+	refusedBeforeAnything(t, w, play)
 }
 
-// Under MateNeedsHeadless, as LiveDeps sets it, a Mate on a harness
-// without headless turns is refused before anything is launched, pane mode
-// included (CON-236); the same harness still runs a Crew.
+// A Mate on a harness without headless turns is refused before anything is
+// written or launched (CON-236); the same harness still runs a Crew.
 func TestStartMateRefusesAHarnessWithoutHeadlessTurns(t *testing.T) {
-	w := newWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
-	deps.MateNeedsHeadless = true
-	_, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop", Harness: codex.KindCodex, Mode: spawn.ModePane})
-	if err == nil || !strings.Contains(err.Error(), "the codex harness cannot run a Mate: a Mate runs only on a harness with headless turns") {
+	w, deps, play := mateFixture(t)
+	_, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop", Harness: codex.KindCodex})
+	if err == nil || !strings.Contains(err.Error(), "the codex harness cannot run a Mate: a Mate runs only on a harness with headless turns; it can still run a Crew") {
 		t.Fatalf("StartMate = %v, want a refusal naming headless turns", err)
 	}
-	if len(rt.StartArgv) != 0 || len(rt.Tabs) != 0 {
-		t.Fatalf("a refused Mate start launched %v and opened %d tab(s)", rt.StartArgv, len(rt.Tabs))
+	refusedBeforeAnything(t, w, play)
+}
+
+// refusedBeforeAnything fails when a refused start rendered the manual,
+// recorded a Mate or launched a host.
+func refusedBeforeAnything(t *testing.T, w *store.Workspace, play *hostPlay) {
+	t.Helper()
+	for _, path := range []string{filepath.Join(w.MateDir("shop"), mateassets.ManualName), w.MateMeta("shop")} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("a refused Mate start wrote %s (%v)", path, err)
+		}
+	}
+	if len(play.starts) != 0 {
+		t.Fatalf("a refused Mate start launched %+v", play.starts)
 	}
 }
 
@@ -232,9 +182,7 @@ func TestSpawnCrewNeedsNoHooks(t *testing.T) {
 // A harness without a verified session identity never resumes: the start
 // goes fresh and says why, instead of launching a resume nobody measured.
 func TestStartMateGoesFreshWithoutASessionIdentity(t *testing.T) {
-	w := newWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	w, deps, _ := mateFixture(t)
 	ctx := context.Background()
 	first, err := spawn.StartMate(ctx, w, deps, spawn.StartRequest{Project: "shop", Resume: true})
 	if err != nil {
@@ -248,107 +196,83 @@ func TestStartMateGoesFreshWithoutASessionIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second StartMate: %v", err)
 	}
-	if second.Resumed || slices.Contains(lastArgv(t, rt), "--resume") {
-		t.Fatalf("resumed %v, argv %v: a harness without a session identity must not resume", second.Resumed, lastArgv(t, rt))
+	if second.Resumed || slices.Contains(launchArgv(t, w), "--resume") {
+		t.Fatalf("resumed %v, argv %v: a harness without a session identity must not resume", second.Resumed, launchArgv(t, w))
 	}
 	if !strings.Contains(second.ResumeNote, "no verified session identity") || !strings.Contains(second.ResumeNote, first.SessionID) {
 		t.Fatalf("ResumeNote = %q, want the missing capability and the session it could not resume", second.ResumeNote)
 	}
 }
 
-func TestStopMateFailsWhenTheAgentSurvives(t *testing.T) {
-	w := newWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+// A host that outlives its stop, SIGTERM and SIGKILL is an unconfirmed stop:
+// its record stays, so nothing takes the Mate for gone.
+func TestStopMateFailsWhenTheHostSurvives(t *testing.T) {
+	w, deps, play := mateFixture(t)
+	play.stays = true
 	if _, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"}); err != nil {
 		t.Fatalf("StartMate: %v", err)
 	}
-	// Both stops report success and the agent is still in the inventory.
-	rt.StopLeavesAgent = true
+	deps.Hosts = spawn.HostFuncs{Start: play.start, Signal: func(int, syscall.Signal) error { return nil }}
 
-	_, err := spawn.StopMate(context.Background(), w, deps, "shop")
-	if err == nil {
-		t.Fatal("a stop that Herdr reported fine but did not perform must fail")
+	res, err := spawn.StopMate(context.Background(), w, deps, "shop")
+	if err == nil || !strings.Contains(err.Error(), "stop is not confirmed") {
+		t.Fatalf("StopMate = %v, want it to say the stop is not confirmed", err)
 	}
-	if !strings.Contains(err.Error(), "not confirmed") {
-		t.Fatalf("error = %v, want it to say the stop is not confirmed", err)
-	}
-	meta := readMeta(t, w, "shop")
-	if meta[spawn.MetaAgent] == "" {
-		t.Fatal("an unconfirmed stop must not clear the agent from the meta")
+	if meta := readMeta(t, w, "shop"); res.Confirmed || meta[spawn.MetaAgent] == "" || meta[spawn.MetaStoppedAt] != "" {
+		t.Fatalf("res = %+v, meta = %v: an unconfirmed stop must not clear the Mate's record", res, meta)
 	}
 }
 
 func TestStopMateClearsAStaleRecord(t *testing.T) {
-	w := newWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	w, deps, play := mateFixture(t)
 	started, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
 	if err != nil {
 		t.Fatalf("StartMate: %v", err)
 	}
-	rt.ClosePane(started.Pane)
+	play.kill(t, started.PID)
 
 	res, err := spawn.StopMate(context.Background(), w, deps, "shop")
 	if err != nil {
 		t.Fatalf("StopMate over a stale record: %v", err)
 	}
-	if !res.AlreadyGone {
-		t.Fatal("the stop must report that the agent was already gone")
+	if !res.AlreadyGone || !res.Confirmed || len(play.signals) != 0 {
+		t.Fatalf("stop = %+v, signals %q; want the Mate already gone, and its pid left alone", res, play.signals)
 	}
-	if meta := readMeta(t, w, "shop"); meta[spawn.MetaAgent] != "" || meta[spawn.MetaSessionID] == "" {
-		t.Fatalf("meta = %v, want the agent cleared and the session id kept", meta)
+	if meta := readMeta(t, w, "shop"); meta[spawn.MetaAgent] != "" || meta[spawn.MetaPID] != "" || meta[spawn.MetaSessionID] != started.SessionID ||
+		meta[spawn.MetaHarness] != "claude" || meta[spawn.MetaStoppedAt] != "2026-09-17T10:00:00Z" {
+		t.Fatalf("meta = %v, want the agent cleared and what a restart needs kept", meta)
 	}
 }
 
 func TestStopMateWithoutARecordedAgent(t *testing.T) {
 	w := newWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	if _, err := spawn.StopMate(context.Background(), w, fakeDeps(t, rt), "shop"); err == nil {
-		t.Fatal("stopping a project with no recorded Mate must be an error")
+	if _, err := spawn.StopMate(context.Background(), w, fakeDeps(t, nil), "shop"); err == nil || !strings.Contains(err.Error(), "no Mate is recorded") {
+		t.Fatalf("StopMate = %v, want a project with no recorded Mate refused", err)
 	}
 }
 
-func TestMateStatusReportsWhatHerdrSees(t *testing.T) {
-	w := newWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
-
-	stopped, err := spawn.MateStatus(context.Background(), w, deps, "shop")
-	if err != nil {
-		t.Fatalf("MateStatus: %v", err)
+func TestMateStatusReportsWhatTheHostSays(t *testing.T) {
+	w, deps, play := mateFixture(t)
+	state := func() spawn.Status {
+		t.Helper()
+		st, err := spawn.MateStatus(context.Background(), w, deps, "shop")
+		if err != nil {
+			t.Fatalf("MateStatus: %v", err)
+		}
+		return st
 	}
-	if stopped.State != spawn.StateStopped {
-		t.Fatalf("state = %q, want stopped", stopped.State)
+	if st := state(); st.State != spawn.StateStopped {
+		t.Fatalf("state = %q, want stopped", st.State)
 	}
-
 	started, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"})
 	if err != nil {
 		t.Fatalf("StartMate: %v", err)
 	}
-	running, err := spawn.MateStatus(context.Background(), w, deps, "shop")
-	if err != nil {
-		t.Fatalf("MateStatus: %v", err)
+	if st := state(); st.State != spawn.StateRunning || !strings.Contains(st.Line(), started.SessionID) || !strings.Contains(st.Line(), "running") {
+		t.Fatalf("status = %+v, line %q; want running", st, st.Line())
 	}
-	if running.State != spawn.StateRunning {
-		t.Fatalf("state = %q, want running", running.State)
-	}
-	if running.Observed != runtime.AgentIdle {
-		t.Fatalf("observed = %q, want the Herdr status", running.Observed)
-	}
-	if !strings.Contains(running.Line(), "mate-shop") || !strings.Contains(running.Line(), "running") {
-		t.Fatalf("line = %q", running.Line())
-	}
-
-	rt.ClosePane(started.Pane)
-	stale, err := spawn.MateStatus(context.Background(), w, deps, "shop")
-	if err != nil {
-		t.Fatalf("MateStatus: %v", err)
-	}
-	if stale.State != spawn.StateStale {
-		t.Fatalf("state = %q, want stale", stale.State)
-	}
-	if !strings.Contains(stale.Detail, "mate-shop") {
-		t.Fatalf("detail = %q, want the recorded agent named", stale.Detail)
+	play.kill(t, started.PID)
+	if st := state(); st.State != spawn.StateStale || !strings.Contains(st.Line(), "stale") || st.Detail == "" {
+		t.Fatalf("status = %+v, line %q; want a stale Mate and why", st, st.Line())
 	}
 }

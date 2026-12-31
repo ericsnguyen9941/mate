@@ -11,7 +11,6 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/brief/brieftest"
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
 	"github.com/nguyenngocanh94/mate/internal/harness"
-	"github.com/nguyenngocanh94/mate/internal/harness/catalog"
 	"github.com/nguyenngocanh94/mate/internal/harness/codex"
 	"github.com/nguyenngocanh94/mate/internal/process"
 	"github.com/nguyenngocanh94/mate/internal/query"
@@ -31,9 +30,9 @@ import (
 // Task 24 measured the state this is about: a supervising Mate sits inside a
 // tool call for most of every cycle, and `[assign]` met `target_blocked:
 // agent is mid-turn` four or five times in a row. Here the Mate is put into
-// one long tool call on purpose (a 45-second wait), and the test confirms
-// send.ClassifyComposer reads Busy before it presses anything, so the queue
-// is exercised for certain rather than by luck.
+// one long tool call on purpose (a 45-second wait), and the test confirms its
+// host says it is busy before it presses anything, so the queue is exercised
+// for certain rather than by luck.
 //
 //  1. a real Claude Mate, streamed at the geometry the console gives it, and
 //     the console's delivery loop running (consolePilot, as cmdConsole
@@ -56,7 +55,7 @@ func TestLiveAssignQueuesWhileTheMateIsBusy(t *testing.T) {
 	requireConsoleLive(t)
 	session, configHome := consoleLiveLab(t)
 
-	root := t.TempDir()
+	root := liveWorkspaceRoot(t)
 	w, err := store.Init(root, workspaceDefaults())
 	if err != nil {
 		t.Fatalf("store.Init: %v", err)
@@ -119,26 +118,7 @@ func TestLiveAssignQueuesWhileTheMateIsBusy(t *testing.T) {
 	delivery.Start(ctx)
 	defer delivery.Stop()
 
-	size := runtime.TerminalSize{Cols: 96, Rows: 36}
-	channel, err := openMateStream(ctx, w, rt, "shop", size)
-	if err != nil {
-		t.Fatalf("open the Mate's session stream: %v", err)
-	}
-	defer func() { _ = channel.Close(context.Background()) }()
-	waitForStreamComposer(t, ctx, channel, 90*time.Second)
-	t.Logf("the Mate is streamed at %dx%d", size.Cols, size.Rows)
-
-	mateHandle, mateKind, err := spawn.MateHandle(ctx, w, deps, "shop")
-	if err != nil {
-		t.Fatalf("MateHandle: %v", err)
-	}
-	mateTail := func() string {
-		s, readErr := rt.ReadAgent(ctx, mateHandle, harness.ReadRecentUnwrapped, send.DefaultLines)
-		if readErr != nil {
-			return "(mate pane not readable: " + readErr.Error() + ")"
-		}
-		return harness.StartupScreenTail(s, 20)
-	}
+	mate := mateOf(t, w, "shop")
 
 	// 2. A crew that asks and stops.
 	crewRes, err := spawn.SpawnCrew(ctx, w, deps, spawn.SpawnCrewRequest{
@@ -170,7 +150,7 @@ func TestLiveAssignQueuesWhileTheMateIsBusy(t *testing.T) {
 	}
 
 	// 3. The captain puts the Mate into one long tool call, and the test
-	// waits until the composer really reads Busy.
+	// waits until its host really says it is busy.
 	//
 	// Not `sleep 45`: measured 2026-09-24 (first run of this test), Claude
 	// Code's Bash tool refuses a foreground `sleep N` ("Blocked: sleep 45
@@ -179,16 +159,15 @@ func TestLiveAssignQueuesWhileTheMateIsBusy(t *testing.T) {
 	// block does not recognise keeps the tool call - and the Mate - busy for
 	// the whole 45 seconds.
 	busyPrompt := "run `python3 -c 'import time; time.sleep(45)'` in the foreground (not in the background) and then reply done"
-	sendUntilDelivered(t, ctx, deps, mateHandle, mateKind, busyPrompt, 2*time.Minute)
+	mate.say(t, ctx, busyPrompt)
 	promptAt := time.Now()
-	t.Logf("captain → Mate: %s", busyPrompt)
-	busy := waitForComposerState(t, ctx, rt, mateHandle, mateKind, send.StateBusy, 60*time.Second, mateTail)
-	t.Logf("the Mate reads Busy %s after the prompt: %q", time.Since(promptAt).Round(time.Second), busy.Evidence)
-	// The first Busy can be the turn's own start (its hooks running); ten
-	// seconds on, a Mate still Busy is inside the tool call.
+	mate.waitBusy(t, ctx, true, 60*time.Second)
+	t.Logf("the Mate is busy %s after the prompt", time.Since(promptAt).Round(time.Second))
+	// The first busy can be the turn's own start (its hooks running); ten
+	// seconds on, a Mate still busy is inside the tool call.
 	time.Sleep(10 * time.Second)
-	busy = waitForComposerState(t, ctx, rt, mateHandle, mateKind, send.StateBusy, 5*time.Second, mateTail)
-	t.Logf("%s after the prompt the Mate is still Busy: %q", time.Since(promptAt).Round(time.Second), busy.Evidence)
+	mate.waitBusy(t, ctx, true, 5*time.Second)
+	t.Logf("%s after the prompt the Mate is still busy", time.Since(promptAt).Round(time.Second))
 
 	// 4. `[assign]`: queued, not refused.
 	assignAt := time.Now()
@@ -196,11 +175,11 @@ func TestLiveAssignQueuesWhileTheMateIsBusy(t *testing.T) {
 		Action: coreapi.ActionResolve, Target: "shop", TargetKind: "project",
 		Crew: ask.Crew, Input: ask.Resolve, Key: ask.AssignKey})
 	if err != nil {
-		t.Fatalf("[assign] on a busy Mate: %v\nmate pane:\n%s", err, mateTail())
+		t.Fatalf("[assign] on a busy Mate: %v\nmate turns:\n%s", err, mate.turns())
 	}
 	t.Logf("[assign] outcome: %s", out)
 	if !strings.HasPrefix(out, "queued for the Mate") {
-		t.Fatalf("[assign] outcome = %q, want it queued behind the Mate's turn\nmate pane:\n%s", out, mateTail())
+		t.Fatalf("[assign] outcome = %q, want it queued behind the Mate's turn\nmate turns:\n%s", out, mate.turns())
 	}
 	row := assignedRow(t, w)
 	rail := strings.Join(console.RenderBox("shop", query.LoadBox(w, "shop"), 40, 8), "\n")
@@ -212,7 +191,7 @@ func TestLiveAssignQueuesWhileTheMateIsBusy(t *testing.T) {
 	// 5. Once the turn ends the outbox delivers it - watched closely, because
 	// step 6 has to read the row before the Mate answers the crew and the
 	// item leaves the inbox (measured on the first run: under ten seconds).
-	item := waitForOutboxSent(t, ctx, w, 4*time.Minute, mateTail)
+	item := waitForOutboxSent(t, ctx, w, 4*time.Minute, mate.turns)
 
 	// 6. Still in the inbox, now saying when it was handed over.
 	box := query.LoadBox(w, "shop")
@@ -237,7 +216,7 @@ func TestLiveAssignQueuesWhileTheMateIsBusy(t *testing.T) {
 	}
 
 	// The Mate's own hook read it: two copies in sent.log.
-	waitForSentCount(t, ctx, w, "shop", 3*time.Minute, ask.Resolve, 2, mateTail)
+	waitForSentCount(t, ctx, w, "shop", 3*time.Minute, ask.Resolve, 2, mate.turns)
 	var turnEnd time.Time
 	for _, e := range sentEntries(t, w, "shop") {
 		t.Logf("sent.log %s %s → %s: %s", e.Time.Format("15:04:05"), e.Source, e.Target, e.Text)
@@ -310,7 +289,7 @@ func waitForOutboxSent(t *testing.T, ctx context.Context, w *store.Workspace, wi
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
-	t.Fatalf("the outbox did not send within %s; outbox %+v\nmate pane:\n%s", within, last, tail())
+	t.Fatalf("the outbox did not send within %s; outbox %+v\nmate turns:\n%s", within, last, tail())
 	return store.OutboxItem{}
 }
 
@@ -333,33 +312,4 @@ func assignedRow(t *testing.T, w *store.Workspace) query.BoxEntry {
 		t.Fatalf("inbox = %+v (%s), want the one question still waiting", box.Value.Inbox, box.Reason)
 	}
 	return box.Value.Inbox[0]
-}
-
-// waitForComposerState polls the styled read internal/send classifies until
-// the composer is in the wanted state.
-func waitForComposerState(t *testing.T, ctx context.Context, rt runtime.Adapter, handle runtime.AgentHandle,
-	kind harness.Kind, want send.ComposerState, within time.Duration, tail func() string) send.Classification {
-	t.Helper()
-	deadline := time.Now().Add(within)
-	var last send.Classification
-	for time.Now().Before(deadline) {
-		profile, err := catalog.Default().Lookup(kind)
-		if err != nil {
-			t.Fatal(err)
-		}
-		screen, err := rt.ReadAgentStyled(ctx, handle, profile.Screen().ReadSource(), send.DefaultLines)
-		if err == nil {
-			last = send.ClassifyComposer(profile.Screen(), screen)
-			if last.State == want {
-				return last
-			}
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatalf("context ended waiting for the composer to read %s", want)
-		case <-time.After(time.Second):
-		}
-	}
-	t.Fatalf("the composer never read %s within %s (last %s %q)\npane:\n%s", want, within, last.State, last.Evidence, tail())
-	return send.Classification{}
 }
