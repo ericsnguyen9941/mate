@@ -22,14 +22,8 @@ type crewHosts struct{ ws *store.Workspace }
 
 func (c crewHosts) owners() []string {
 	var out []string
-	for _, ref := range c.ws.Projects() {
-		ids, err := c.ws.CrewIDs(ref.Name)
-		if err != nil {
-			continue
-		}
-		for _, id := range ids {
-			out = append(out, ref.Name+"/"+id)
-		}
+	for _, crew := range spawn.OpenCrews(c.ws) {
+		out = append(out, crew.Key.Project+"/"+crew.Key.Crew)
 	}
 	return out
 }

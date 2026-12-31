@@ -520,28 +520,19 @@ func CrewHostLiveness(ctx context.Context, w *store.Workspace) map[query.CrewKey
 	out := map[query.CrewKey]bool{}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
-	for _, ref := range w.Projects() {
-		ids, err := w.CrewIDs(ref.Name)
-		if err != nil {
+	for _, crew := range OpenCrews(w) {
+		if crew.Err != nil || !store.CrewDirect(crew.Meta) || !store.CrewRecorded(crew.Meta) {
 			continue
 		}
-		for _, id := range ids {
-			meta, err := w.ReadCrewMeta(ref.Name, id)
-			if err != nil || !store.CrewDirect(meta) || !store.CrewRecorded(meta) || crewstate.State(meta[MetaState]).Closed() {
-				continue
+		wg.Go(func() {
+			alive, asked := CrewHostAlive(ctx, w, crew.Key.Project, crew.Key.Crew)
+			if !asked {
+				return
 			}
-			wg.Add(1)
-			go func(key query.CrewKey) {
-				defer wg.Done()
-				alive, asked := CrewHostAlive(ctx, w, key.Project, key.Crew)
-				if !asked {
-					return
-				}
-				mu.Lock()
-				out[key] = alive
-				mu.Unlock()
-			}(query.CrewKey{Project: ref.Name, Crew: id})
-		}
+			mu.Lock()
+			out[crew.Key] = alive
+			mu.Unlock()
+		})
 	}
 	wg.Wait()
 	return out

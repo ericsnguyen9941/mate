@@ -69,16 +69,9 @@ func PaneCrewHealth(ctx context.Context, w *store.Workspace, deps Deps, project,
 // when there is no such crew.
 func PaneCrews(ctx context.Context, w *store.Workspace, deps Deps) map[query.CrewKey]PaneCrew {
 	dirs := map[query.CrewKey]string{}
-	for _, ref := range w.Projects() {
-		ids, err := w.CrewIDs(ref.Name)
-		if err != nil {
-			continue
-		}
-		for _, id := range ids {
-			meta, err := w.ReadCrewMeta(ref.Name, id)
-			if err == nil && store.CrewInPane(meta) && !crewstate.State(meta[MetaState]).Closed() {
-				dirs[query.CrewKey{Project: ref.Name, Crew: id}] = paneCrewDir(w, meta)
-			}
+	for _, crew := range OpenCrews(w) {
+		if crew.Err == nil && store.CrewInPane(crew.Meta) {
+			dirs[crew.Key] = paneCrewDir(w, crew.Meta)
 		}
 	}
 	if len(dirs) == 0 {
