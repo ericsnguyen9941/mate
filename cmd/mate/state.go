@@ -153,7 +153,7 @@ func stateOfCrew(ctx context.Context, w *store.Workspace, deps spawn.Deps, proje
 		if err != nil {
 			return crewstate.Result{}, err
 		}
-		in.Observation = crewstate.Observation{AgentRecorded: true, Direct: true, AgentFound: alive, Host: spawn.CrewHostHealth(s, time.Now())}
+		in.Observation = crewstate.Observation{AgentRecorded: true, AgentFound: alive, Host: spawn.CrewHostHealth(s, time.Now())}
 	}
 	return crewstate.Decide(in), nil
 }

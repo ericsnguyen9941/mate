@@ -21,7 +21,7 @@ import (
 // record under the first five; the engine names the rest itself.
 const (
 	// LoopObserver is a whole observer round (watch.Deps.Pass): every
-	// crew's pane, then the ingest, the budget and the no-turn checks.
+	// crew's host, then the ingest, the budget and the no-turn checks.
 	LoopObserver = "observer round"
 	// LoopIngest is the timeline ingest pass inside each round.
 	LoopIngest = "timeline ingest"
