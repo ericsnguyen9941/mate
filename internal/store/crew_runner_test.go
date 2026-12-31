@@ -8,60 +8,58 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
-func TestCrewRunnerMode(t *testing.T) {
-	t.Parallel()
-	for value, want := range map[string]string{
-		"":                     store.CrewRunnerHerdr,
-		store.CrewRunnerHerdr:  store.CrewRunnerHerdr,
-		store.CrewRunnerDirect: store.CrewRunnerDirect,
-		"tmux":                 store.CrewRunnerHerdr,
-	} {
-		if got := store.CrewRunnerMode(value); got != want {
-			t.Errorf("crew_runner %q runs %q, want %q", value, got, want)
-		}
-	}
-	if store.ValidCrewRunner("") || store.ValidCrewRunner("tmux") || !store.ValidCrewRunner(store.CrewRunnerHerdr) || !store.ValidCrewRunner(store.CrewRunnerDirect) {
-		t.Error("ValidCrewRunner accepts something other than herdr and direct")
-	}
-}
-
-// The workspace's word holds for a project without its own, reaches a handle
-// another process opened, and leaves the rest of the `crew:` block alone.
-func TestCrewRunnerIsTheWorkspacesUnlessTheProjectHasItsOwn(t *testing.T) {
+// What an older mate left in either setting still loads, is kept as it was by
+// a save of anything else, and is worth one sentence with the command that ends
+// it.
+func TestALeftOverCrewRunnerLoadsAndIsSaidOnce(t *testing.T) {
 	t.Parallel()
 	w := newProjectWorkspace(t)
 	if data, err := os.ReadFile(w.WorkspaceFile()); err != nil || strings.Contains(string(data), "runner") {
 		t.Fatalf("workspace.yaml of a captain who never chose = %q, %v", data, err)
 	}
-	if got := w.CrewRunnerFor(store.ProjectConfig{}); got != "" {
-		t.Errorf("neither says: %q", got)
-	}
-	cfg := w.Config()
-	cfg.Crew.Autocompact = 150000
-	if err := saveAsAnotherProcess(w, cfg); err != nil {
-		t.Fatal(err)
-	}
-	if err := w.LoadConfig(); err != nil {
-		t.Fatal(err)
-	}
-	if err := w.SetCrewRunner(store.CrewRunnerDirect); err != nil {
-		t.Fatal(err)
-	}
-	other, err := store.Open(w.Root())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := other.CrewAutocompact(); got != 150000 {
-		t.Errorf("crew.autocompact = %d after the runner was set", got)
-	}
-	for own, want := range map[string]string{
-		"":                     store.CrewRunnerDirect,
-		store.CrewRunnerHerdr:  store.CrewRunnerHerdr,
-		store.CrewRunnerDirect: store.CrewRunnerDirect,
-		"tmux":                 "tmux",
-	} {
-		if got := other.CrewRunnerFor(store.ProjectConfig{CrewRunner: own}); got != want {
-			t.Errorf("the project says %q: %q, want %q", own, got, want)
+	for _, value := range []string{"herdr", "tmux", "7", "", store.CrewRunnerDirect} {
+		if err := w.SetCrewRunner(value); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := w.LoadProject("shop")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.CrewRunner = value
+		if err := w.SaveProject("shop", cfg); err != nil {
+			t.Fatal(err)
+		}
+		other, err := store.Open(w.Root())
+		if err != nil {
+			t.Fatalf("crew.runner %q: %v", value, err)
+		}
+		all := other.Config()
+		all.Crew.Autocompact = 150000
+		if err := saveAsAnotherProcess(other, all); err != nil {
+			t.Fatal(err)
+		}
+		if other, err = store.Open(w.Root()); err != nil || other.CrewRunner() != value {
+			t.Fatalf("crew.runner = %q, %v; want %q kept", other.CrewRunner(), err, value)
+		}
+		if err := w.LoadConfig(); err != nil {
+			t.Fatal(err)
+		}
+		if cfg, err = other.LoadProject("shop"); err != nil || cfg.CrewRunner != value {
+			t.Fatalf("crew_runner = %q, %v; want %q kept", cfg.CrewRunner, err, value)
+		}
+		ws, project := other.CrewRunnerNote(), store.ProjectCrewRunnerNote("shop", cfg)
+		if value == "" || value == store.CrewRunnerDirect {
+			if ws != "" || project != "" {
+				t.Errorf("%q is noted: %q, %q", value, ws, project)
+			}
+			continue
+		}
+		const says = "chooses nothing any more: every Crew runs without a terminal"
+		if !strings.Contains(ws, `crew.runner is "`+value+`"`) || !strings.Contains(ws, says) || !strings.Contains(ws, "`mate crew runner direct`") {
+			t.Errorf("the workspace's note = %q", ws)
+		}
+		if !strings.Contains(project, `crew_runner is "`+value+`"`) || !strings.Contains(project, says) || !strings.Contains(project, "`mate project crew-runner shop workspace`") {
+			t.Errorf("the project's note = %q", project)
 		}
 	}
 }
@@ -73,8 +71,8 @@ func TestCrewDirectAndRecorded(t *testing.T) {
 		direct, recorded bool
 	}{
 		"no meta":        {nil, false, false},
-		"herdr running":  {map[string]string{"agent": "crew-k3", "pane": "w1:p2"}, false, true},
-		"herdr stopped":  {map[string]string{"session_id": "s"}, false, false},
+		"left in a pane": {map[string]string{"agent": "crew-k3", "pane": "w1:p2"}, false, true},
+		"pane stopped":   {map[string]string{"session_id": "s"}, false, false},
 		"direct running": {map[string]string{"runner": "direct", "agent": "crew-k3", "pid": "7"}, true, true},
 		"direct stopped": {map[string]string{"runner": "direct", "session_id": "s"}, true, false},
 		"on a node":      {map[string]string{"node": "mini"}, false, false},

@@ -82,7 +82,7 @@ func sayLocked(ctx context.Context, w *store.Workspace, project, crew string, li
 		return said, observability.NewError(observability.CodeStateConflict,
 			fmt.Sprintf("crew %s/%s is stopped: crews/%s.meta names no agent", project, crew, crew))
 	}
-	alive, err := hostRunner{w: w}.live(ctx, project, crew, meta)
+	alive, err := hostRunner{w: w}.live(ctx, project, crew)
 	if err != nil {
 		return said, err
 	}

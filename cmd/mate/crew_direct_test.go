@@ -39,16 +39,6 @@ func TestReportsOfADirectCrewNameItsHostAndNoPane(t *testing.T) {
 	}
 }
 
-func TestSpawnReportSaysWhyADirectProjectGotAPane(t *testing.T) {
-	t.Parallel()
-	var out, errw bytes.Buffer
-	writeCrewSpawnReport(&out, &errw, nil, spawn.CrewResult{Project: "shop", Crew: "k3", Agent: "crew-k3", Pane: "p1", Harness: "lab",
-		RunnerNote: "runs in a Herdr pane: no channel"})
-	if !strings.Contains(out.String(), "in pane p1") || !strings.Contains(errw.String(), "note: the crew runs in a Herdr pane: no channel\n") {
-		t.Errorf("stdout = %q, stderr = %q", out.String(), errw.String())
-	}
-}
-
 // directCrew is crew k3 of project shop, running without a terminal beside a
 // Herdr that must not be asked about it.
 func directCrew(t *testing.T) (*store.Workspace, spawn.Deps, *crewtest.Hosts, *runtime.Fake) {

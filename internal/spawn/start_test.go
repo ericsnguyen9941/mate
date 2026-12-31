@@ -27,7 +27,7 @@ func mateFixture(t *testing.T) (*store.Workspace, spawn.Deps, *hostPlay) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv(claude.ClaudeConfigDirEnv, "")
 	w := shortWorkspace(t, "shop")
-	deps := fakeDeps(t, nil)
+	deps := fakeDeps(t)
 	play := playHost(t, w, &deps, "shop")
 	return w, deps, play
 }

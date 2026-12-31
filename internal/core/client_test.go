@@ -53,7 +53,9 @@ func transportEngine(t *testing.T, w *store.Workspace, o Options) *Engine {
 	t.Helper()
 	o.Workspace, o.Harnesses, o.Owner, o.Stderr = w, testHarnesses, OwnerCore, io.Discard
 	o.Dashboard = &DashboardOptions{Addr: freeAddr, Socket: w.CoreSocket()}
-	return startEngine(t, New(o))
+	e := New(o)
+	e.hosts, e.crewHosts, e.nodes = nil, nil, nil // whose questions a host would count too
+	return startEngine(t, e)
 }
 
 // startEngine starts e and stops it when the test ends.

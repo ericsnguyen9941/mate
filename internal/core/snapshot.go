@@ -200,11 +200,11 @@ func (c *snapshotCache) close() {
 }
 
 // assemble computes one snapshot over the engine's workspace: the files and
-// Herdr's word through query.LoadLive, then what the loops know. The order is
+// the hosts' word through query.LoadLive, then what the loops know. The order is
 // the one the console's load kept before CON-208.
 func (e *Engine) assemble(ctx context.Context) (query.Snapshot, error) {
 	ws := e.o.Workspace
-	snap, err := query.LoadLive(ctx, ws, e.o.Harnesses, nil, liveness(ctx, ws, e.o.Spawn))
+	snap, err := query.LoadLive(ctx, ws, e.o.Harnesses, nil, liveness(ctx, ws))
 	if err != nil {
 		return snap, err
 	}

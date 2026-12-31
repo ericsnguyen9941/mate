@@ -15,8 +15,8 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/brief/brieftest"
 	"github.com/nguyenngocanh94/mate/internal/gitx"
 	"github.com/nguyenngocanh94/mate/internal/observability"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
+	"github.com/nguyenngocanh94/mate/internal/spawn/crewtest"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
@@ -24,7 +24,7 @@ import (
 // real git repositories each with one commit on main.
 func twoRepoWorkspace(t *testing.T) *store.Workspace {
 	t.Helper()
-	w, err := store.Init(t.TempDir(), store.Defaults{})
+	w, err := store.Init(crewtest.ShortDir(t), store.Defaults{})
 	if err != nil {
 		t.Fatalf("store.Init: %v", err)
 	}
@@ -90,8 +90,9 @@ func spawnIn(t *testing.T, w *store.Workspace, deps spawn.Deps, crew, repo strin
 }
 
 func TestSpawnCrewPutsEachCrewInTheRepoItNames(t *testing.T) {
+	t.Parallel()
 	w := twoRepoWorkspace(t)
-	deps := fakeDeps(t, runtime.NewFake())
+	deps, _ := crewDeps(t)
 
 	k3 := spawnIn(t, w, deps, "k3", "api")
 	k4 := spawnIn(t, w, deps, "k4", "web")
@@ -127,8 +128,9 @@ func TestSpawnCrewPutsEachCrewInTheRepoItNames(t *testing.T) {
 }
 
 func TestStopCrewTearsDownInTheCrewsOwnRepo(t *testing.T) {
+	t.Parallel()
 	w := twoRepoWorkspace(t)
-	deps := fakeDeps(t, runtime.NewFake())
+	deps, _ := crewDeps(t)
 	spawnIn(t, w, deps, "k3", "api")
 	k4 := spawnIn(t, w, deps, "k4", "web")
 
@@ -167,8 +169,9 @@ func TestStopCrewTearsDownInTheCrewsOwnRepo(t *testing.T) {
 }
 
 func TestMergeCrewLandsEachCrewInItsOwnRepo(t *testing.T) {
+	t.Parallel()
 	w := twoRepoWorkspace(t)
-	deps := fakeDeps(t, runtime.NewFake())
+	deps, _ := crewDeps(t)
 	k3 := spawnIn(t, w, deps, "k3", "api")
 	k4 := spawnIn(t, w, deps, "k4", "web")
 	commitInWorktree(t, k3.Worktree, "api.txt", "api\n")
@@ -201,6 +204,7 @@ func TestMergeCrewLandsEachCrewInItsOwnRepo(t *testing.T) {
 // each with one commit on its branch, and each diff shows that commit and
 // nothing of the other repo.
 func TestCrewDiffReadsEachCrewsOwnRepo(t *testing.T) {
+	t.Parallel()
 	w := twoRepoWorkspace(t)
 	for crew, repo := range map[string]string{"k3": "api", "k4": "web"} {
 		worktree := w.WorktreeDir("shop", crew)
@@ -234,8 +238,8 @@ func TestCrewDiffReadsEachCrewsOwnRepo(t *testing.T) {
 }
 
 // assertSpawnLeftNothing is the other half of every spawn refusal: no
-// worktree, no crew record, no Herdr call, no branch in any repo.
-func assertSpawnLeftNothing(t *testing.T, w *store.Workspace, rt *runtime.Fake, repos ...string) {
+// worktree, no crew record, no branch in any repo.
+func assertSpawnLeftNothing(t *testing.T, w *store.Workspace, repos ...string) {
 	t.Helper()
 	if _, err := os.Stat(w.WorktreeDir("shop", "k3")); !os.IsNotExist(err) {
 		t.Fatalf("a refused spawn left a worktree: %v", err)
@@ -245,9 +249,6 @@ func assertSpawnLeftNothing(t *testing.T, w *store.Workspace, rt *runtime.Fake, 
 	}
 	if _, err := os.Stat(w.CrewMeta("shop", "k3")); !os.IsNotExist(err) {
 		t.Fatalf("a refused spawn left a meta: %v", err)
-	}
-	if len(rt.Calls) != 0 {
-		t.Fatalf("calls %v: a refused spawn reached Herdr", rt.Calls)
 	}
 	for _, r := range repos {
 		if branchIn(t, repoDir(w, r), "mate/k3") {
@@ -275,26 +276,27 @@ func assertUsageRefusal(t *testing.T, err error, wants ...string) {
 }
 
 func TestSpawnCrewWithSeveralReposWantsRepo(t *testing.T) {
+	t.Parallel()
 	w := twoRepoWorkspace(t)
-	rt := runtime.NewFake()
-	_, err := spawn.SpawnCrew(context.Background(), w, fakeDeps(t, rt), spawn.SpawnCrewRequest{
+	_, err := spawn.SpawnCrew(context.Background(), w, fakeDeps(t), spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", BriefText: brieftest.Ship("work"),
 	})
 	assertUsageRefusal(t, err, "nothing was created", "api, web", "--repo <name>")
-	assertSpawnLeftNothing(t, w, rt, "api", "web")
+	assertSpawnLeftNothing(t, w, "api", "web")
 }
 
 func TestSpawnCrewRefusesAnUnknownRepo(t *testing.T) {
+	t.Parallel()
 	w := twoRepoWorkspace(t)
-	rt := runtime.NewFake()
-	_, err := spawn.SpawnCrew(context.Background(), w, fakeDeps(t, rt), spawn.SpawnCrewRequest{
+	_, err := spawn.SpawnCrew(context.Background(), w, fakeDeps(t), spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", Repo: "mobile", BriefText: brieftest.Ship("work"),
 	})
 	assertUsageRefusal(t, err, "nothing was created", `"mobile"`, "api, web")
-	assertSpawnLeftNothing(t, w, rt, "api", "web")
+	assertSpawnLeftNothing(t, w, "api", "web")
 }
 
 func TestSpawnCrewRefusesAProjectWithNoRepo(t *testing.T) {
+	t.Parallel()
 	w, err := store.Init(t.TempDir(), store.Defaults{})
 	if err != nil {
 		t.Fatal(err)
@@ -303,8 +305,7 @@ func TestSpawnCrewRefusesAProjectWithNoRepo(t *testing.T) {
 		t.Fatalf("AddProject with no repo: %v", err)
 	}
 	for _, repo := range []string{"", "api"} {
-		rt := runtime.NewFake()
-		_, err := spawn.SpawnCrew(context.Background(), w, fakeDeps(t, rt), spawn.SpawnCrewRequest{
+		_, err := spawn.SpawnCrew(context.Background(), w, fakeDeps(t), spawn.SpawnCrewRequest{
 			Project: "shop", Crew: "k3", Repo: repo, BriefText: brieftest.Ship("work"),
 		})
 		// Not a usage mistake: only the captain can add a repo, so it is
@@ -317,14 +318,15 @@ func TestSpawnCrewRefusesAProjectWithNoRepo(t *testing.T) {
 				t.Errorf("repo %q: %v does not contain %q", repo, err, want)
 			}
 		}
-		assertSpawnLeftNothing(t, w, rt)
+		assertSpawnLeftNothing(t, w)
 	}
 }
 
 // A single-repo project needs no --repo, and naming its one repo works too.
 func TestSpawnCrewDefaultsToTheSoleRepo(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	deps := fakeDeps(t, runtime.NewFake())
+	deps, _ := crewDeps(t)
 	for crew, repo := range map[string]string{"k3": "", "k4": "shop"} {
 		if _, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 			Project: "shop", Crew: crew, Repo: repo, BriefText: brieftest.Ship("work"),
@@ -345,10 +347,11 @@ func TestSpawnCrewDefaultsToTheSoleRepo(t *testing.T) {
 // that record still names the repo, so `project repo remove` and a reader
 // know where the attempt was made.
 func TestFailedSpawnRecordKeepsTheRepo(t *testing.T) {
+	t.Parallel()
 	w := twoRepoWorkspace(t)
-	rt := runtime.NewFake()
-	rt.StartErr = errors.New("herdr refused the launch")
-	if _, err := spawn.SpawnCrew(context.Background(), w, fakeDeps(t, rt), spawn.SpawnCrewRequest{
+	deps, hosts := crewDeps(t)
+	hosts.Set(crewtest.NoStart)
+	if _, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", Repo: "web", BriefText: brieftest.Ship("work"),
 	}); err == nil {
 		t.Fatal("SpawnCrew must fail when the agent cannot start")
@@ -368,8 +371,9 @@ func TestFailedSpawnRecordKeepsTheRepo(t *testing.T) {
 // A meta written before M9 names no repo. With several repos there is no
 // safe guess, so every crew operation refuses and says how to fix the meta.
 func TestLegacyMetaInAProjectWithSeveralReposIsRefused(t *testing.T) {
+	t.Parallel()
 	w := twoRepoWorkspace(t)
-	deps := fakeDeps(t, runtime.NewFake())
+	deps, _ := crewDeps(t)
 	if err := w.WriteCrewMeta("shop", "k3", map[string]string{
 		spawn.MetaTask:     "old crew",
 		spawn.MetaHarness:  "codex",
@@ -397,8 +401,9 @@ func TestLegacyMetaInAProjectWithSeveralReposIsRefused(t *testing.T) {
 // stop releases through it, so a later backend replaces git worktrees
 // without touching the saga.
 func TestSpawnAndStopGoThroughTheWorktreesSeam(t *testing.T) {
+	t.Parallel()
 	w := twoRepoWorkspace(t)
-	deps := fakeDeps(t, runtime.NewFake())
+	deps, _ := crewDeps(t)
 	rec := &recordingWorktrees{inner: spawn.GitWorktrees{Git: gitx.New()}}
 	deps.Worktrees = rec
 

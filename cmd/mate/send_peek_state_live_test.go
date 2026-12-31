@@ -163,12 +163,8 @@ func TestLiveSendPeekStateCrew(t *testing.T) {
 	line = waitForStateLine(t, root, "state: done", 60*time.Second)
 	t.Logf("mate state (after done): %s", line)
 
-	stopped, err := spawn.StopCrew(ctx, w, deps, "shop", "k3", true)
-	if err != nil {
+	if _, err := spawn.StopCrew(ctx, w, deps, "shop", "k3", true); err != nil {
 		t.Fatalf("StopCrew: %v", err)
-	}
-	if !stopped.TabClosed {
-		t.Fatal("StopCrew did not close the crew tab")
 	}
 }
 

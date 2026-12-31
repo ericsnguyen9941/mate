@@ -11,50 +11,34 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 	"github.com/nguyenngocanh94/mate/internal/harness/codex"
 	"github.com/nguyenngocanh94/mate/internal/outbox"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 )
 
 // MATE_CALLER is how `mate merge` tells a Mate, a Crew and the captain
-// apart (docs/mvp.md M4 decisions), and what starts the agent - a Mate's host,
-// a Crew's pane - is the only place it can come from: a variable missing here
+// apart (docs/mvp.md M4 decisions), and what starts the agent - its host -
+// is the only place it can come from: a variable missing here
 // cannot be recovered later. A Mate that lost it would look like the captain
 // and merge while `yolo` is off, which is the one thing the flag exists to
 // prevent - hence a test on the injection itself rather than only on
 // MergeCrew's reaction to the value.
 
-func paneEnv(t *testing.T, rt *runtime.Fake, pane string) map[string]string {
-	t.Helper()
-	tab, ok := rt.Tabs[pane]
-	if !ok {
-		t.Fatalf("the fake runtime has no pane %s", pane)
-	}
-	out := map[string]string{}
-	for _, v := range tab.Env {
-		out[v.Key] = v.Value
-	}
-	return out
-}
-
-func TestSpawnCrewInjectsTheCrewCallerIntoItsPane(t *testing.T) {
+func TestSpawnCrewInjectsTheCrewCallerIntoItsAgent(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
-	res, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
+	deps, _ := crewDeps(t)
+	if _, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", BriefText: brieftest.Ship("work"),
-	})
-	if err != nil {
+	}); err != nil {
 		t.Fatalf("SpawnCrew: %v", err)
 	}
-	env := paneEnv(t, rt, res.Pane)
-	if got := env[config.EnvCaller]; got != spawn.CallerCrew {
-		t.Fatalf("the crew's pane carries %s=%q, want %q", config.EnvCaller, got, spawn.CallerCrew)
-	}
-	// The status path is injected the same way and through the same
-	// allowlist; if one is present and the other is not, the allowlist has
-	// silently dropped a key rather than refusing it.
-	if env[config.EnvStatusFile] == "" {
-		t.Fatalf("the crew's pane lost %s: %v", config.EnvStatusFile, env)
+	env := lastLaunch(t, w, "shop", "k3").Env
+	// The status path is injected the same way and through the same allowlist;
+	// if one is present and the other is not, the allowlist has silently
+	// dropped a key rather than refusing it.
+	for _, want := range []string{config.EnvCaller + "=" + spawn.CallerCrew, config.EnvStatusFile + "=" + w.CrewStatus("shop", "k3")} {
+		if !slices.Contains(env, want) {
+			t.Errorf("the crew's agent gets no %s: %q", want, env)
+		}
 	}
 }
 
@@ -79,7 +63,8 @@ func TestStartMateCarriesItsEnvironmentOnEveryStart(t *testing.T) {
 			codex.CodexHomeEnv:  home,
 		} {
 			if env := play.starts[start].Env; !slices.Contains(env, key+"="+want) {
-				t.Fatalf("start %d gives the host no %s=%s (all: %v)", start, key, want, env)
+				// Not the rest of it: that is the environment of whoever runs the test.
+				t.Fatalf("start %d gives the host no %s=%s", start, key, want)
 			}
 		}
 		if _, err := spawn.StopMate(ctx, w, deps, "shop"); err != nil {
@@ -91,6 +76,7 @@ func TestStartMateCarriesItsEnvironmentOnEveryStart(t *testing.T) {
 // The outbox finds the Mate's transcript under the same mate.meta key the
 // SessionStart hook writes; it names the key itself to avoid an import cycle.
 func TestOutboxReadsTheTranscriptKeySpawnWrites(t *testing.T) {
+	t.Parallel()
 	if outbox.MateMetaTranscript != spawn.MetaTranscript {
 		t.Fatalf("outbox reads mate.meta %q, spawn writes %q", outbox.MateMetaTranscript, spawn.MetaTranscript)
 	}

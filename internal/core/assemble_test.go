@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +12,6 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/query"
 	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/send"
-	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/timeline"
 	"github.com/nguyenngocanh94/mate/internal/watch"
 )
@@ -194,30 +192,5 @@ func TestMateTokensKeepAbsoluteContextWithoutAModelWindow(t *testing.T) {
 	tokens, ok := mateTokens(handle, "shop")
 	if !ok || tokens.ContextTokens == nil || *tokens.ContextTokens != 400 || tokens.ContextPct != nil {
 		t.Fatalf("lost absolute context: %+v", tokens)
-	}
-}
-
-// Herdr that does not answer leaves the liveness empty, and the snapshot
-// still comes: every row keeps its recorded state (internal/query's
-// ReadLiveness).
-func TestASnapshotComesWhileHerdrDoesNotAnswer(t *testing.T) {
-	w := shopWorkspace(t)
-	rt := runtime.NewFake()
-	rt.SessionLookupErr = errors.New("herdr: connection refused")
-	deps := spawn.Deps{Runtime: rt, Names: rt.Names, ConfigHome: t.TempDir()}
-	if got := liveness(context.Background(), w, deps); got.Asked || got.Agents != nil {
-		t.Fatalf("liveness = %+v, want nothing asked", got)
-	}
-	if got := liveness(context.Background(), w, spawn.Deps{}); got.Asked {
-		t.Fatalf("liveness with no runtime = %+v, want nothing asked", got)
-	}
-	e := New(Options{Workspace: w, Spawn: deps, Harnesses: testHarnesses})
-	defer e.Stop()
-	snap, err := e.Snapshot(context.Background())
-	if err != nil {
-		t.Fatalf("Snapshot while Herdr does not answer: %v", err)
-	}
-	if len(snap.Projects) != 1 || snap.Projects[0].ProjectID != "shop" {
-		t.Fatalf("projects %+v, want shop", snap.Projects)
 	}
 }

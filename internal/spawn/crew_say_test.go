@@ -57,6 +57,7 @@ func (d *directCrews) told(text string) int {
 }
 
 func TestSayToADirectCrew(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	d.spawn(t)
 	crewtest.AwaitStatus(t, d.dir, crewhost.StatusIdle)
@@ -81,7 +82,6 @@ func TestSayToADirectCrew(t *testing.T) {
 	d.noAttempt(t)
 	d.relaunch(t, spawn.RelaunchOptions{Resume: true})
 	crewtest.Eventually(t, "the next agent has the line", func() bool { return d.told("later") == 1 })
-	noHerdr(t, d.rt, 0)
 
 	if _, err := spawn.SayToCrew(context.Background(), d.w, "shop", "k3", spawn.CrewLine{Text: "stop", Prefix: "app: ", Source: store.SourceApp}); err != nil || d.told("app: stop") != 1 {
 		t.Errorf("with a prefix: %v, told = %q", err, d.Told())
@@ -112,6 +112,7 @@ func (d *directCrews) lose(t *testing.T, text string) {
 }
 
 func TestSayAgainAfterALostAnswerIsGivenAndLoggedOnce(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	d.spawn(t)
 	crewtest.Say(t, d.dir, "work on", crewhost.StatusWorking)
@@ -150,6 +151,7 @@ func TestSayAgainAfterALostAnswerIsGivenAndLoggedOnce(t *testing.T) {
 // Between a lost answer and the retry the error asks for, the crew may have
 // lost its host and its conversation, and others may have spoken to it.
 func TestARetryIsKnownWhateverHappenedSince(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	d.spawn(t)
 	crewtest.Say(t, d.dir, "work on", crewhost.StatusWorking)
@@ -176,6 +178,7 @@ func TestARetryIsKnownWhateverHappenedSince(t *testing.T) {
 // What an agent took and then forgot with its conversation, the next one is
 // told.
 func TestARetryIsGivenToAConversationThatLacksTheLine(t *testing.T) {
+	t.Parallel()
 	for name, next := range map[string]func(*testing.T, *directCrews){
 		"fresh": func(t *testing.T, d *directCrews) { d.relaunch(t, spawn.RelaunchOptions{}) },
 		"not found": func(t *testing.T, d *directCrews) {
@@ -201,6 +204,7 @@ func TestARetryIsGivenToAConversationThatLacksTheLine(t *testing.T) {
 }
 
 func TestTheSameWordsLongAfterALostAnswerAreMeant(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	d.spawn(t)
 	crewtest.Say(t, d.dir, "work on", crewhost.StatusWorking)
@@ -233,6 +237,7 @@ func TestTheSameWordsLongAfterALostAnswerAreMeant(t *testing.T) {
 }
 
 func TestSayToADirectCrewThatCannotHear(t *testing.T) {
+	t.Parallel()
 	d := newDirectCrews(t)
 	d.spawn(t)
 	refused := func(want string) {

@@ -19,7 +19,7 @@ import (
 // A crew on a node (docs/plans/cluster-2026-12-28.md). The node runs the
 // ordinary SpawnCrew, StopCrew and RelaunchCrew in its own workspace; what is
 // here is the hub's half: what it decides before it asks, and the record it
-// keeps. That record names no runner, agent, host, pane or worktree, which
+// keeps. That record names no runner, agent, host or worktree, which
 // every reader already takes for "nothing of it runs on this machine", so
 // recovery, the observer, the watch over crew hosts and gc leave it alone.
 
@@ -232,7 +232,7 @@ func (h onNode) stop(ctx context.Context, project, crew string, _ map[string]str
 			return out, err
 		}
 	}
-	out.AlreadyGone, out.Direct, out.Untaken = reply.AlreadyGone || rec.Missing, true, reply.Untaken
+	out.AlreadyGone, out.Untaken = reply.AlreadyGone || rec.Missing, reply.Untaken
 	out.Forced, out.WorktreeRemoved = reply.Forced, reply.WorktreeRemoved
 	if branchExists {
 		if err := git.DeleteBranch(ctx, repo, out.Branch); err != nil {

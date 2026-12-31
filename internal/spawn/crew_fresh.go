@@ -11,7 +11,7 @@ import (
 // tokens, then spent two to three times that on review rounds at 250-434k
 // of context). So a crew that has handed back (`pr-open`, or `wait-mate`
 // for a local ship) is resting, and the Mate's next message to it opens a
-// fresh session instead of typing into the old pane: `mate send` and
+// fresh session instead of going on in the old one: `mate send` and
 // `mate brief append` call RelaunchCrew with a FreshSession, which
 // composes the new session's opening input out of exactly four parts, in
 // this order - the original brief, the crew's last hand-back, the Mate's
@@ -40,7 +40,7 @@ const (
 	// MetaSessionStatusOffset is the size of the crew's `.status` file when
 	// its current session started, written by a fresh relaunch. A hand-back
 	// line below it belongs to an earlier session, so a message right
-	// after a relaunch reaches the new pane rather than opening a third.
+	// after a relaunch reaches the new session rather than opening a third.
 	MetaSessionStatusOffset = "session_status_offset"
 )
 

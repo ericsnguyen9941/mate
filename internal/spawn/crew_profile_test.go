@@ -9,7 +9,6 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/brief/brieftest"
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/harness/codex"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
@@ -17,9 +16,9 @@ import (
 // A crew is launched with the harness, model and effort the Mate chose, and
 // the record says which: `model=` and `effort=` beside `harness=`.
 func TestSpawnCrewLaunchesAndRecordsTheProfile(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	deps, _ := crewDeps(t)
 	res, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", Harness: codex.KindCodex, Model: "gpt-5.5", Effort: harness.EffortHigh,
 		BriefFile: briefFile(t, w, brieftest.Ship("Add a healthcheck endpoint.\n")),
@@ -27,10 +26,7 @@ func TestSpawnCrewLaunchesAndRecordsTheProfile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SpawnCrew: %v", err)
 	}
-	if len(rt.StartArgv) != 1 {
-		t.Fatalf("started %d agents, want 1", len(rt.StartArgv))
-	}
-	argv := rt.StartArgv[0]
+	argv := lastLaunch(t, w, "shop", "k3").Args
 	if i := slices.Index(argv, "-m"); i < 0 || argv[i+1] != "gpt-5.5" {
 		t.Fatalf("argv has no -m gpt-5.5: %q", argv)
 	}
@@ -53,9 +49,9 @@ func TestSpawnCrewLaunchesAndRecordsTheProfile(t *testing.T) {
 // and not passed, and the result says it was left out (firstmate's
 // record-and-omit contract).
 func TestSpawnCrewRecordsButOmitsAnEffortTheHarnessDoesNotTake(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	deps, _ := crewDeps(t)
 	res, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", Harness: codex.KindCodex, Effort: harness.EffortMax,
 		BriefFile: briefFile(t, w, brieftest.Ship("Add a healthcheck endpoint.\n")),
@@ -63,8 +59,8 @@ func TestSpawnCrewRecordsButOmitsAnEffortTheHarnessDoesNotTake(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SpawnCrew: %v", err)
 	}
-	if strings.Contains(strings.Join(rt.StartArgv[0], " "), "model_reasoning_effort") {
-		t.Fatalf("codex was passed an effort it does not take: %q", rt.StartArgv[0])
+	if argv := lastLaunch(t, w, "shop", "k3").Args; strings.Contains(strings.Join(argv, " "), "model_reasoning_effort") {
+		t.Fatalf("codex was passed an effort it does not take: %q", argv)
 	}
 	meta, _ := w.ReadCrewMeta("shop", "k3")
 	if meta[spawn.MetaEffort] != "max" || !res.EffortOmitted {
@@ -75,8 +71,9 @@ func TestSpawnCrewRecordsButOmitsAnEffortTheHarnessDoesNotTake(t *testing.T) {
 // No model and no effort is the harness's default, and the record carries
 // no empty keys for them.
 func TestSpawnCrewWithoutAProfileRecordsNone(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	deps := fakeDeps(t, runtime.NewFake())
+	deps, _ := crewDeps(t)
 	if _, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", BriefFile: briefFile(t, w, brieftest.Ship("Add a healthcheck endpoint.\n")),
 	}); err != nil {
@@ -94,8 +91,9 @@ func TestSpawnCrewWithoutAProfileRecordsNone(t *testing.T) {
 // A crew is recorded with the token budget the Mate passed (the dispatch
 // rule's, CON-76), and the record names it as `budget=`.
 func TestSpawnCrewRecordsTheBudgetItWasGiven(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	deps := fakeDeps(t, runtime.NewFake())
+	deps, _ := crewDeps(t)
 	res, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", Harness: codex.KindCodex, Budget: 1_500_000,
 		BriefFile: briefFile(t, w, brieftest.Ship("Add a healthcheck endpoint.\n")),
@@ -113,8 +111,9 @@ func TestSpawnCrewRecordsTheBudgetItWasGiven(t *testing.T) {
 // held to, and the record copies that number so it says what applied even
 // if project.yaml changes later; a project with no budget records none.
 func TestSpawnCrewFallsBackToTheProjectsBudget(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	deps := fakeDeps(t, runtime.NewFake())
+	deps, _ := crewDeps(t)
 	if _, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", BriefFile: briefFile(t, w, brieftest.Ship("Add a healthcheck endpoint.\n")),
 	}); err != nil {

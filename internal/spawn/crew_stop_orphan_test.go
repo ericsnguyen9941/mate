@@ -10,7 +10,6 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/brief/brieftest"
 	"github.com/nguyenngocanh94/mate/internal/gitx"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 )
 
@@ -29,10 +28,10 @@ func orphanWorktree(t *testing.T, repo, worktree string) {
 	}
 }
 
-func spawnOrphanCrew(t *testing.T) (deps spawn.Deps, worktree, repo string, stop func(discard bool) (spawn.StopResult, error)) {
+func spawnOrphanCrew(t *testing.T) (worktree, repo string, stop func(discard bool) (spawn.StopResult, error)) {
 	t.Helper()
 	w := crewWorkspace(t, "shop")
-	deps = fakeDeps(t, runtime.NewFake())
+	deps, _ := crewDeps(t)
 	res, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", BriefText: brieftest.Ship("work"),
 	})
@@ -40,7 +39,7 @@ func spawnOrphanCrew(t *testing.T) (deps spawn.Deps, worktree, repo string, stop
 		t.Fatalf("SpawnCrew: %v", err)
 	}
 	repo = w.RepoDir("shop/shop")
-	return deps, res.Worktree, repo, func(discard bool) (spawn.StopResult, error) {
+	return res.Worktree, repo, func(discard bool) (spawn.StopResult, error) {
 		return spawn.StopCrew(context.Background(), w, deps, "shop", "k3", discard)
 	}
 }
@@ -48,7 +47,8 @@ func spawnOrphanCrew(t *testing.T) (deps spawn.Deps, worktree, repo string, stop
 // A worktree git no longer knows is still closed by a plain stop when its
 // files are exactly a commit git already holds: nothing in it would be lost.
 func TestStopCrewClosesAnOrphanedWorktreeWhoseFilesGitAlreadyHas(t *testing.T) {
-	_, worktree, repo, stop := spawnOrphanCrew(t)
+	t.Parallel()
+	worktree, repo, stop := spawnOrphanCrew(t)
 	// The crew sat on a commit that is already in main, then the machine moved.
 	commitInWorktree(t, worktree, "review.txt", "reviewed\n")
 	git(t, repo, "merge", "--ff-only", "mate/k3")
@@ -72,7 +72,8 @@ func TestStopCrewClosesAnOrphanedWorktreeWhoseFilesGitAlreadyHas(t *testing.T) {
 // Files git does not hold anywhere are unlanded work, orphan or not: a plain
 // stop refuses and leaves the directory alone, --discard removes it.
 func TestStopCrewRefusesAnOrphanedWorktreeWithFilesGitDoesNotHave(t *testing.T) {
-	_, worktree, repo, stop := spawnOrphanCrew(t)
+	t.Parallel()
+	worktree, repo, stop := spawnOrphanCrew(t)
 	if err := os.WriteFile(filepath.Join(worktree, "scratch.txt"), []byte("wip\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

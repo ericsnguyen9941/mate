@@ -20,12 +20,12 @@ import (
 // package that touches the filesystem, and it is the one implementation of
 // the Console's LoadFunc.
 //
-// Everything it reports is recorded state. It never calls Herdr: a Mate
-// whose `mate.meta` records a pane is reported as running because that is
-// what the file says, not because anything checked the pane is alive - the
-// caveat travels on the field's own Reason, the way every other
-// unverifiable fact in this package does (mvp.md section 2, decision 8).
-// LoadLive is the same read with Herdr's answer in hand.
+// Everything it reports is recorded state. It asks no host: a Mate whose
+// `mate.meta` records one is reported as running because that is what the
+// file says, not because anything checked the host is alive - the caveat
+// travels on the field's own Reason, the way every other unverifiable fact in
+// this package does (mvp.md section 2, decision 8). LoadLive is the same read
+// with the hosts' answers in hand.
 //
 // Reads that fail degrade to an Unknown field rather than failing the whole
 // snapshot: one unreadable project.yaml must not blank the workspace. Only
@@ -40,10 +40,10 @@ func Load(ctx context.Context, ws Workspace, harnesses Harnesses, commands []Com
 	return load(ctx, ws, harnesses, commands, Liveness{}, time.Now)
 }
 
-// LoadLive is Load with Herdr's answer about which agents are up (M17). A
-// Mate or Crew whose meta records a pane but whom Herdr does not list is
-// stopped, not running: after a machine restart the file still names a pane
-// that no longer exists, and `s` must be able to bring the agent back.
+// LoadLive is Load with the hosts' answers about which agents are up (M17). A
+// Mate or Crew whose meta records a host that does not run is stopped, not
+// running: after a machine restart the file still names a process that no
+// longer exists, and `s` must be able to bring the agent back.
 func LoadLive(ctx context.Context, ws Workspace, harnesses Harnesses, commands []CommandBinding, live Liveness) (Snapshot, error) {
 	return load(ctx, ws, harnesses, commands, live, time.Now)
 }
@@ -481,7 +481,6 @@ func loadCrew(ws Workspace, project, id string, repos Field[[]RepoValue], view b
 		c.Worktree = AbsentField[WorktreeValue]("crews/" + id + ".meta records no worktree")
 	}
 
-	pane := meta["pane"]
 	if agent := meta["agent"]; agent != "" {
 		c.AgentName = KnownField(agent)
 	} else {
@@ -492,24 +491,18 @@ func loadCrew(ws Workspace, project, id string, repos Field[[]RepoValue], view b
 		c.Binding = AbsentField[BindingValue](nodeBinding(ws, project, id, meta[store.MetaNode]))
 	case store.CrewDirect(meta):
 		c.Binding = directBinding(project, id, meta, live)
-	case pane == "":
-		c.Binding = AbsentField[BindingValue]("crews/" + id + ".meta records no pane")
-	case live.Asked && !live.Alive(meta["agent"]):
-		c.Binding = AbsentField[BindingValue]("crews/" + id + ".meta records pane " + pane + " but Herdr lists no agent " + meta["agent"] + "; restart brings it back")
-	default:
-		note := "recorded in crews/" + id + ".meta; this does not prove the agent is alive"
-		if live.Asked {
-			note = "recorded in crews/" + id + ".meta; Herdr lists the agent"
-		}
+	case store.CrewInPane(meta):
 		c.Binding = KnownNote(BindingValue{
 			Status:    BindingActive,
 			AgentName: c.AgentName.Value,
-			Runtime:   "herdr",
+			Runtime:   PaneRuntime,
 			Session:   meta["session"],
 			Workspace: meta["workspace"],
 			Tab:       meta["tab"],
-			Pane:      pane,
-		}, note)
+			Pane:      meta["pane"],
+		}, "recorded in crews/"+id+".meta by an older mate, which ran the crew in a Herdr pane; this does not prove the agent is alive, and mate reads no pane: restart ends it there and goes on without a terminal")
+	default:
+		c.Binding = AbsentField[BindingValue]("crews/" + id + ".meta records no agent; the crew is not running")
 	}
 
 	// A terminal meta outranks the other two inputs (mvp.md section 4b), so
@@ -531,8 +524,7 @@ func loadCrew(ws Workspace, project, id string, repos Field[[]RepoValue], view b
 }
 
 // directBinding is the binding of a Crew whose agent runs in a host of its
-// own: no Herdr handle, and what the host's liveness is known to be in the
-// note.
+// own, with what the host's liveness is known to be in the note.
 func directBinding(project, id string, meta map[string]string, live Liveness) Field[BindingValue] {
 	record, host := "crews/"+id+".meta", "the crew's host"
 	if pid := meta[store.MetaCrewPID]; pid != "" {

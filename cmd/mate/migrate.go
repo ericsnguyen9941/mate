@@ -45,15 +45,11 @@ func (c cli) cmdMigrate(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	live := baseDeps()
-	spec, err := spawn.SessionSpec(live, w)
-	if err != nil {
-		return err
-	}
 	binary := live.Binary
 	if binary == "" {
 		binary, _ = os.Executable()
 	}
-	deps := migrate.Deps{Runtime: live.Runtime, Session: spec, Harnesses: live.Harnesses, Binary: binary}
+	deps := migrate.Deps{Harnesses: live.Harnesses, Binary: binary}
 	return runMigrate(context.Background(), w, deps, *dryRun, stdout)
 }
 

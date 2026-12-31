@@ -13,7 +13,6 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/crewstate"
 	"github.com/nguyenngocanh94/mate/internal/gitx"
 	"github.com/nguyenngocanh94/mate/internal/observability"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/teardown"
 )
@@ -47,11 +46,10 @@ const (
 // fully contained in the project's default branch, or the worktree has
 // uncommitted changes, and the caller did not pass discard=true. It is a
 // refusal, checked before anything is touched: the agent is still running,
-// the tab still open, the worktree and branch exactly as they were, and the
-// meta unchanged. The previous shape of this - kill the agent, close the
-// tab, then refuse the cleanup - left a third outcome nobody could name,
-// where the crew was dead but the task was not closed (mvp.md section 4b
-// removes it).
+// the worktree and branch exactly as they were, and the meta unchanged. The
+// previous shape of this - kill the agent, then refuse the cleanup - left a
+// third outcome nobody could name, where the crew was dead but the task was
+// not closed (mvp.md section 4b removes it).
 var ErrUnlandedWork = errors.New("crew has unlanded work")
 
 // StopCrew closes one crew's task: docs/mvp.md task 16 and the state
@@ -67,28 +65,21 @@ var ErrUnlandedWork = errors.New("crew has unlanded work")
 // to a refusal is to look at the branch - with the crew still alive to ask -
 // and then either land it or rerun with --discard.
 //
-// Only once the teardown is allowed does the agent get stopped, the tab
-// closed, what the worktree started torn down, the worktree removed and the
-// branch deleted. The meta is written
-// last, in one write: stopped_at=, teardown=, and the state that ends the
-// task - `failed` when a --discard threw unlanded work away, because that is
-// deciding the work will not land, and `finished` otherwise.
+// Only once the teardown is allowed does the agent get stopped, what the
+// worktree started torn down, the worktree removed and the branch deleted.
+// The meta is written last, in one write: stopped_at=, teardown=, and the
+// state that ends the task - `failed` when a --discard threw unlanded work
+// away, because that is deciding the work will not land, and `finished`
+// otherwise.
 //
-// Like StopMate, the proof the agent is gone is Herdr's own answer: absent
-// from `agent get` and from the session inventory. A tab Herdr already does
-// not know about (`tab_not_found`, what Herdr answers once a force stop
-// closed the tab's sole pane and with it the tab) counts as closed, and an
-// agent Herdr already has no record of is not an error - it is the normal
-// shape of a crew that crashed, or of a rerun after a previous refusal.
+// The proof that the agent is gone is its host's lock (crewhost.End), or, for
+// a crew an older mate left in a Herdr pane, a process list with nothing at
+// work in the worktree (endPaneCrew). An agent that is already gone is not an
+// error - it is the normal shape of a crew that crashed, or of a rerun after a
+// previous refusal.
 func StopCrew(ctx context.Context, w *store.Workspace, deps Deps, project, crew string, discard bool) (StopResult, error) {
 	if w == nil {
 		return StopResult{}, errUsage("spawn: a workspace is required")
-	}
-	if deps.Runtime == nil {
-		return StopResult{}, errUsage("spawn: a runtime adapter is required")
-	}
-	if deps.Names == nil {
-		deps.Names = runtime.NewMemoryNameRegistry()
 	}
 	if err := store.ValidateProjectName(project); err != nil {
 		return StopResult{}, err
@@ -130,7 +121,7 @@ func StopCrew(ctx context.Context, w *store.Workspace, deps Deps, project, crew 
 	// already recorded and changes nothing; it never turns a merged crew
 	// into a failed one.
 	if state := meta[MetaState]; crewstate.State(state).Closed() {
-		out.AlreadyClosed, out.AlreadyGone, out.TabClosed = true, true, true
+		out.AlreadyClosed, out.AlreadyGone = true, true
 		out.Branch = meta[MetaBranch]
 		if rel := meta[MetaWorktree]; rel != "" {
 			out.Worktree = filepath.Join(w.Root(), filepath.FromSlash(rel))
@@ -216,8 +207,8 @@ func (h thisMachine) stop(ctx context.Context, project, crew string, meta map[st
 
 	if unlanded && !discard {
 		// Nothing has been changed and nothing will be: the crew is still
-		// running, its pane is still open, and the reader can go and look
-		// at the branch before deciding.
+		// running, and the reader can go and look at the branch before
+		// deciding.
 		msg := fmt.Sprintf("branch %s is %d commit(s) ahead of %s and the worktree has %d dirty file(s); nothing was stopped - land the branch, or rerun with --discard to throw the work away",
 			branch, ahead, repoCfg.DefaultBranch, dirty)
 		if out.OrphanedWorktree {
@@ -228,32 +219,32 @@ func (h thisMachine) stop(ctx context.Context, project, crew string, meta map[st
 			WithDetails(map[string]any{"branch": branch, "ahead": ahead, "dirty_files": dirty, "orphaned_worktree": out.OrphanedWorktree})
 	}
 
-	// 2 & 3. Stop the agent (if it still runs) and close what it ran in. A
-	// meta with no recorded agent is not an error here: it is either a crew
-	// that was already stopped by a previous call or one whose record never
-	// survived a crash.
+	// 2 & 3. Stop the agent, if it still runs. A meta with no recorded agent
+	// is not an error here: it is either a crew that was already stopped by a
+	// previous call or one whose record never survived a crash.
+	direct := store.CrewDirect(meta)
 	stoppedMeta := meta
-	if out.Agent == "" && !store.CrewDirect(meta) {
-		out.AlreadyGone, out.TabClosed = true, true
+	if !direct && !store.CrewInPane(meta) {
+		out.AlreadyGone = true
 	} else {
-		if store.CrewDirect(meta) {
+		if direct {
 			meta[MetaSessionID] = CrewHostSession(ctx, w, project, crew, meta)
 			out.SessionID = meta[MetaSessionID]
 		}
-		stopped, err := h.runner(meta).stop(ctx, project, crew, meta)
+		stopped, err := h.endAgent(ctx, project, crew, meta)
 		if err != nil {
 			return StopResult{}, err
 		}
 		out.AlreadyGone, out.Forced, out.Confirmed = !stopped.live, stopped.forced, stopped.confirmed
-		out.TabClosed = true
-		if store.CrewDirect(meta) {
-			out.Direct, out.Untaken = true, untakenLines(w, project, crew)
-			// Should the teardown fail, the crew is one that was halted: with
-			// an agent on record it would be one whose host died, and the
-			// core would start it again.
-			if err := w.WriteCrewMeta(project, crew, haltedCrewMeta(meta)); err != nil {
-				return out, err
-			}
+		out.FromPane = !direct
+		if direct {
+			out.Untaken = untakenLines(w, project, crew)
+		}
+		// Should the teardown fail, the crew is one that was halted: with an
+		// agent on record it would be one that lost it, and the core would
+		// start it again.
+		if err := w.WriteCrewMeta(project, crew, haltedCrewMeta(meta)); err != nil {
+			return out, err
 		}
 		stoppedMeta = clearCrewRunMeta(meta)
 	}
@@ -321,7 +312,7 @@ func (h thisMachine) stop(ctx context.Context, project, crew string, meta map[st
 	if err := writeCrewTeardownMeta(w, project, crew, stoppedMeta, deps.now(), teardown, state); err != nil {
 		return out, err
 	}
-	if store.CrewDirect(meta) {
+	if direct {
 		// What its agent never took is not for a later crew of this id. Not
 		// earlier: a teardown that fails leaves a crew to relaunch.
 		if err := crewhost.Forget(w.CrewDir(project, crew)); err != nil {
@@ -377,8 +368,8 @@ func orphanedWorktreeChanges(ctx context.Context, git gitx.Git, repo, worktree, 
 
 // clearCrewRunMeta drops the keys that named a live agent and keeps
 // everything a review or a later teardown decision still needs: the task,
-// the branch, the worktree, the harness session identity, what kind of place
-// the agent ran in and the pull request the crew opened and how it ended.
+// the branch, the worktree, the harness session identity, `runner=` and the
+// pull request the crew opened and how it ended.
 func clearCrewRunMeta(meta map[string]string) map[string]string {
 	next := map[string]string{}
 	for _, key := range []string{MetaTask, MetaHarness, MetaSession, MetaSessionID, MetaTranscript, MetaWorktree, MetaBranch, MetaSize, MetaLane, MetaRotationSlot, store.MetaCrewRunner, store.MetaRepo, store.MetaNode, store.MetaHubSpawn, MetaStartedAt, MetaLaunchedAt,
@@ -428,11 +419,13 @@ type CrewSummary struct {
 	// empty for a crew that has written nothing. It is the NOTE column and
 	// never a state: a crew's own words are not the app's vocabulary.
 	Note string
-	Pane string
 	Task string
+	// Pane is the Herdr pane an older mate left the crew in
+	// (store.CrewInPane), empty for every other.
+	Pane string
 	// Node is the machine the crew runs on, empty for this one.
 	Node string
-	// Direct is whether the crew runs without a terminal; Pane is empty.
+	// Direct is whether the crew's meta records a host.
 	Direct bool
 	// Closed is whether State is terminal (`finished` or `failed`).
 	// `crew list` hides closed crews unless asked for them; the console
@@ -442,7 +435,7 @@ type CrewSummary struct {
 
 // ListCrews reads every `crews/<id>.meta` of a project, the last line of
 // each crew's status file, and the observer's open incidents from the
-// project's box. It asks Herdr nothing: a list is a view of what was
+// project's box. It asks no agent anything: a list is a view of what was
 // recorded, and `mate state <crew>` (task 13) is where a live answer -
 // the health column - comes from.
 func ListCrews(w CrewReader, project string) ([]CrewSummary, error) {

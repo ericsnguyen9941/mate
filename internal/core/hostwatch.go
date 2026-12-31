@@ -22,8 +22,8 @@ import (
 // The core watches the host of every Mate (CON-226): nothing else is there to
 // say it died (CON-225). A host found dead is started again on its session
 // through recovery, a few times at most; then the captain is told and the core
-// leaves it. The host of every direct Crew is watched the same way, by a loop
-// of its own (newCrewHostWatch).
+// leaves it. The host of every Crew is watched the same way, by a loop of its
+// own (newCrewHostWatch).
 
 // HostWatchEvery is how often the core asks each host whether it is alive.
 const HostWatchEvery = 5 * time.Second
@@ -285,7 +285,7 @@ func (h *hostWatch) checkOne(ctx context.Context, project, pid string) {
 		m.started = started
 	}
 	if item.Err != nil {
-		m.notice = fmt.Sprintf("%s: host pid %s died; restart failed: %s", h.of.name(project), pid, firstLine(item.Err.Error()))
+		m.notice = fmt.Sprintf("%s: %s; restart failed: %s", h.of.name(project), died(pid), firstLine(item.Err.Error()))
 		h.say(m.notice)
 		return
 	}
@@ -300,8 +300,16 @@ func (h *hostWatch) checkOne(ctx context.Context, project, pid string) {
 	if item.Warning != "" {
 		resumed += "; it " + item.Warning
 	}
-	h.say(fmt.Sprintf("%s: host pid %s died; started again (%d of %d in %dm), %s", h.of.name(project), pid,
+	h.say(fmt.Sprintf("%s: %s; started again (%d of %d in %dm), %s", h.of.name(project), died(pid),
 		len(h.limits[0].left(m.restarts, now)), h.limits[0].restarts, int(h.limits[0].within/time.Minute), resumed))
+}
+
+// died says of the host pid (hostOwners.pid) that it is gone.
+func died(pid string) string {
+	if pane, ok := strings.CutPrefix(pid, recovery.CrewPanePrefix); ok {
+		return "its agent ended in Herdr pane " + pane
+	}
+	return "host pid " + pid + " died"
 }
 
 func (h *hostWatch) say(line string) {

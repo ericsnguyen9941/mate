@@ -150,9 +150,9 @@ func writeFreshSessionReport(stdout io.Writer, project, crew, verb, source strin
 	fmt.Fprintf(stdout, "relaunched %s/%s: agent %s %s (harness %s%s, repo %s, branch %s, worktree %s; %s)\n",
 		res.Project, res.Crew, res.Agent, res.Place(), res.Harness, relaunchProfileNote(res), res.Repo, res.Branch, res.Worktree, old)
 	if res.DeliveryWarning != "" {
-		writeDeliveryWarning(stdout, res.DeliveryWarning, res.PaneTail, res.Pane)
+		writeDeliveryWarning(stdout, res.DeliveryWarning, res.PaneTail)
 	}
-	writeRunnerNotes(stdout, res.RunnerNote, res.Omitted)
+	writeOmitted(stdout, res.Omitted)
 	fmt.Fprintf(stdout, "input %s\n", res.InputPath)
 	if source == store.SourceMate {
 		printTurnEnd(stdout, turnSendLine(crew))

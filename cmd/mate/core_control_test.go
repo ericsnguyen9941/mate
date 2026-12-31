@@ -233,7 +233,6 @@ func TestCoreStartStatusStop(t *testing.T) {
 		"  notice   observer: fake\n",
 		"Office  http://127.0.0.1:7777/office/\n",
 		"City    http://127.0.0.1:7777/city/\n",
-		"Herdr   " + w.Session() + "\n",
 		"Log     " + w.CoreLogFile() + "\n",
 	} {
 		if !strings.Contains(status, want) {
@@ -532,7 +531,7 @@ func TestBareMateBesideARunningEngine(t *testing.T) {
 		t.Fatalf("exit %d, stderr %q", code, stderr.String())
 	}
 	for _, want := range []string{"mate core: already running\n", "mate core · pid 4242 · ", "Office  http://127.0.0.1:7777/office/\n", "City    http://127.0.0.1:7777/city/\n",
-		"Herdr   " + w.Session() + "\n", "Log     " + w.CoreLogFile() + "\n"} {
+		"Log     " + w.CoreLogFile() + "\n"} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("stdout lacks %q:\n%s", want, stdout.String())
 		}
@@ -622,9 +621,6 @@ func TestOfficeCityLines(t *testing.T) {
 func TestForegroundCoreAlsoWritesCoreLog(t *testing.T) {
 	t.Parallel()
 	w := coreWorkspace(t)
-	if w.Session() == "" {
-		t.Fatal("the workspace names no Herdr session")
-	}
 	if err := os.WriteFile(w.CoreLogFile(), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}

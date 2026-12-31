@@ -13,7 +13,6 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/observability"
 	"github.com/nguyenngocanh94/mate/internal/process"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
@@ -249,7 +248,6 @@ func TestStartMateRunsHeadlessWhateverModeProjectYamlNames(t *testing.T) {
 // cleared once it ended.
 func TestRemoveProjectWithAPaneMate(t *testing.T) {
 	w, deps, _, _ := paneMate(t)
-	deps.Runtime = runtime.NewFake()
 	deps.Processes = inMateDir(t, w)
 	ctx := context.Background()
 	stow := spawn.RemoveProjectOptions{Stow: func(context.Context, string) error {

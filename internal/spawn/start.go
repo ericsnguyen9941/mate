@@ -14,7 +14,6 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/mateassets"
 	"github.com/nguyenngocanh94/mate/internal/observability"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
@@ -156,7 +155,7 @@ func StartMate(ctx context.Context, w *store.Workspace, deps Deps, req StartRequ
 		// after launch recorded; what the harness wrote on disk can still
 		// say which one it was.
 		prior, _ := deps.Harnesses.Parse(priorMeta[MetaHarness])
-		if id := sessionAtStop(deps, prior, w.MateDir(project), priorMeta, ""); id != "" {
+		if id := sessionAtStop(deps, prior, w.MateDir(project), priorMeta); id != "" {
 			priorMeta[MetaSessionID] = id
 		}
 	}
@@ -401,27 +400,6 @@ func buildLaunchSpec(ctx context.Context, profile harness.Profile, project, mate
 		}
 	}
 	return profile.Launcher().Build(ctx, spec)
-}
-
-// ensureProjectWorkspace creates the Herdr workspace for a project, injecting
-// the identity environment only on the create: Herdr can apply `--env` when
-// the pane is made and never afterwards, so an existing workspace is adopted
-// as it is.
-func ensureProjectWorkspace(ctx context.Context, deps Deps, session runtime.SessionHandle, project, mateDir string) (runtime.WorkspaceHandle, error) {
-	spec := runtime.WorkspaceSpec{Session: session, Label: project, Cwd: mateDir, EnvKeys: deps.Harnesses.EnvKeys()}
-	if _, found, err := deps.Runtime.LookupProjectWorkspace(ctx, spec); err != nil {
-		return runtime.WorkspaceHandle{}, err
-	} else if found {
-		return deps.Runtime.EnsureProjectWorkspace(ctx, spec)
-	}
-	env, err := mateEnv(deps.Harnesses, project, session.Name)
-	if err != nil {
-		return runtime.WorkspaceHandle{}, err
-	}
-	for _, v := range env {
-		spec.Env = append(spec.Env, runtime.EnvVar{Key: v.Key, Value: v.Value})
-	}
-	return deps.Runtime.EnsureProjectWorkspace(ctx, spec)
 }
 
 // mateEnv is the Mate's environment: its identity, and what each registered

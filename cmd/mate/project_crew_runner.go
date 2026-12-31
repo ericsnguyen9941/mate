@@ -12,15 +12,14 @@ import (
 const crewRunnerWorkspace = "workspace"
 
 // cmdProjectCrewRunner implements `mate project crew-runner <project>
-// [herdr|direct|workspace]`: a project's own word on where a crew spawned
-// from now on runs its agent, over the workspace's (`mate crew runner`).
-// Without a value it prints what holds; herdr or direct is recorded in
-// project.yaml, and workspace takes the key out.
+// [direct|workspace]`, the project's own word over `mate crew runner`, which
+// chooses nothing either. direct is still recorded in project.yaml, and
+// workspace takes the key out; "herdr" is refused.
 func cmdProjectCrewRunner(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("project crew-runner", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: mate project crew-runner <project> [herdr|direct|workspace] [--workspace <dir>]")
+		fmt.Fprintln(stderr, "usage: mate project crew-runner <project> [direct|workspace] [--workspace <dir>]")
 	}
 	workspaceFlag := fs.String("workspace", "", "workspace directory")
 	if err := fs.Parse(reorderArgs(fs, args)); err != nil {
@@ -28,7 +27,11 @@ func cmdProjectCrewRunner(args []string, stdout, stderr io.Writer) error {
 	}
 	if fs.NArg() < 1 || fs.NArg() > 2 {
 		fs.Usage()
-		return newUsageError("mate project crew-runner: want <project> and optionally herdr, direct or workspace")
+		return newUsageError("mate project crew-runner: want <project> and optionally direct or workspace")
+	}
+	value := fs.Arg(1)
+	if fs.NArg() == 2 && value != crewRunnerWorkspace && value != store.CrewRunnerDirect {
+		return newUsageErrorf("mate project crew-runner: not %q: %s", value, crewRunnerLine)
 	}
 	name := fs.Arg(0)
 	w, err := resolveWorkspace(*workspaceFlag)
@@ -43,11 +46,6 @@ func cmdProjectCrewRunner(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	if fs.NArg() == 2 {
-		value := fs.Arg(1)
-		if value != crewRunnerWorkspace && !store.ValidCrewRunner(value) {
-			fs.Usage()
-			return newUsageErrorf("mate project crew-runner: want herdr, direct or workspace, not %q", value)
-		}
 		if value == crewRunnerWorkspace {
 			value = ""
 		}
@@ -56,12 +54,8 @@ func cmdProjectCrewRunner(args []string, stdout, stderr io.Writer) error {
 			return err
 		}
 	}
-	key, whose := "project.yaml's crew_runner", "the project's own setting"
-	if cfg.CrewRunner == "" {
-		key, whose = "workspace.yaml's crew.runner", "the workspace's setting"
-	}
-	value := w.CrewRunnerFor(cfg)
-	warnCrewRunner(stderr, key, value)
-	fmt.Fprintf(stdout, "%s (%s)\n", crewRunnerLine(value), whose)
+	noteCrewRunner(stderr, store.ProjectCrewRunnerNote(name, cfg))
+	noteCrewRunner(stderr, w.CrewRunnerNote())
+	fmt.Fprintln(stdout, crewRunnerLine)
 	return nil
 }

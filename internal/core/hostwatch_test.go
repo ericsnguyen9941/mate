@@ -19,7 +19,6 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/matehost"
 	"github.com/nguyenngocanh94/mate/internal/notifications"
 	"github.com/nguyenngocanh94/mate/internal/recovery"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
@@ -350,18 +349,12 @@ func newLiveHosts(t *testing.T) *liveHosts {
 	if err := w.AddProject("shop", store.ProjectConfig{}); err != nil {
 		t.Fatal(err)
 	}
-	fake := runtime.NewFake()
 	l := &liveHosts{t: t, w: w}
 	l.deps = spawn.Deps{
-		Harnesses:            catalog.Default(),
-		Runtime:              fake,
-		Names:                fake.Names,
-		ConfigHome:           t.TempDir(),
-		Binary:               filepath.Join(t.TempDir(), "mate"),
-		ReadinessTimeout:     2 * time.Second,
-		StartupPromptTimeout: 50 * time.Millisecond,
-		StartTimeout:         10 * time.Second,
-		NewSessionID:         func() string { return "99999999-8888-7777-6666-555555555555" },
+		Harnesses:        catalog.Default(),
+		Binary:           filepath.Join(t.TempDir(), "mate"),
+		ReadinessTimeout: 2 * time.Second,
+		NewSessionID:     func() string { return "99999999-8888-7777-6666-555555555555" },
 	}
 	l.deps.Hosts = spawn.HostFuncs{
 		Start: func(spec spawn.HostSpec) (int, <-chan struct{}, error) {

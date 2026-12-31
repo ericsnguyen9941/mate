@@ -6,17 +6,18 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/nguyenngocanh94/mate/internal/crewhost"
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/harness/catalog"
+	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 	"github.com/nguyenngocanh94/mate/internal/harness/codex"
-	"github.com/nguyenngocanh94/mate/internal/harness/harnesstest"
 	"github.com/nguyenngocanh94/mate/internal/process"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
+	"github.com/nguyenngocanh94/mate/internal/spawn/crewtest"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
@@ -26,7 +27,11 @@ import (
 // the registration between them.
 func newWorkspace(t *testing.T, project string) *store.Workspace {
 	t.Helper()
-	root := t.TempDir()
+	return newWorkspaceIn(t, t.TempDir(), project)
+}
+
+func newWorkspaceIn(t *testing.T, root, project string) *store.Workspace {
+	t.Helper()
 	w, err := store.Init(root, store.Defaults{})
 	if err != nil {
 		t.Fatalf("store.Init: %v", err)
@@ -42,6 +47,16 @@ func newWorkspace(t *testing.T, project string) *store.Workspace {
 	return w
 }
 
+// TestMain keeps the launches of every test off the config directory that the
+// harness this suite runs under names, so that tests need not set it and may
+// run beside each other. A live test's agent is logged in there.
+func TestMain(m *testing.M) {
+	if os.Getenv("MATE_LIVE") != "1" {
+		os.Unsetenv(claude.ClaudeConfigDirEnv)
+	}
+	os.Exit(m.Run())
+}
+
 func gitInit(t *testing.T, dir string) {
 	t.Helper()
 	cmd := exec.Command("git", "init", "--quiet")
@@ -51,53 +66,62 @@ func gitInit(t *testing.T, dir string) {
 	}
 }
 
-// fakeDeps wires the fake runtime with instant sleeps and a frozen clock, so
-// every unit test runs at memory speed and writes a byte-identical meta. A nil
-// rt leaves the deps with no runtime, which is all a Mate needs. The process
+// fakeDeps has instant sleeps and a frozen clock, so a test that starts
+// nothing runs at memory speed and writes a byte-identical meta. The process
 // list holds this test alone.
-func fakeDeps(t *testing.T, rt *runtime.Fake) spawn.Deps {
+func fakeDeps(t *testing.T) spawn.Deps {
 	t.Helper()
-	deps := spawn.Deps{
-		Harnesses:            catalog.Default(),
-		Processes:            processes(),
-		ConfigHome:           t.TempDir(),
-		Binary:               filepath.Join(t.TempDir(), "mate"),
-		ReadinessTimeout:     time.Second,
-		StartupPromptTimeout: 50 * time.Millisecond,
-		StartTimeout:         10 * time.Second,
-		Sleep:                func(context.Context, time.Duration) error { return nil },
-		Now:                  func() time.Time { return time.Date(2026, 9, 17, 10, 0, 0, 0, time.UTC) },
-		NewSessionID:         func() string { return "11111111-2222-3333-4444-555555555555" },
+	return spawn.Deps{
+		Harnesses:        catalog.Default(),
+		Processes:        processes(),
+		Binary:           filepath.Join(t.TempDir(), "mate"),
+		ReadinessTimeout: time.Second,
+		Sleep:            func(context.Context, time.Duration) error { return nil },
+		Now:              func() time.Time { return time.Date(2026, 9, 17, 10, 0, 0, 0, time.UTC) },
+		NewSessionID:     func() string { return "11111111-2222-3333-4444-555555555555" },
 	}
-	if rt != nil {
-		deps.Runtime, deps.Names = rt, rt.Names
-	}
-	return deps
 }
 
-// readingVisible is fakeDeps with every harness's screens read through
-// harness.ReadVisible, the source neither Claude nor Codex uses, so a read
-// that spells recent-unwrapped instead of asking the profile shows up in
-// assertReadVisible.
-func readingVisible(t *testing.T, rt *runtime.Fake) spawn.Deps {
+// crewDeps is fakeDeps with crews that run: of every harness, in hosts in this
+// process, on a stand-in for the agent. Their workspace needs a short path
+// (crewWorkspace).
+func crewDeps(t *testing.T) (spawn.Deps, *crewtest.Hosts) {
 	t.Helper()
-	deps := fakeDeps(t, rt)
-	deps.Harnesses = harnesstest.ReadingVisible(deps.Harnesses)
-	return deps
+	deps := fakeDeps(t)
+	hosts := playCrews(t, &deps)
+	return deps, hosts
 }
 
-// assertReadVisible fails unless the pane was read, and every read went
-// through harness.ReadVisible.
-func assertReadVisible(t *testing.T, rt *runtime.Fake) {
+// playCrews makes deps run its crews so. Each Claude crew gets the next
+// session id (session).
+func playCrews(t *testing.T, deps *spawn.Deps) *crewtest.Hosts {
 	t.Helper()
-	if len(rt.ReadSources) == 0 {
-		t.Fatal("the pane was never read")
+	var n atomic.Int64
+	deps.NewSessionID = func() string { return session(int(n.Add(1))) }
+	return crewtest.PlayAll(t, deps)
+}
+
+// session is the nth session id the test's crews were given.
+func session(n int) string { return fmt.Sprintf("11111111-2222-3333-4444-%012d", n) }
+
+// lastLaunch is the launch the crew's host was started with last.
+func lastLaunch(t *testing.T, w *store.Workspace, project, crew string) crewhost.Launch {
+	t.Helper()
+	launch, err := crewhost.ReadLaunch(w.CrewDir(project, crew))
+	if err != nil {
+		t.Fatal(err)
 	}
-	for i, src := range rt.ReadSources {
-		if src != harness.ReadVisible {
-			t.Fatalf("read %d went through %q, want the profile's %q", i, src, harness.ReadVisible)
-		}
+	return launch
+}
+
+// crewAlive reports whether the crew's host runs.
+func crewAlive(t *testing.T, w *store.Workspace, project, crew string) bool {
+	t.Helper()
+	alive, asked := crewhost.Alive(context.Background(), w.CrewDir(project, crew))
+	if !asked {
+		t.Fatal("the host could not be asked")
 	}
+	return alive
 }
 
 // inDir is one more process of a list processes makes.
@@ -145,18 +169,6 @@ func codexSessionsIn(t *testing.T, sessions string) harness.Registry {
 		t.Fatal(err)
 	}
 	return reg
-}
-
-// screen loads one captured startup screen from the testdata of the harness
-// that drew it, which its name begins with.
-func screen(t *testing.T, name string) string {
-	t.Helper()
-	kind, _, _ := strings.Cut(strings.ReplaceAll(name, "_", "-"), "-")
-	data, err := os.ReadFile(filepath.Join("..", "harness", kind, "testdata", "startup", name))
-	if err != nil {
-		t.Fatalf("read capture %s: %v", name, err)
-	}
-	return string(data)
 }
 
 func readMeta(t *testing.T, w *store.Workspace, project string) map[string]string {

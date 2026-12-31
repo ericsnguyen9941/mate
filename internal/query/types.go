@@ -482,8 +482,12 @@ const (
 	BindingStale    BindingStatus = "stale"
 )
 
+// PaneRuntime is the BindingValue.Runtime of a Crew that an older mate left in
+// a Herdr pane (store.CrewInPane). Every other agent's is "host".
+const PaneRuntime = "herdr"
+
 // BindingValue is the held runtime_binding row for a Mate or Crew - a
-// durable database fact, not a fresh Herdr call. Status carries the
+// durable database fact, not a fresh question. Status carries the
 // binding's own recorded status: a stale binding means mate could not
 // confirm the agent actually stopped (an unverified stop marks the binding
 // stale instead of releasing it), and
@@ -495,18 +499,13 @@ const (
 type BindingValue struct {
 	Status    BindingStatus
 	AgentName string
-	// Runtime is which runtime owns the session below. It is "herdr" because
-	// the schema records Herdr handles specifically (the columns are
-	// herdr_session/herdr_workspace/herdr_tab/herdr_pane) - a schema fact,
-	// not a probe of what is running. It is "host" for a Mate, whose host
-	// runs as a process of its own (CON-225), and for a direct Crew, which
-	// have no Herdr workspace, tab or pane.
+	// Runtime is what runs the agent: "host", a process of its own, for a
+	// Mate (CON-225) and a Crew, which have no workspace, tab or pane; or
+	// PaneRuntime.
 	Runtime string
 	Session string
-	// Workspace is the Herdr workspace id the binding recorded. It is the
-	// handle that goes stale first (a force pane-close of the last pane
-	// closes the workspace), so it is shown as recorded, never as the
-	// place to look now.
+	// Workspace, Tab and Pane are the Herdr handles an older mate recorded.
+	// They are shown as recorded, never as the place to look now.
 	Workspace string
 	Tab       string
 	Pane      string

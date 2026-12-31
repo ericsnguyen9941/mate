@@ -14,7 +14,6 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 	"github.com/nguyenngocanh94/mate/internal/harness/codex"
 	"github.com/nguyenngocanh94/mate/internal/mateassets"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
@@ -32,8 +31,6 @@ const claudeUnmeasured = "a test harness that never measured it"
 func (c claudeWithout) Capabilities() harness.Capabilities {
 	caps := c.Claude.Capabilities()
 	switch c.capability {
-	case "GracefulStop":
-		caps.GracefulStop = harness.Cap[harness.GracefulStopper]{Status: harness.CapUnknown, Reason: claudeUnmeasured}
 	case "Session":
 		caps.Session = harness.Cap[harness.SessionIdentity]{Status: harness.CapUnknown, Reason: claudeUnmeasured}
 	case "Hooks":
@@ -59,70 +56,6 @@ func onlyClaudeWithout(t *testing.T, capability string) harness.Registry {
 		t.Fatal(err)
 	}
 	return reg
-}
-
-// deliveredCrew spawns Crew k3 on kind in a pane.
-func deliveredCrew(t *testing.T, w *store.Workspace, deps spawn.Deps, kind harness.Kind) spawn.CrewResult {
-	t.Helper()
-	res, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
-		Project: "shop", Crew: "k3", Harness: kind, BriefText: brieftest.Ship("work"),
-	})
-	if err != nil {
-		t.Fatalf("SpawnCrew: %v", err)
-	}
-	return res
-}
-
-// The stop of a Crew in a pane asks the profile, not the kind: the same
-// Claude Crew is forced when the registered profile declares no verified
-// graceful stop, and the result says why.
-func TestStopCrewForcesWhenGracefulStopIsNotVerified(t *testing.T) {
-	w := crewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
-	deliveredCrew(t, w, deps, claude.KindClaude)
-	deps.Harnesses = onlyClaudeWithout(t, "GracefulStop")
-	res, err := spawn.StopCrew(context.Background(), w, deps, "shop", "k3", false)
-	if err != nil {
-		t.Fatalf("StopCrew: %v", err)
-	}
-	if slices.Contains(rt.Calls, "StopAgent:graceful") || !slices.Contains(rt.Calls, "StopAgent:force") {
-		t.Fatalf("calls %v: a harness without a verified graceful stop is forced, and only forced", rt.Calls)
-	}
-	if len(rt.Agents) != 0 {
-		t.Fatalf("agents left behind: %v", rt.Agents)
-	}
-	if !strings.Contains(res.Forced, "no verified graceful stop") || !strings.Contains(res.Forced, claudeUnmeasured) {
-		t.Fatalf("Forced = %q, want the missing capability and its reason", res.Forced)
-	}
-}
-
-// A verified graceful stop types the exit Claude declares. When that does not
-// end the agent it is followed by a force, and the result names the exit
-// prompt that failed.
-func TestStopCrewForcesWhenTheExitPromptLeavesTheAgent(t *testing.T) {
-	for _, stays := range []bool{false, true} {
-		w := crewWorkspace(t, "shop")
-		rt := runtime.NewFake()
-		deps := fakeDeps(t, rt)
-		deliveredCrew(t, w, deps, claude.KindClaude)
-		rt.GracefulStopLeavesAgent = stays
-		res, err := spawn.StopCrew(context.Background(), w, deps, "shop", "k3", false)
-		if err != nil {
-			t.Fatalf("StopCrew: %v", err)
-		}
-		graceful := slices.Index(rt.Calls, "StopAgent:graceful")
-		force := slices.Index(rt.Calls, "StopAgent:force")
-		if graceful < 0 || stays != (force > graceful) || !slices.Equal(rt.ExitPrompts, []string{"/exit"}) {
-			t.Fatalf("calls %v, exit prompts %q: want the graceful stop, then a force only when it left the agent (%v)", rt.Calls, rt.ExitPrompts, stays)
-		}
-		if len(rt.Agents) != 0 || !res.Confirmed {
-			t.Fatalf("agents %v, confirmed %v: the stop must end the agent", rt.Agents, res.Confirmed)
-		}
-		if stays != strings.Contains(res.Forced, `exit prompt "/exit" did not end the agent`) {
-			t.Fatalf("Forced = %q, want the exit prompt when it did not end the agent (%v)", res.Forced, stays)
-		}
-	}
 }
 
 // A harness without verified hooks cannot run a Mate: the start is refused
@@ -164,9 +97,9 @@ func refusedBeforeAnything(t *testing.T, w *store.Workspace, play *hostPlay) {
 
 // The same harness still runs a Crew: hooks are a Mate's need only.
 func TestSpawnCrewNeedsNoHooks(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	deps, hosts := crewDeps(t)
 	deps.Harnesses = onlyClaudeWithout(t, "Hooks")
 	if _, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", Harness: claude.KindClaude,
@@ -174,8 +107,8 @@ func TestSpawnCrewNeedsNoHooks(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("SpawnCrew on a harness without hooks: %v", err)
 	}
-	if len(rt.StartArgv) != 1 {
-		t.Fatalf("started %d agents, want 1", len(rt.StartArgv))
+	if n := len(hosts.Starts()); n != 1 {
+		t.Fatalf("started %d agents, want 1", n)
 	}
 }
 
@@ -245,8 +178,9 @@ func TestStopMateClearsAStaleRecord(t *testing.T) {
 }
 
 func TestStopMateWithoutARecordedAgent(t *testing.T) {
+	t.Parallel()
 	w := newWorkspace(t, "shop")
-	if _, err := spawn.StopMate(context.Background(), w, fakeDeps(t, nil), "shop"); err == nil || !strings.Contains(err.Error(), "no Mate is recorded") {
+	if _, err := spawn.StopMate(context.Background(), w, fakeDeps(t), "shop"); err == nil || !strings.Contains(err.Error(), "no Mate is recorded") {
 		t.Fatalf("StopMate = %v, want a project with no recorded Mate refused", err)
 	}
 }

@@ -8,7 +8,6 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/crewstate"
 	"github.com/nguyenngocanh94/mate/internal/prwatch"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
@@ -34,7 +33,7 @@ func useStarter(t *testing.T, st prwatch.Starter, alive func(int) bool) {
 func watcherWorkspace(t *testing.T) *store.Workspace {
 	t.Helper()
 	w := crewWorkspace(t, filepath.Join(t.TempDir(), "ws"))
-	// No pane anywhere: nothing for Herdr to bring back, only watchers.
+	// No agent anywhere: nothing to bring back, only watchers.
 	if err := w.WriteMateMeta("shop", map[string]string{spawn.MetaHarness: "claude", spawn.MetaSessionID: sessionA}); err != nil {
 		t.Fatal(err)
 	}
@@ -71,11 +70,8 @@ func TestRunRestartsADeadPullRequestWatcherAndOnlyThat(t *testing.T) {
 	w := watcherWorkspace(t)
 	st := &recordingStarter{}
 	useStarter(t, st, func(pid int) bool { return pid == 777 })
-	fake := runtime.NewFake()
-	fake.SessionNotRunning = true
-	rt := &herdrDown{Fake: fake}
 
-	res := Run(context.Background(), w, deps(t, rt, fake.Names), nil)
+	res := Run(context.Background(), w, deps(t), nil)
 
 	if res.Err != nil {
 		t.Fatalf("Run: %v", res.Err)
@@ -102,16 +98,13 @@ func TestRunRestartsADeadPullRequestWatcherAndOnlyThat(t *testing.T) {
 	if prwatch.ReadPID(w, "shop", "k5") != 777 {
 		t.Fatal("a live watcher's pid file was replaced")
 	}
-	if len(rt.order) != 0 {
-		t.Fatalf("Herdr calls %v: restarting watchers must not start a server", rt.order)
-	}
 	if res.Idle() {
 		t.Fatal("a pass that restarted watchers reports itself idle")
 	}
 
 	// A second pass finds the watchers alive and does nothing.
 	useStarter(t, st, func(pid int) bool { return pid == 777 || pid == 1001 || pid == 1002 })
-	if again := Run(context.Background(), w, deps(t, rt, fake.Names), nil); !again.Idle() || len(st.specs) != 2 {
+	if again := Run(context.Background(), w, deps(t), nil); !again.Idle() || len(st.specs) != 2 {
 		t.Fatalf("second pass = %+v with %d starts", again, len(st.specs))
 	}
 }

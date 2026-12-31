@@ -2,7 +2,6 @@ package recovery
 
 import (
 	"context"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,7 +12,6 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/harness/catalog"
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 	"github.com/nguyenngocanh94/mate/internal/matehost/matehosttest"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
@@ -86,7 +84,7 @@ func moved(t *testing.T, from *store.Workspace) (*store.Workspace, string) {
 
 func envFor(t *testing.T, w *store.Workspace) Env {
 	t.Helper()
-	return Env{WS: w, Git: gitx.New(), Harnesses: catalog.Default(), Binary: filepath.Join(t.TempDir(), "mate"), ConfigHome: t.TempDir()}
+	return Env{WS: w, Git: gitx.New(), Harnesses: catalog.Default(), Binary: filepath.Join(t.TempDir(), "mate")}
 }
 
 func noErrors(t *testing.T, fixes []Fix) {
@@ -187,110 +185,5 @@ func TestRepairHooksKeepsOtherHooksAndLiveBinaries(t *testing.T) {
 	}
 	if strings.Contains(string(got), "/gone/mate") {
 		t.Fatalf("the missing binary is still named:\n%s", got)
-	}
-}
-
-func ownerOf(t *testing.T, env Env, session string) string {
-	t.Helper()
-	owner, _, err := runtime.SessionOwner(env.ConfigHome, session)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return owner
-}
-
-func TestRepairOwnerMatchingMarkerChangesNothing(t *testing.T) {
-	w := crewWorkspace(t, filepath.Join(t.TempDir(), "ws"))
-	env := envFor(t, w)
-	id := store.SessionName(w.Root())
-	if err := runtime.ReclaimSessionOwner(env.ConfigHome, w.Session(), id); err != nil {
-		t.Fatal(err)
-	}
-	if fixes := RepairOwner(env, w.Root()); len(fixes) != 0 {
-		t.Fatalf("fixes = %+v, want none for a marker that names this workspace", fixes)
-	}
-	if w.Session() != store.SessionName(w.Root()) || ownerOf(t, env, w.Session()) != id {
-		t.Fatal("a matching marker was disturbed")
-	}
-}
-
-func TestRepairOwnerTakesOverFromAWorkspaceThatIsGone(t *testing.T) {
-	orig := crewWorkspace(t, filepath.Join(t.TempDir(), "ws"))
-	session := orig.Session()
-	w, oldRoot := moved(t, orig)
-	env := envFor(t, w)
-	if err := runtime.ReclaimSessionOwner(env.ConfigHome, session, store.SessionName(oldRoot)); err != nil {
-		t.Fatal(err)
-	}
-	fixes := RepairOwner(env, oldRoot)
-	noErrors(t, fixes)
-	if len(fixes) != 1 || w.Session() != session {
-		t.Fatalf("fixes = %+v session = %q, want the same session kept", fixes, w.Session())
-	}
-	if got := ownerOf(t, env, session); got != store.SessionName(w.Root()) {
-		t.Fatalf("owner = %q, want this workspace", got)
-	}
-}
-
-func TestRepairOwnerGivesACopyBesideTheOriginalItsOwnSession(t *testing.T) {
-	orig := crewWorkspace(t, filepath.Join(t.TempDir(), "ws"))
-	session := orig.Session()
-	copyRoot := filepath.Join(t.TempDir(), "copy")
-	run(t, filepath.Dir(orig.Root()), "cp", "-R", orig.Root(), copyRoot)
-	w, err := store.Open(copyRoot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	env := envFor(t, w)
-	if err := runtime.ReclaimSessionOwner(env.ConfigHome, session, store.SessionName(orig.Root())); err != nil {
-		t.Fatal(err)
-	}
-	fixes := RepairOwner(env, orig.Root())
-	noErrors(t, fixes)
-	if len(fixes) != 1 {
-		t.Fatalf("fixes = %+v, want one", fixes)
-	}
-	reopened, _ := store.Open(copyRoot)
-	if reopened.Session() == session || reopened.Session() != store.SessionName(w.Root()) {
-		t.Fatalf("copy session = %q, want its own name (original %q)", reopened.Session(), session)
-	}
-	if got := ownerOf(t, env, session); got != store.SessionName(orig.Root()) {
-		t.Fatalf("the original's marker changed to %q", got)
-	}
-}
-
-// An original still on the old layout, which only OpenForMigrate reads,
-// still holds its session: a copy beside it gets its own.
-func TestRepairOwnerGivesACopyBesideAnOldLayoutOriginalItsOwnSession(t *testing.T) {
-	orig := crewWorkspace(t, filepath.Join(t.TempDir(), "ws"))
-	session := orig.Session()
-	copyRoot := filepath.Join(t.TempDir(), "copy")
-	run(t, filepath.Dir(orig.Root()), "cp", "-R", orig.Root(), copyRoot)
-	raw, err := os.ReadFile(orig.WorkspaceFile())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(orig.WorkspaceFile(), []byte(strings.Replace(string(raw), "layout: 2\n", "", 1)), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.Open(orig.Root()); !errors.Is(err, store.ErrLayoutOld) {
-		t.Fatalf("the original is not on the old layout: %v", err)
-	}
-	w, err := store.Open(copyRoot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	env := envFor(t, w)
-	if err := runtime.ReclaimSessionOwner(env.ConfigHome, session, store.SessionName(orig.Root())); err != nil {
-		t.Fatal(err)
-	}
-	fixes := RepairOwner(env, orig.Root())
-	noErrors(t, fixes)
-	reopened, _ := store.Open(copyRoot)
-	if len(fixes) != 1 || reopened.Session() == session {
-		t.Fatalf("fixes = %+v, copy session = %q; want its own name beside the original %q", fixes, reopened.Session(), session)
-	}
-	if got := ownerOf(t, env, session); got != store.SessionName(orig.Root()) {
-		t.Fatalf("the original's marker changed to %q", got)
 	}
 }

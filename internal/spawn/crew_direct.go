@@ -11,19 +11,17 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nguyenngocanh94/mate/internal/config"
 	"github.com/nguyenngocanh94/mate/internal/crewhost"
 	"github.com/nguyenngocanh94/mate/internal/crewstate"
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/observability"
 	"github.com/nguyenngocanh94/mate/internal/query"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
-// A direct crew (store.CrewDirect) has no terminal and nothing in Herdr: its
-// agent runs on the pipes of `mate crew host`, a background process of the
-// crew's own (internal/crewhost). The host's socket says whether it is
+// Every crew mate starts is a direct one (store.CrewDirect): it has no
+// terminal, and its agent runs on the pipes of `mate crew host`, a background
+// process of the crew's own (internal/crewhost). The host's socket says whether it is
 // alive, and only crewhost.End proves that no agent runs: every start goes
 // through it first (startCrewAgent).
 
@@ -44,68 +42,65 @@ type hostRunner struct {
 	agent harness.DirectAgent
 }
 
-// directRunner is hostRunner for plan, or a refusal of what its host would
+// newRunner is hostRunner for plan, or a refusal of what its host would
 // refuse, asked for while the crew's old agent still lives.
-func (h thisMachine) directRunner(plan crewPlan, launch harness.LaunchSpec, agent harness.DirectAgent) (crewRunner, error) {
+func (h thisMachine) newRunner(plan crewPlan, launch harness.LaunchSpec) (hostRunner, error) {
+	if err := checkCrewHarness(plan.kind, plan.profile); err != nil {
+		return hostRunner{}, err
+	}
+	agent := plan.profile.Capabilities().Direct.Impl
 	if _, err := agent.Direct(harness.DirectSpec{Launch: launch.Args(), Cwd: plan.worktree}); err != nil {
-		return nil, err
+		return hostRunner{}, err
 	}
 	if err := crewhost.CheckSocketPath(h.w.CrewDir(plan.project, plan.crew)); err != nil {
-		return nil, err
+		return hostRunner{}, err
 	}
 	if _, err := h.deps.binary(); err != nil {
-		return nil, err
+		return hostRunner{}, err
 	}
 	return hostRunner{w: h.w, deps: h.deps, agent: agent}, nil
 }
 
 // crewPlaceLine is where a started crew runs, for a one-line result.
-func crewPlaceLine(pane, pid, node string) string {
+func crewPlaceLine(pid, node string) string {
 	if node != "" {
 		return "on node " + node
 	}
-	if pid != "" {
-		return "with no terminal, host pid " + pid
-	}
-	return "in pane " + pane
+	return "with no terminal, host pid " + pid
 }
 
-// Place is where the crew runs: "in pane <id>", for a direct crew "with no
-// terminal, host pid <n>", or "on node <name>".
-func (r CrewResult) Place() string { return crewPlaceLine(r.Pane, r.PID, r.Node) }
+// Place is where the crew runs: "with no terminal, host pid <n>" or "on node
+// <name>".
+func (r CrewResult) Place() string { return crewPlaceLine(r.PID, r.Node) }
 
 // Place is CrewResult.Place for a relaunched crew.
-func (r RelaunchResult) Place() string { return crewPlaceLine(r.Pane, r.PID, r.Node) }
+func (r RelaunchResult) Place() string { return crewPlaceLine(r.PID, r.Node) }
 
 // CrewHostArgv is the command a direct crew's host runs as.
 func CrewHostArgv(binary, root, project, crew string) []string {
 	return []string{binary, "crew", "host", project, crew, "--workspace", root}
 }
 
-// place implements crewRunner. The host can be found by the crew's directory
-// alone, so a mate that dies while it waits for the agent leaves a crew that
-// stop, relaunch and the core can deal with. The pid comes with the start.
-func (r hostRunner) place(plan crewPlan) (map[string]string, error) {
-	name, err := runtime.SanitizeAgentName(CrewAgentNamePrefix, plan.crew)
-	if err != nil {
-		return nil, err
-	}
+// place are the keys of runnerMetaKeys a start records before it starts
+// anything. The host can be found by the crew's directory alone, so a mate
+// that dies while it waits for the agent leaves a crew that stop, relaunch
+// and the core can deal with. The pid comes with the start.
+func (r hostRunner) place(plan crewPlan) map[string]string {
 	return map[string]string{
 		store.MetaCrewRunner: store.CrewRunnerDirect,
-		MetaAgent:            name,
+		MetaAgent:            CrewAgentNamePrefix + "-" + plan.crew,
 		store.MetaCrewSocket: crewhost.SocketPath(r.w.CrewDir(plan.project, plan.crew)),
-	}, nil
+	}
 }
 
-// start implements crewRunner. The host's cwd is the crew's directory and
-// not its worktree: a teardown ends what still runs in there.
+// start runs the agent and gives it its prompt. On an error it has ended
+// whatever it started; one before there was anywhere to run the agent is a
+// noPlaceError. The host's cwd is the crew's directory and not its worktree:
+// a teardown ends what still runs in there.
 func (r hostRunner) start(ctx context.Context, s crewStart) (crewStarted, error) {
 	project, crew := s.plan.project, s.plan.crew
 	crewDir := r.w.CrewDir(project, crew)
-	meta, err := r.place(s.plan)
-	if err != nil {
-		return crewStarted{}, err
-	}
+	meta := r.place(s.plan)
 	direct, err := r.agent.Direct(harness.DirectSpec{Launch: s.launch.Args(), Cwd: s.plan.worktree})
 	if err != nil {
 		return crewStarted{}, err
@@ -114,11 +109,7 @@ func (r hostRunner) start(ctx context.Context, s crewStart) (crewStarted, error)
 	if err != nil {
 		return crewStarted{}, &noPlaceError{err}
 	}
-	launch, err := r.launch(s)
-	if err != nil {
-		return crewStarted{}, &noPlaceError{err}
-	}
-	if err := crewhost.WriteLaunch(crewDir, launch); err != nil {
+	if err := crewhost.WriteLaunch(crewDir, r.launch(s)); err != nil {
 		return crewStarted{}, &noPlaceError{err}
 	}
 	undo := func(ctx context.Context) { _, _ = crewhost.End(ctx, crewDir, crewStopWait) }
@@ -179,13 +170,9 @@ func privateHostLog(path string) error {
 	return errors.Join(f.Chmod(0o600), f.Close())
 }
 
-// launch is what the host runs: the launch a pane would get, with the crew's
-// identity and what the harness pins for its panes.
-func (r hostRunner) launch(s crewStart) (crewhost.Launch, error) {
-	pinned, err := runtime.PaneEnv(s.launch)
-	if err != nil {
-		return crewhost.Launch{}, err
-	}
+// launch is what the host runs: the harness's launch, with the crew's
+// identity and what the harness pins in its environment.
+func (r hostRunner) launch(s crewStart) crewhost.Launch {
 	l := crewhost.Launch{
 		Project:  s.plan.project,
 		Crew:     s.plan.crew,
@@ -198,12 +185,10 @@ func (r hostRunner) launch(s crewStart) (crewhost.Launch, error) {
 
 		Conversation: s.conversation,
 	}
-	for _, v := range append(crewPaneEnv(s.plan, runtime.SessionHandle{}, r.w.CrewStatus(s.plan.project, s.plan.crew)), pinned...) {
-		if v.Key != config.EnvRuntimeSessionID { // there is no Herdr session
-			l.Env = append(l.Env, v.Key+"="+v.Value)
-		}
+	for _, v := range append(crewEnv(s.plan, r.w.CrewStatus(s.plan.project, s.plan.crew)), s.launch.Env()...) {
+		l.Env = append(l.Env, v.Key+"="+v.Value)
 	}
-	return l, nil
+	return l
 }
 
 // waitBriefed waits for the agent of the host just started to take its first
@@ -369,8 +354,9 @@ func crewTail(crewDir string, since time.Time) string {
 	return out
 }
 
-// stop implements crewRunner.
-func (r hostRunner) stop(ctx context.Context, project, crew string, _ map[string]string) (crewStopped, error) {
+// stop ends the crew's host and its agent, and proves both are gone. A crew
+// that has none is not an error.
+func (r hostRunner) stop(ctx context.Context, project, crew string) (crewStopped, error) {
 	ended, err := crewhost.End(ctx, r.w.CrewDir(project, crew), crewStopWait)
 	if err != nil {
 		return crewStopped{}, err
@@ -378,8 +364,8 @@ func (r hostRunner) stop(ctx context.Context, project, crew string, _ map[string
 	return crewStopped{live: ended.Live, forced: ended.Forced, confirmed: true}, nil
 }
 
-// live implements crewRunner by asking the host.
-func (r hostRunner) live(ctx context.Context, project, crew string, _ map[string]string) (bool, error) {
+// live asks the host whether it runs.
+func (r hostRunner) live(ctx context.Context, project, crew string) (bool, error) {
 	alive, asked := crewhost.Alive(ctx, r.w.CrewDir(project, crew))
 	if !asked {
 		return false, observability.NewError(observability.CodeRuntimeUnavailable,
@@ -413,7 +399,7 @@ func haltDirectCrew(ctx context.Context, w *store.Workspace, project, crew strin
 		return nil, false, err
 	}
 	if store.CrewRecorded(meta) {
-		if running, err = (hostRunner{w: w}).live(ctx, project, crew, meta); running || err != nil {
+		if running, err = (hostRunner{w: w}).live(ctx, project, crew); running || err != nil {
 			return nil, running, err
 		}
 	}
@@ -441,11 +427,11 @@ func endDirectCrew(ctx context.Context, w *store.Workspace, project, crew string
 	return ended.Live, err
 }
 
-// holdDirectCrews ends what runs of a project's open direct crews after each
+// holdCrews ends what runs of a project's open crews on this machine after each
 // was stopped once: a relaunch that waited for that stop has started an agent
 // since. Their stop locks are held until release, so that one which waits now
 // finds the project gone. again are the crews of which an agent ran.
-func holdDirectCrews(ctx context.Context, w *store.Workspace, project string) (again []StoppedAgent, release func(), err error) {
+func holdCrews(ctx context.Context, w *store.Workspace, project string) (again []StoppedAgent, release func(), err error) {
 	var held []func()
 	release = func() {
 		for _, unlock := range held {
@@ -465,7 +451,7 @@ func holdDirectCrews(ctx context.Context, w *store.Workspace, project string) (a
 		if err != nil {
 			return failed(err)
 		}
-		if !store.CrewDirect(meta) || crewstate.State(meta[MetaState]).Closed() {
+		if meta[store.MetaNode] != "" || crewstate.State(meta[MetaState]).Closed() {
 			continue
 		}
 		unlock, err := w.LockCrewStop(ctx, project, id)
@@ -482,7 +468,7 @@ func holdDirectCrews(ctx context.Context, w *store.Workspace, project string) (a
 		}
 		if live {
 			again = append(again, StoppedAgent{Crew: id, Stop: StopResult{Project: project, Agent: meta[MetaAgent],
-				State: meta[MetaState], Confirmed: true, Direct: true, Untaken: untakenLines(w, project, id)}})
+				State: meta[MetaState], Confirmed: true, Untaken: untakenLines(w, project, id)}})
 		}
 	}
 	return again, release, nil
@@ -502,8 +488,10 @@ func closeCrewHost(ctx context.Context, w *store.Workspace, project, crew string
 // died (RelaunchOptions.Lost) finds when somebody was faster.
 var ErrCrewNotLost = errors.New("the crew's agent is not lost")
 
-// checkLost refuses a relaunch over a direct crew that runs again, or that
-// was stopped meanwhile. The caller holds the crew's stop lock.
+// checkLost refuses a relaunch over a crew that runs again, or that was
+// stopped meanwhile. Whether one left in a Herdr pane still runs there is
+// asked just before the start (checkPaneCrewGone). The caller holds the crew's
+// stop lock.
 func checkLost(ctx context.Context, w *store.Workspace, project, crew string, meta map[string]string) error {
 	if _, ok := w.Project(project); !ok {
 		return fmt.Errorf("%w: project %s was removed", ErrCrewNotLost, project)
@@ -511,7 +499,10 @@ func checkLost(ctx context.Context, w *store.Workspace, project, crew string, me
 	if !store.CrewRecorded(meta) || crewstate.State(meta[MetaState]).Closed() {
 		return fmt.Errorf("%w: crew %s/%s was stopped", ErrCrewNotLost, project, crew)
 	}
-	alive, err := hostRunner{w: w}.live(ctx, project, crew, meta)
+	if store.CrewInPane(meta) {
+		return nil
+	}
+	alive, err := hostRunner{w: w}.live(ctx, project, crew)
 	if err != nil {
 		return err
 	}

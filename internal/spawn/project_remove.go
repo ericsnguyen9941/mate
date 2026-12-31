@@ -41,9 +41,9 @@ func RemoveProjectStow(w *store.Workspace, deps Deps, caller string, stderr io.W
 type StoppedAgent struct {
 	// Crew is the crew id, empty for the Mate.
 	Crew string
-	// Stop is what the stop established. For an agent Herdr did not list,
-	// or whose host was gone, which needed no stop beyond clearing its run
-	// meta, it is zero but for Direct and Untaken.
+	// Stop is what the stop established. For an agent that ran no more,
+	// which needed no stop beyond clearing its run meta, it is zero but for
+	// FromPane and Untaken.
 	Stop StopResult
 	// Cleared is true for such an agent: only its run meta was cleared.
 	Cleared bool
@@ -53,8 +53,8 @@ type StoppedAgent struct {
 type RemoveProjectResult struct {
 	Project string
 	// Stopped is every agent that was stopped or had its run meta cleared,
-	// crews first, then the Mate, then each direct crew that somebody had
-	// started again meanwhile.
+	// crews first, then the Mate, then each crew that somebody had started
+	// again meanwhile.
 	Stopped []StoppedAgent
 	// Failed names every agent that could not be stopped, as `crew <id>` or
 	// `mate`, with the reason. When it is not empty the project is still
@@ -75,20 +75,16 @@ type RemoveProjectResult struct {
 // `projects/<p>/`, the repos, and whatever the stops kept stay on disk, so
 // `mate project add` under the same name brings the history back.
 //
-// Whether an agent runs is its host's to answer, over its socket; for a Crew
-// in a pane it is Herdr's (query.ReadLiveness), and one that Herdr does not
-// list is already gone, so only its run meta is cleared. A Mate that an older
+// Whether an agent runs is its host's to answer, over its socket; of one that
+// is gone only the run meta is cleared. For a crew that an older mate left in a
+// Herdr pane the process list answers (haltPaneCrew), and one that may still
+// run is stopped as `mate crew stop` stops it, or fails. A Mate that an older
 // mate ran in a pane is never stowed, and StopMate says whether it ended.
-// Closed crews and agents not recorded are skipped. Herdr closes a workspace
-// with its last tab, so once the agents' tabs are closed the project's
-// workspace is gone with them.
+// Closed crews and agents not recorded are skipped.
 func RemoveProject(ctx context.Context, w *store.Workspace, deps Deps, project string, opts RemoveProjectOptions) (RemoveProjectResult, error) {
 	out := RemoveProjectResult{Project: project}
 	if w == nil {
 		return out, errUsage("spawn: a workspace is required")
-	}
-	if deps.Runtime == nil {
-		return out, errUsage("spawn: a runtime adapter is required")
 	}
 	if err := w.RequireProject(project); err != nil {
 		return out, err
@@ -97,12 +93,7 @@ func RemoveProject(ctx context.Context, w *store.Workspace, deps Deps, project s
 	if progress == nil {
 		progress = func(string) {}
 	}
-	spec, err := deps.sessionSpec(w)
-	if err != nil {
-		return out, err
-	}
-	live := query.ReadLiveness(ctx, deps.Runtime, spec)
-	live.Hosts, live.CrewHosts = HostLiveness(ctx, w), CrewHostLiveness(ctx, w)
+	live := query.Liveness{Hosts: HostLiveness(ctx, w), CrewHosts: CrewHostLiveness(ctx, w)}
 	fail := func(who string, err error) { out.Failed = append(out.Failed, fmt.Sprintf("%s: %v", who, err)) }
 
 	ids, err := w.CrewIDs(project)
@@ -136,18 +127,20 @@ func RemoveProject(ctx context.Context, w *store.Workspace, deps Deps, project s
 			}
 			if !running {
 				if recorded || len(untaken) > 0 {
-					out.Stopped = append(out.Stopped, StoppedAgent{Crew: id, Stop: StopResult{Direct: true, Untaken: untaken}, Cleared: true})
+					out.Stopped = append(out.Stopped, StoppedAgent{Crew: id, Stop: StopResult{Untaken: untaken}, Cleared: true})
 				}
 				continue
 			}
-		// Herdr here knows nothing of a crew on a node: its stop asks there.
-		case meta[store.MetaNode] == "" && live.CrewGone(project, id, meta):
-			if err := w.WriteCrewMeta(project, id, clearCrewRunMeta(meta)); err != nil {
+		case store.CrewInPane(meta):
+			running, err := haltPaneCrew(ctx, w, deps, project, id)
+			if err != nil {
 				fail("crew "+id, err)
 				continue
 			}
-			out.Stopped = append(out.Stopped, StoppedAgent{Crew: id, Cleared: true})
-			continue
+			if !running {
+				out.Stopped = append(out.Stopped, StoppedAgent{Crew: id, Stop: StopResult{FromPane: true}, Cleared: true})
+				continue
+			}
 		}
 		res, err := StopCrew(ctx, w, deps, project, id, false)
 		if err != nil {
@@ -183,7 +176,7 @@ func RemoveProject(ctx context.Context, w *store.Workspace, deps Deps, project s
 
 	if len(out.Failed) == 0 {
 		progress("unregistering " + project)
-		again, release, err := holdDirectCrews(ctx, w, project)
+		again, release, err := holdCrews(ctx, w, project)
 		defer release()
 		out.Stopped = append(out.Stopped, again...)
 		if err != nil {

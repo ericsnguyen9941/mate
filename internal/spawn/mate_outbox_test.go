@@ -12,7 +12,7 @@ import (
 // The sender's clock and sleep are deps' when set, so a stow under test runs at
 // memory speed, and the sender's own defaults otherwise.
 func TestMateOutboxDepsCarriesClockAndSleep(t *testing.T) {
-	deps := fakeDeps(t, nil)
+	deps := fakeDeps(t)
 	at := time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC)
 	slept := time.Duration(0)
 	deps.Now = func() time.Time { return at }
@@ -40,7 +40,7 @@ func TestMateOutboxDepsCarriesClockAndSleep(t *testing.T) {
 // none was asked for, and announces no wait.
 func TestStowBeforeStopOnlyForTheCaptain(t *testing.T) {
 	w := crewWorkspace(t, "shop")
-	deps := fakeDeps(t, nil)
+	deps := fakeDeps(t)
 	for _, tc := range []struct {
 		caller string
 		noStow bool

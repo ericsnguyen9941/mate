@@ -27,7 +27,6 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/gitx"
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 	"github.com/nguyenngocanh94/mate/internal/node"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/spawn/crewtest"
 	"github.com/nguyenngocanh94/mate/internal/store"
@@ -109,12 +108,9 @@ func fakeNodeMain(dir string, args []string) int {
 }
 
 func fakeNodeDeps(dir string) spawn.Deps {
-	rt := runtime.NewFake()
 	return spawn.Deps{
-		Harnesses: harnesses, Runtime: rt, Names: rt.Names,
-		ConfigHome: filepath.Join(dir, "config"), Binary: filepath.Join(dir, "mate"),
-		ReadinessTimeout: time.Second, StartupPromptTimeout: 50 * time.Millisecond, StartTimeout: 10 * time.Second,
-		CrewHostTimeout: crewtest.Patience,
+		Harnesses: harnesses, Binary: filepath.Join(dir, "mate"),
+		ReadinessTimeout: time.Second, CrewHostTimeout: crewtest.Patience,
 	}
 }
 
@@ -444,21 +440,11 @@ var notTheHubs = []string{store.MetaCrewRunner, spawn.MetaAgent, store.MetaCrewP
 // machine say, and nothing on the hub takes that host for one of its own.
 func TestNodeCrewRunsInAHostWhateverTheSettingsSay(t *testing.T) {
 	f := newCluster(t)
-	f.run("project", "crew-runner", "shop", "herdr")
+	setCrewRunner(t, f.hub, "herdr")
 	if out := f.spawn("k3"); strings.Contains(out, "pane") || strings.Contains(out, "Herdr") {
 		t.Fatalf("spawn printed %q", out)
 	}
-	cfg, err := f.node().LoadProject("shop")
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.CrewRunner = store.CrewRunnerHerdr
-	if err := f.node().SaveProject("shop", cfg); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.node().SetCrewRunner(store.CrewRunnerHerdr); err != nil {
-		t.Fatal(err)
-	}
+	setCrewRunner(t, f.node(), "herdr")
 	f.spawn("k4")
 	for _, crew := range []string{"k3", "k4"} {
 		meta := f.nodeMeta(crew)

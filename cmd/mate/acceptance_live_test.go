@@ -160,12 +160,8 @@ func TestLiveAcceptanceMateRunsATask(t *testing.T) {
 		t.Logf("sent.log %s → %s: %s", e.Source, e.Target, e.Text)
 	}
 
-	stopped, err := spawn.StopCrew(ctx, w, deps, "shop", crew, true)
-	if err != nil {
+	if _, err := spawn.StopCrew(ctx, w, deps, "shop", crew, true); err != nil {
 		t.Fatalf("StopCrew: %v", err)
-	}
-	if !stopped.TabClosed {
-		t.Error("StopCrew did not close the crew tab")
 	}
 	if _, err := spawn.StopMate(ctx, w, deps, "shop"); err != nil {
 		t.Fatalf("StopMate: %v", err)

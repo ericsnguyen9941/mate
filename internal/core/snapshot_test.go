@@ -471,7 +471,7 @@ func TestSnapshotWithTheConsolesKeysIsWhatTheConsoleLoadedBefore(t *testing.T) {
 	loadFrom := func(ws *store.Workspace) coreapi.LoadFunc {
 		return func(loadCtx context.Context) (query.Snapshot, error) {
 			bindings := commands
-			snap, err := query.LoadLive(loadCtx, ws, testHarnesses, bindings, liveness(loadCtx, ws, deps))
+			snap, err := query.LoadLive(loadCtx, ws, testHarnesses, bindings, liveness(loadCtx, ws))
 			if err != nil {
 				return snap, err
 			}

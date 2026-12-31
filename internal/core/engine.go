@@ -98,11 +98,9 @@ type Options struct {
 	// copied workspace left behind, put right once in the background.
 	Recover RecoverFunc
 
-	// Spawn is the live dependencies a snapshot asks Herdr through, for
-	// which agents are up (query.LoadLive). With no Runtime it asks nothing
-	// and every row keeps its recorded state. The engine's own actions
-	// start, stop and read agents through it, and parse a harness against
-	// its Harnesses; with no Runtime they refuse in spawn's words.
+	// Spawn is the live dependencies the engine's own actions start, stop and
+	// read agents through, and parse a harness against its Harnesses; and
+	// what its watches over the hosts start a dead one again with.
 	Spawn spawn.Deps
 	// Harnesses is the binary's harness catalog, which every snapshot and
 	// every notification read carries.
@@ -303,19 +301,13 @@ func New(o Options) *Engine {
 				e.files.live = o.Ingest
 			}
 		}
-		if o.Spawn.Runtime != nil {
-			// An engine given no runtime was given nothing to start a
-			// host with either.
-			e.hosts = e.newHostWatch()
-			e.hosts.stat = e.stats.Loop(LoopHostWatch)
-			e.crewHosts = e.newCrewHostWatch()
-			e.crewHosts.stat = e.stats.Loop(LoopCrewHostWatch)
-		}
-		if o.Spawn.Runtime != nil {
-			e.nodes = &node.Loop{WS: o.Workspace, Git: gitx.New(), Changed: func(project, crew string) {
-				e.Changed(coreapi.Change{Project: project, Crew: crew, Kind: string(store.ChangeCrew)})
-			}}
-		}
+		e.hosts = e.newHostWatch()
+		e.hosts.stat = e.stats.Loop(LoopHostWatch)
+		e.crewHosts = e.newCrewHostWatch()
+		e.crewHosts.stat = e.stats.Loop(LoopCrewHostWatch)
+		e.nodes = &node.Loop{WS: o.Workspace, Git: gitx.New(), Changed: func(project, crew string) {
+			e.Changed(coreapi.Change{Project: project, Crew: crew, Kind: string(store.ChangeCrew)})
+		}}
 		if o.Dashboard != nil {
 			e.dashboard = &dashboardPart{ws: o.Workspace, o: *o.Dashboard, deps: e.dashboardDeps}
 		}

@@ -423,7 +423,7 @@ func TestMemoryUsage(t *testing.T) {
 
 func TestCrewStopNudgeOnlyForTheMate(t *testing.T) {
 	t.Parallel()
-	res := spawn.StopResult{Agent: "crew-k3", TabClosed: true, Branch: "mate/k3", Teardown: spawn.TeardownClean, State: "finished"}
+	res := spawn.StopResult{Agent: "crew-k3", Branch: "mate/k3", Teardown: spawn.TeardownClean, State: "finished"}
 	outcome := res.CrewLine("shop", "k3") + "\n"
 
 	var mate bytes.Buffer
