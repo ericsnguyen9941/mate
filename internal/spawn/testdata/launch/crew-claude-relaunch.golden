@@ -138,7 +138,7 @@ worktree=.worktrees/shop-k3
 (rendered asset) sha256=d3d52b43df57cb4807eebf00b3faf98ba9081c4f67dbe7a2272e056f053b028d
 --- end {{WORKSPACE}}/.mate/projects/shop/crews/k3/brief.md ---
 
---- created {{WORKSPACE}}/.mate/projects/shop/crews/k3/harness-profile.json mode=-rw------- bytes=2542 ---
+--- created {{WORKSPACE}}/.mate/projects/shop/crews/k3/harness-profile.json mode=-rw------- bytes=2398 ---
 {
   "version": 1,
   "captured_at": "2026-09-17T10:00:00Z",
@@ -207,12 +207,6 @@ worktree=.worktrees/shop-k3
       "state": "missing"
     },
     {
-      "path": ".worktrees/shop-k3/.grok/config.toml",
-      "role": "repo_grok_config",
-      "bytes": 0,
-      "state": "missing"
-    },
-    {
       "path": ".worktrees/shop-k3/.agents/rules/mate-brief.md",
       "role": "agy_rule",
       "bytes": 0,
@@ -232,7 +226,7 @@ worktree=.worktrees/shop-k3
       "state": "configured"
     }
   ],
-  "fingerprint": "3254ad7d490837ce4af12cb01f530634418dd5ede967176be3be2081efbc3919"
+  "fingerprint": "f79cc0a1609779aa772bfcf0341c78891cf9a0be78f84fdda6b1e59e4aef9c53"
 }
 --- end {{WORKSPACE}}/.mate/projects/shop/crews/k3/harness-profile.json ---
 
