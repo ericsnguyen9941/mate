@@ -12,6 +12,7 @@ package webapp
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -74,13 +75,15 @@ type Server struct {
 	sent     map[string][]sent   // by thread
 	receipts map[string]*receipt // by command id
 
+	key  []byte          // what its files' addresses are signed with
 	ctx  context.Context // the server's own, which its listening ends with
 	live *live
 }
 
 // New makes a Server, which listens to the Mates until ctx ends.
 func New(ctx context.Context, o Options) (*Server, error) {
-	s := &Server{Options: o, mux: http.NewServeMux(), threads: map[string]kept{}, files: map[string]kept{}, aside: map[string]map[int]time.Time{}, sent: map[string][]sent{}, receipts: map[string]*receipt{}, ctx: ctx, live: newLive()}
+	s := &Server{Options: o, mux: http.NewServeMux(), threads: map[string]kept{}, files: map[string]kept{}, aside: map[string]map[int]time.Time{}, sent: map[string][]sent{}, receipts: map[string]*receipt{}, key: make([]byte, 32), ctx: ctx, live: newLive()}
+	_, _ = rand.Read(s.key)
 	if err := json.Unmarshal(configJSON, &s.config); err != nil {
 		return nil, err
 	}
@@ -98,6 +101,7 @@ func New(ctx context.Context, o Options) (*Server, error) {
 		reply(w, snap)
 	})
 	s.mux.HandleFunc("GET /ws", s.serveSocket)
+	s.mux.HandleFunc("GET /api/assets/{token}/{name}", s.serveAsset)
 	s.mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		s.Log(r.Method + " " + r.URL.Path)
 		http.NotFound(w, r)
@@ -173,20 +177,65 @@ func (s *Server) answer(ctx context.Context, method string, k call) {
 	case "orchestration.subscribeShell":
 		s.followShell(ctx, k)
 	case "orchestration.subscribeThread":
-		var in struct{ ThreadID string }
-		_ = json.Unmarshal(k.payload, &in)
-		s.followThread(ctx, k, in.ThreadID)
+		s.followThread(ctx, k, input[struct{ ThreadID string }](k).ThreadID)
 	case "orchestration.getThreadProjection":
-		var in struct{ ThreadID string }
-		_ = json.Unmarshal(k.payload, &in)
-		b, t, err := s.thread(ctx, in.ThreadID)
+		id := input[struct{ ThreadID string }](k).ThreadID
+		b, t, err := s.thread(ctx, id)
 		if err != nil {
-			_ = k.fail(ctx, noThread(in.ThreadID, err))
+			_ = k.fail(ctx, noThread(id, err))
 			return
 		}
 		_ = k.done(ctx, b.projection(t))
 	case "orchestration.dispatchCommand":
 		s.dispatch(ctx, k)
+	case "subscribeVcsStatus":
+		s.followStatus(ctx, k, input[struct{ Cwd string }](k).Cwd)
+	case "review.getDiffPreview":
+		in := input[previewInput](k)
+		out, err := s.preview(ctx, in)
+		k.end(ctx, out, err, func() obj { return gitError(in.Cwd, err) })
+	case "review.getBranchCommits":
+		cwd := input[struct{ Cwd string }](k).Cwd
+		out, err := s.commits(ctx, cwd)
+		k.end(ctx, out, err, func() obj { return gitError(cwd, err) })
+	case "review.getDiffFileContents":
+		in := input[contentsInput](k)
+		out, err := s.contents(ctx, in)
+		k.end(ctx, out, err, func() obj { return gitError(in.Cwd, err) })
+	case "workspace.taskFolder":
+		_ = k.done(ctx, obj{"taskFolder": nil}) // a Crew has one checkout
+	case "projects.readFile":
+		out, failed := s.file(ctx, input[fileInput](k))
+		if failed != nil {
+			_ = k.fail(ctx, failed)
+			return
+		}
+		_ = k.done(ctx, out)
+	case "projects.listEntries":
+		in := input[struct{ Cwd, DirectoryPath string }](k)
+		out, err := s.list(ctx, in.Cwd, in.DirectoryPath)
+		k.end(ctx, out, err, func() obj {
+			return obj{"_tag": "ProjectListEntriesError", "cwd": in.Cwd, "message": err.Error()}
+		})
+	case "projects.searchEntries":
+		in := input[struct {
+			Cwd, Query string
+			Limit      int
+		}](k)
+		out, err := s.search(ctx, in.Cwd, in.Query, in.Limit)
+		k.end(ctx, out, err, func() obj {
+			return obj{"_tag": "ProjectSearchEntriesError", "cwd": in.Cwd, "message": err.Error()}
+		})
+	case "filesystem.getMetadata":
+		_ = k.done(ctx, s.metadata(ctx, input[struct{ Paths []string }](k).Paths))
+	case "assets.createUrl":
+		resource := input[struct{ Resource json.RawMessage }](k).Resource
+		var in struct{ ThreadID, Path string }
+		_ = json.Unmarshal(resource, &in)
+		out, err := s.assetURL(ctx, in.ThreadID, in.Path)
+		k.end(ctx, out, err, func() obj {
+			return obj{"_tag": "AssetWorkspaceAssetNotFoundError", "resource": resource}
+		})
 	default:
 		s.Log(method)
 		_ = k.unknown(ctx, method)
@@ -301,7 +350,7 @@ func (c command) attached() bool {
 			return true
 		}
 	}
-	return len(c.Attachments)+len(c.Context.Records) > 0
+	return len(c.Attachments) > 0
 }
 
 // dispatch runs a command of the page's: words for a Mate or a Crew, a stop
@@ -332,10 +381,13 @@ func (s *Server) command(ctx context.Context, in command) error {
 		return s.putAside(in)
 	case s.Act == nil:
 		return errors.New("this page only looks")
-	case in.attached():
+	}
+	text, ok := withComments(in.Text, in.Context.Records)
+	if !ok || in.attached() {
 		// Sent without them, the message would say something else.
 		return errors.New("mate cannot take files, images or quoted context yet; nothing was sent")
 	}
+	in.Text = text
 	switch in.Type {
 	case "message.dispatch":
 		return s.say(ctx, project, crew, in.ThreadID, in.MessageID, in.Text)
@@ -554,11 +606,11 @@ func (s *Server) shell(ctx context.Context) (obj, error) {
 			"defaultModelSelection": nil, "scripts": []any{}, "createdAt": stamp(oldest), "updatedAt": stamp(oldest)})
 		if p.Mate.Designated.IsKnown() {
 			b := s.mate(p)
-			threads = append(threads, b.shell(p.ProjectID, "Mate", oldest, s.mateStatus(p.ProjectID), true))
+			threads = append(threads, b.shell(p.ProjectID, "Mate", oldest, s.mateStatus(p.ProjectID), true, "", ""))
 		}
 		for _, c := range p.Crews {
 			b := s.crew(p.ProjectID, c)
-			threads = append(threads, b.shell(p.ProjectID, crewTitle(c), c.CreatedAt, crewStatus(c.Status, b), false))
+			threads = append(threads, b.shell(p.ProjectID, crewTitle(c), c.CreatedAt, crewStatus(c.Status, b), false, c.Worktree.Value.Branch, s.worktree(c)))
 		}
 	}
 	return obj{"schemaVersion": 2, "snapshotSequence": 0, "threads": threads, "archivedThreads": []any{},
@@ -710,7 +762,7 @@ func (s *Server) crew(project string, c query.CrewNode) *builder {
 }
 
 // base is what the list's row and the open thread say alike.
-func (b *builder) base(project, title string, created time.Time, pinned bool) obj {
+func (b *builder) base(project, title string, created time.Time, pinned bool, branch, worktree string) obj {
 	updated := created
 	if b.last.After(updated) {
 		updated = b.last
@@ -726,11 +778,14 @@ func (b *builder) base(project, title string, created time.Time, pinned bool) ob
 	if pinned {
 		t["pinnedAt"] = stamp(created)
 	}
+	if worktree != "" {
+		t["branch"], t["worktreePath"] = branch, worktree
+	}
 	return t
 }
 
-func (b *builder) shell(project, title string, created time.Time, status string, pinned bool) obj {
-	t := b.base(project, title, created, pinned)
+func (b *builder) shell(project, title string, created time.Time, status string, pinned bool, branch, worktree string) obj {
+	t := b.base(project, title, created, pinned, branch, worktree)
 	delete(t, "lastVisitedAt")
 	for k, v := range (obj{"latestRunId": nil, "activeRunId": nil, "status": status, "pendingRuntimeRequest": b.pending(),
 		"latestVisibleMessage": nil, "latestUserMessageAt": nil, "hasActionableProposedPlan": false,
@@ -767,12 +822,12 @@ func (s *Server) thread(ctx context.Context, id string) (*builder, obj, error) {
 		}
 		if crew == "" {
 			b := s.mate(p)
-			return b, b.base(project, "Mate", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), true), nil
+			return b, b.base(project, "Mate", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), true, "", ""), nil
 		}
 		for _, c := range p.Crews {
 			if c.CrewID == crew {
 				b := s.crew(project, c)
-				return b, b.base(project, crewTitle(c), c.CreatedAt, false), nil
+				return b, b.base(project, crewTitle(c), c.CreatedAt, false, c.Worktree.Value.Branch, s.worktree(c)), nil
 			}
 		}
 	}

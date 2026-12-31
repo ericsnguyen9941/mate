@@ -95,13 +95,46 @@ edit(SRC + "components/chat/ChatHeader.tsx",
 with open(SRC + "components/chat/ChatHeader.tsx", "a") as f:
     f.write("\n// mate has nothing to do to a thread from its menu.\nconst MATE_THREAD_MENU: boolean = false;\n")
 
-# No terminal, details or file panel yet.
+# No terminal or details panel. The right panel is for a Crew's diff and the
+# files an agent names: its button opens the diff, and a Mate, which has no
+# checkout, gets one once a file is open there.
 edit(SRC + "components/chat/PanelLayoutControls.tsx",
      ("{showThreadPanelControl ? threadPanelControl : null}", "{MATE_PANELS && showThreadPanelControl ? threadPanelControl : null}"),
      ("{showTerminalControl ? (", "{MATE_PANELS && showTerminalControl ? ("),
-     ("{showRightPanelControl ? (", "{MATE_PANELS && showRightPanelControl ? ("))
+     ("{showRightPanelControl ? (", "{showRightPanelControl && rightPanelAvailable ? ("))
 with open(SRC + "components/chat/PanelLayoutControls.tsx", "a") as f:
     f.write("\nconst MATE_PANELS: boolean = false;\n")
+edit(SRC + "components/ChatView.tsx",
+     ("    rightPanelAvailable: activeProject !== null,\n",
+      "    rightPanelAvailable: activeThreadWorktreePath !== null || rightPanelState.surfaces.length > 0,\n"))
+edit(SRC + "components/chat/useRightPanelActions.ts",
+     ("    useRightPanelStore.getState().toggleVisibility(activeThreadRef, view !== window);\n",
+      """    if (selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, activeThreadRef).surfaces.length === 0) {
+      addDiffSurface();
+      return;
+    }
+    useRightPanelStore.getState().toggleVisibility(activeThreadRef, view !== window);
+"""))
+edit(SRC + "components/RightPanelTabs.tsx",
+     ("  ] as const;\n\n  type SurfaceAction", "  ].filter((action) => action.label === \"Diff\" || action.label === \"Files\");\n\n  type SurfaceAction"),
+     ("  ] as const;\n  const canAddSurface", "  ].filter((action) => action.available && (action.label === \"Diff\" || action.label === \"Files\"));\n  const canAddSurface"))
+# A file is for reading: no editor to open it in, and no edits to keep.
+edit(SRC + "components/files/FilePreviewPanel.tsx",
+     ("          {absolutePath &&\n          (environmentId === primaryEnvironmentId ||", "          {MATE_EDITORS && absolutePath &&\n          (environmentId === primaryEnvironmentId ||"),
+     ("{relativePath && !attachment && !isHostFile && !canWriteFiles &&", "{MATE_EDITORS && relativePath && !attachment && !isHostFile && !canWriteFiles &&"),
+     ("getLocalStorageItem(FILE_EXPLORER_STORAGE_KEY, Schema.Boolean) ?? true", "getLocalStorageItem(FILE_EXPLORER_STORAGE_KEY, Schema.Boolean) ?? false"))
+with open(SRC + "components/files/FilePreviewPanel.tsx", "a") as f:
+    f.write("\nconst MATE_EDITORS: boolean = false;\n")
+edit(SRC + "components/ChatMarkdown.tsx",
+     ("  const canUseShellActions =\n    canOperateHost &&\n", "  const canUseShellActions =\n    MATE_EDITORS &&\n    canOperateHost &&\n"))
+with open(SRC + "components/ChatMarkdown.tsx", "a") as f:
+    f.write("\nconst MATE_EDITORS: boolean = false;\n")
+# A Crew's branch is measured against the default branch, no other.
+cut(SRC + "components/DiffPanel.tsx", "            <Combobox\n              items={baseRefItems}", "            </Combobox>\n",
+    """            <span dir="ltr" className="min-w-0 truncate">
+              {comparisonBaseRef}
+            </span>
+""")
 
 # The composer: an agent's model is mate's to set, so it is named, not picked,
 # and nothing completes a "/", "@" or "$".

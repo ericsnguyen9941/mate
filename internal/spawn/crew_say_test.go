@@ -89,6 +89,10 @@ func TestSayToADirectCrew(t *testing.T) {
 	if _, err := d.say(context.Background(), "two\nlines"); err == nil {
 		t.Error("two lines were taken")
 	}
+	// The captain's may have more, and the stand-in writes each on one line.
+	if _, err := spawn.SayToCrew(context.Background(), d.w, "shop", "k3", spawn.CrewLine{Text: "two\nlines", Source: store.SourceUser}); err != nil || d.told(`two\nlines`) != 1 {
+		t.Errorf("two lines of the captain's: %v, told = %q", err, d.Told())
+	}
 }
 
 // lose says text to a crew that keeps it (crewtest.Hold), and loses the

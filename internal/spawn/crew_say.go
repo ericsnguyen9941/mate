@@ -17,8 +17,10 @@ import (
 // keeps the line until then.
 const crewSayWait = 3 * time.Second
 
-// CrewLine is one line for a direct crew.
+// CrewLine is what a direct crew is told.
 type CrewLine struct {
+	// Text is one line from a Mate, whose long content goes in a file. The
+	// captain's may have more: they write, and point at code, in a page.
 	Text string
 	// Prefix goes before Text to the agent and not into sent.log.
 	Prefix string
@@ -59,7 +61,7 @@ const maxOpenLines = 20
 // it, so after a lost answer the same line said again is given, and logged,
 // once, whatever was said in between and whichever host has it by then.
 func SayToCrew(ctx context.Context, w *store.Workspace, project, crew string, line CrewLine) (CrewSaid, error) {
-	if strings.TrimSpace(line.Text) == "" || strings.ContainsAny(line.Text, "\r\n") {
+	if strings.TrimSpace(line.Text) == "" || line.Source != store.SourceUser && strings.ContainsAny(line.Text, "\r\n") {
 		return CrewSaid{}, observability.NewError(observability.CodeUsage,
 			"a line for a crew is one non-empty line; long content goes in a file the agent is pointed at")
 	}

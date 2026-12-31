@@ -61,6 +61,22 @@ func (k call) fail(ctx context.Context, e obj) error {
 		"exit": obj{"_tag": "Failure", "cause": []any{obj{"_tag": "Fail", "error": e}}}})
 }
 
+// end ends the call with v, or with failed's error when err is not nil.
+func (k call) end(ctx context.Context, v obj, err error, failed func() obj) {
+	if err != nil {
+		_ = k.fail(ctx, failed())
+		return
+	}
+	_ = k.done(ctx, v)
+}
+
+// input is what a call was given, as T.
+func input[T any](k call) T {
+	var in T
+	_ = json.Unmarshal(k.payload, &in)
+	return in
+}
+
 // unknown ends a call to a method mate does not have, as the page's own
 // server ends one.
 func (k call) unknown(ctx context.Context, method string) error {
