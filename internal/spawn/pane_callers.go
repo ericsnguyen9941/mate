@@ -63,9 +63,7 @@ func CrewHandle(_ context.Context, w *store.Workspace, _ Deps, project, crew str
 		return refuse(err)
 	}
 	why := fmt.Sprintf("crew %s of %s runs without a terminal; it has no pane, only its host's socket", crew, project)
-	switch on := meta[store.MetaNode]; {
-	case on != "":
-		why = fmt.Sprintf("crew %s of %s runs on node %s and has no pane on this machine; `mate peek %s %s` shows what it does", crew, project, on, project, crew)
+	switch {
 	case store.CrewInPane(meta):
 		return refuse(PaneCrewRefusal(project, crew))
 	case !store.CrewDirect(meta):

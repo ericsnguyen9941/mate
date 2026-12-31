@@ -29,17 +29,14 @@ directory above the current one that holds `.mate/`.
 mate core · pid 4121 · ~/work/ws
 Office  http://127.0.0.1:7777/office/
 City    http://127.0.0.1:7777/city/
-Herdr   mate-7b09de89
 Log     /Users/me/work/ws/.mate/core.log
 Ctrl+C to stop
 ```
 
-`Herdr` is the workspace's Herdr session (`session:` in `workspace.yaml`),
-the one `herdr session attach <name>` takes. `Log` is the absolute path of
-`.mate/core.log`: in the foreground the core's output goes to the terminal
-and is appended to that file too, so a core's log is in the same place
-however it was started. `mate core status`, and `mate` beside a running
-core, print both lines as well.
+`Log` is the absolute path of `.mate/core.log`: in the foreground the core's
+output goes to the terminal and is appended to that file too, so a core's log
+is in the same place however it was started. `mate core status`, and `mate`
+beside a running core, print the line as well.
 
 A dashboard that also reaches the LAN (`dashboard.allow_remote` in
 `console.yaml`) adds a `LAN` line. When the port is taken the block says
@@ -293,12 +290,11 @@ open long opens no `wedged` incident.
 The flag goes up before the wait for the turn in flight, so the UIs only
 look during that wait too.
 
-## The direct Crews' hosts
+## The Crews' hosts
 
-A Crew spawned under `mate crew runner direct` has a host of its own too, and the
-core treats it the same way: stopping or restarting the core sends it
-nothing, and while the core runs it looks at each of them every 5 seconds,
-starts one found dead twice in a row under the same `pid` again on its
+Every Crew has a host of its own too, and the core treats it the same way:
+stopping or restarting the core sends it nothing, and while the core runs it
+looks at each of them every 5 seconds, starts one found dead twice in a row under the same `pid` again on its
 session, and gives up at the fourth death within 10 minutes or the seventh
 within 2 hours, since every restart gives the agent a turn, saying so in the
 same places (`Crew shop/k3: host died 4 times in 10m; not restarting`; the
@@ -311,7 +307,7 @@ Crew's row instead of the Mate's). What differs:
 | A spawn was killed while it waited for the agent | Starts the Crew, or leaves the host that runs: the Crew was recorded. `mate crew stop` ends it. |
 | The Crew's last status line waits for somebody | Starts the host again, and tells the agent to go on waiting. |
 | The Crew is closed, or its meta records no agent | Nothing. |
-| A Crew in a Herdr pane | Nothing: Herdr reports it, and nothing starts it again by itself. |
+| A Crew an older mate left in a Herdr pane | Looks at the process list once a minute. Nothing works in its worktree at two looks: starts it in a host, on its session. Something does, or nobody can tell: leaves it, and its row says so ([architecture.md](architecture.md#a-crew-without-a-terminal)). |
 
 `mate core stats` counts it as `crew host watch`. The Crew side is in
 `docs/architecture.md` section 2, "A Crew without a terminal".

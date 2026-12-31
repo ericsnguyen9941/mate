@@ -451,7 +451,7 @@ func holdCrews(ctx context.Context, w *store.Workspace, project string) (again [
 		if err != nil {
 			return failed(err)
 		}
-		if meta[store.MetaNode] != "" || crewstate.State(meta[MetaState]).Closed() {
+		if crewstate.State(meta[MetaState]).Closed() {
 			continue
 		}
 		unlock, err := w.LockCrewStop(ctx, project, id)
