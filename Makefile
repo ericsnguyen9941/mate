@@ -90,3 +90,9 @@ check-linux:
 
 clean:
 	rm -rf bin coverage.out coverage.html skip-report.md skip-report-race.md
+
+# mate.app, a Mac window on the page scripts/webui/build.sh put in UI.
+.PHONY: app
+UI ?= bin/ui
+app:
+	scripts/macapp/build.sh $(UI) bin/mate.app

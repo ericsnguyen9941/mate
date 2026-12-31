@@ -92,8 +92,22 @@ edit(SRC + "components/chat/ChatHeader.tsx",
       "          ) : isServerThread && MATE_THREAD_MENU ? (\n            <SharedTooltipTrigger"),
      ("    if (renamingTitle !== null) return;\n    if (!isServerThread && onOpenProjectSettings",
       "    if (!MATE_THREAD_MENU || renamingTitle !== null) return;\n    if (!isServerThread && onOpenProjectSettings"))
+# No fork, and no reply that quotes: mate takes words only.
+edit(SRC + "components/chat/TimelineAssistantRows.tsx",
+     ("  if (!canFork || onForkFromRun === undefined", "  if (!MATE_ANSWERS || !canFork || onForkFromRun === undefined"),
+     ("  if (!threadRef || !onReplyToResponse ||", "  if (!MATE_ANSWERS || !threadRef || !onReplyToResponse ||"))
+with open(SRC + "components/chat/TimelineAssistantRows.tsx", "a") as f:
+    f.write("\nconst MATE_ANSWERS: boolean = false;\n")
+# The first page is a Mate, not a new thread.
+own = os.path.dirname(os.path.abspath(__file__))
+shutil.copy(os.path.join(own, "MateHome.tsx"), SRC + "components/MateHome.tsx")
+edit(SRC + "routes/_chat.index.tsx",
+     ("import { NoProjectsHero } from \"../components/NoProjectsHero\";\n",
+      "import { MateHome } from \"../components/MateHome\";\nimport { NoProjectsHero } from \"../components/NoProjectsHero\";\n"),
+     ("  return <IndexDraftLanding />;\n", "  return MATE_HOME ? <MateHome /> : <IndexDraftLanding />;\n"),
+     ("function IndexDraftLanding() {\n", "const MATE_HOME: boolean = true;\n\nfunction IndexDraftLanding() {\n"))
 # A Crew's merge, restart and close, which T3 Code has no controls for.
-shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), "MateCrewActions.tsx"), SRC + "components/chat/MateCrewActions.tsx")
+shutil.copy(os.path.join(own, "MateCrewActions.tsx"), SRC + "components/chat/MateCrewActions.tsx")
 edit(SRC + "components/chat/ChatHeader.tsx",
      ("import { GuestShareIndicator } from \"./GuestShareControls\";\n",
       "import { GuestShareIndicator } from \"./GuestShareControls\";\nimport { MateCrewActions } from \"./MateCrewActions\";\n"),
@@ -105,6 +119,11 @@ with open(SRC + "components/chat/ChatHeader.tsx", "a") as f:
 # No terminal or details panel. The right panel is for a Crew's diff and the
 # files an agent names: its button opens the diff, and a Mate, which has no
 # checkout, gets one once a file is open there.
+edit(SRC + "rightPanelStore.ts",
+     ("  const visibility = selectThreadPanelVisibility(byThreadKey, ref);\n",
+      "  if (!MATE_THREAD_DETAILS) return false;\n  const visibility = selectThreadPanelVisibility(byThreadKey, ref);\n"))
+with open(SRC + "rightPanelStore.ts", "a") as f:
+    f.write("\n// It would show on its own beside a wide chat.\nconst MATE_THREAD_DETAILS: boolean = false;\n")
 edit(SRC + "components/chat/PanelLayoutControls.tsx",
      ("{showThreadPanelControl ? threadPanelControl : null}", "{MATE_PANELS && showThreadPanelControl ? threadPanelControl : null}"),
      ("{showTerminalControl ? (", "{MATE_PANELS && showTerminalControl ? ("),
