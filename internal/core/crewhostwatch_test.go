@@ -269,8 +269,8 @@ func leaveInPane(t *testing.T, w *store.Workspace, hosts *crewtest.Hosts) string
 
 // A crew left in a pane is started in a host once the core found, at two
 // looks, that nothing works in its worktree; never beside its agent, and never
-// after ending one. The process list is read once a minute at most, and by no
-// snapshot.
+// after ending one. The watch reads the process list once a minute at most, and
+// snapshots do not read it each time.
 func TestTheCoreStartsAPaneCrewOnceItsAgentEnded(t *testing.T) {
 	w, deps, hosts, _ := directCrew(t)
 	tree := leaveInPane(t, w, hosts)
@@ -292,9 +292,14 @@ func TestTheCoreStartsAPaneCrewOnceItsAgentEnded(t *testing.T) {
 	if len(run.Calls) != 2 || len(hosts.Starts()) != 1 {
 		t.Fatalf("%d readings of the process list, %d hosts; want one a minute and none started", len(run.Calls), len(hosts.Starts()))
 	}
-	snap, err := e.Snapshot(ctx)
-	if err != nil || len(snap.Projects) != 1 || len(run.Calls) != 2 {
-		t.Fatalf("a snapshot read the process list: %d readings, %v", len(run.Calls), err)
+	for range 5 {
+		if snap, err := e.FreshSnapshot(ctx); err != nil || len(snap.Projects) != 1 {
+			t.Fatalf("snapshot = %+v, %v", snap, err)
+		}
+	}
+	// One is what the Crew's row may take for its own words.
+	if len(run.Calls) > 3 {
+		t.Fatalf("five snapshots read the process list %d times", len(run.Calls)-2)
 	}
 
 	nobody := &process.FakeRunner{}
