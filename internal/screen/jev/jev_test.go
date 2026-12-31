@@ -10,10 +10,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/notice"
 	"github.com/nguyenngocanh94/mate/internal/screen"
 )
@@ -29,7 +31,8 @@ type evidenceRow struct {
 }
 
 // evidenceRows reads the evidence's per-screen table, keyed by the short
-// file name it prints.
+// file name it prints. The evidence also has the screens of harnesses mate
+// has retired since; the corpus no longer holds them, so they are left out.
 func evidenceRows(t *testing.T) map[string]evidenceRow {
 	t.Helper()
 	f, err := os.Open(filepath.Join(moduleRoot, "docs", "evidence", "jev-observer-2026-10-08.md"))
@@ -42,6 +45,9 @@ func evidenceRows(t *testing.T) map[string]evidenceRow {
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		if m := row.FindStringSubmatch(sc.Text()); m != nil {
+			if dir, _, ok := strings.Cut(m[1], "/"); ok && slices.Contains(harness.RetiredKinds(), harness.Kind(dir)) {
+				continue
+			}
 			out[m[1]] = evidenceRow{file: m[1], axis: m[2], det: m[3], jev: m[4], match: m[5]}
 		}
 	}
@@ -108,7 +114,8 @@ func agrees(obs screen.Observation, axis, det string) (match, scored bool) {
 
 // The whole 2026-10-08 corpus, answered from its cassette with no network,
 // observes as the evidence's per-screen table says Jev answered, and the
-// totals are the evidence's: 65 of 75 scored screens match.
+// totals are the evidence's: 50 of 57 scored screens match (65 of 75 with
+// the 23 screens of the harnesses retired since).
 func TestObserveReplaysTheEvidence(t *testing.T) {
 	replay := Replay{Dir: cassette}
 	screens, err := replay.Screens(moduleRoot)
@@ -116,8 +123,8 @@ func TestObserveReplaysTheEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows := evidenceRows(t)
-	if len(screens) != 90 || len(rows) != 90 {
-		t.Fatalf("%d recorded screens, %d evidence rows; want 90 of each", len(screens), len(rows))
+	if len(screens) != 67 || len(rows) != 67 {
+		t.Fatalf("%d recorded screens, %d evidence rows; want 67 of each", len(screens), len(rows))
 	}
 	observer := New(notice.New("test-key").WithTransport(replay))
 	type tally struct{ matched, scored int }
@@ -155,8 +162,8 @@ func TestObserveReplaysTheEvidence(t *testing.T) {
 	for _, a := range axes {
 		matched, scored = matched+a.matched, scored+a.scored
 	}
-	if matched != 65 || scored != 75 || *axes["notice"] != (tally{12, 12}) || *axes["dialog"] != (tally{31, 32}) || *axes["composer"] != (tally{22, 31}) {
-		t.Fatalf("matched %d/%d (composer %v, dialog %v, notice %v), the evidence says 65/75 (22/31, 31/32, 12/12)",
+	if matched != 50 || scored != 57 || *axes["notice"] != (tally{12, 12}) || *axes["dialog"] != (tally{20, 21}) || *axes["composer"] != (tally{18, 24}) {
+		t.Fatalf("matched %d/%d (composer %v, dialog %v, notice %v), the evidence says 50/57 (18/24, 20/21, 12/12)",
 			matched, scored, *axes["composer"], *axes["dialog"], *axes["notice"])
 	}
 }

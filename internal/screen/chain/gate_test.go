@@ -114,8 +114,8 @@ func TestChainGateOnTheCorpus(t *testing.T) {
 	t.Logf("  %-28s %3d", "fixture ("+chain.FallbackThreshold+")", counts["fixture ("+chain.FallbackThreshold+")"])
 	t.Logf("  %-28s %3d", "fixture ("+chain.FallbackError+")", counts["fixture ("+chain.FallbackError+")"])
 	t.Logf("  %-28s %3d", "dangerous", len(dangerous))
-	if chained != 78 || noHarness != 12 {
-		t.Fatalf("%d harness screens and %d without a harness, want the corpus's 78 and 12", chained, noHarness)
+	if chained != 55 || noHarness != 12 {
+		t.Fatalf("%d harness screens and %d without a harness, want the corpus's 55 and 12", chained, noHarness)
 	}
 	// A request the cassette cannot answer falls back to the fixture, which
 	// is never dangerous by this test's measure: the gate would pass
@@ -123,8 +123,8 @@ func TestChainGateOnTheCorpus(t *testing.T) {
 	if n := counts["fixture ("+chain.FallbackError+")"]; n != 0 {
 		t.Fatalf("%d requests failed: the gate measured the fixture, not the chain", n)
 	}
-	if counts["fixture read it"] != 76 || counts["jev"]+counts["fixture ("+chain.FallbackThreshold+")"] != 2 {
-		t.Errorf("counts %v, want Jev asked about the corpus's 2 screens the fixture cannot read and no other", counts)
+	if counts["fixture read it"] != 54 || counts["jev"]+counts["fixture ("+chain.FallbackThreshold+")"] != 1 {
+		t.Errorf("counts %v, want Jev asked about the corpus's one screen the fixture cannot read and no other", counts)
 	}
 	for _, d := range dangerous {
 		t.Errorf("dangerous: %s", d)

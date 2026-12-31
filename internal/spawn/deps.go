@@ -2,6 +2,7 @@ package spawn
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/github"
 	"github.com/nguyenngocanh94/mate/internal/gitx"
 	"github.com/nguyenngocanh94/mate/internal/harness"
+	"github.com/nguyenngocanh94/mate/internal/observability"
 	"github.com/nguyenngocanh94/mate/internal/process"
 	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/runtime/herdr"
@@ -239,7 +241,12 @@ func (d Deps) defaultHarness(recorded string, role harness.AgentRole) (harness.K
 	if strings.TrimSpace(recorded) == "" {
 		return d.Harnesses.Default(role)
 	}
-	return d.Harnesses.Parse(recorded)
+	kind, err := d.Harnesses.Parse(recorded)
+	if err != nil {
+		// Nobody typed this name: say which file holds it.
+		return "", observability.WrapError(observability.CodeUsage, fmt.Sprintf("workspace.yaml's default %s harness", role), err)
+	}
+	return kind, nil
 }
 
 func (d Deps) names() runtime.LiveNameRegistry {

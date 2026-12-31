@@ -19,7 +19,6 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 	"github.com/nguyenngocanh94/mate/internal/harness/codex"
-	"github.com/nguyenngocanh94/mate/internal/harness/pi"
 	"github.com/nguyenngocanh94/mate/internal/query"
 	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
@@ -207,11 +206,12 @@ func TestSpawnDirectCodexCrewPinsItsHome(t *testing.T) {
 
 func TestSpawnDirectFallsBackToHerdrAndSaysWhy(t *testing.T) {
 	d := newDirectCrews(t)
-	res, err := d.trySpawn(pi.KindPi)
+	d.deps.Harnesses = onlyClaudeWithout(t, "Direct")
+	res, err := d.trySpawn(claude.KindClaude)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Pane == "" || !strings.Contains(res.RunnerNote, "pi harness cannot run a crew without a terminal") {
+	if res.Pane == "" || !strings.Contains(res.RunnerNote, "the claude harness cannot run a crew without a terminal ("+claudeUnmeasured+")") {
 		t.Errorf("result = %+v", res)
 	}
 	if _, ok := d.meta(t)["runner"]; ok || len(d.Starts()) != 0 {

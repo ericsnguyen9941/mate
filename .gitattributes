@@ -5,4 +5,3 @@
 internal/screen/fixture/testdata/screens/** -text
 internal/harness/testdata/** -text
 docs/evidence/pi-contract-2026-10-01/screens/** -text
-internal/harness/pi/testdata/** -text

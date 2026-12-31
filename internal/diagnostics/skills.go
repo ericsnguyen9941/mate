@@ -10,7 +10,7 @@ import (
 // A skill is loaded in one of two ways the recording can show. Claude Code
 // has a tool for it, whose input names the skill. Every other harness, and
 // Claude Code when it is told a path, reads the skill's SKILL.md: Codex with
-// a shell command, pi with its read tool. The skill is then named by the
+// a shell command, others with a read tool. The skill is then named by the
 // directory that holds the file, which is how every harness lays skills out
 // (<skills dir>/<name>/SKILL.md).
 //

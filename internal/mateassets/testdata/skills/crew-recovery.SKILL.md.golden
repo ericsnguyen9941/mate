@@ -1,6 +1,6 @@
 ---
 name: crew-recovery
-description: The ladder for a Crew that stopped making progress - look once, one line, relaunch a dead agent, replace a confused Crew, report the failure - plus a Crew that never started, one that runs without a pane, and each refusal of `mate send`. Load it on a `blocked` item, when a Crew loops, stops responding, asks what its brief already answers, or shows a dialog or sign-in screen, and before you tell the captain a task failed. Covers Codex, Claude Code, pi, Grok and Antigravity.
+description: The ladder for a Crew that stopped making progress - look once, one line, relaunch a dead agent, replace a confused Crew, report the failure - plus a Crew that never started, one that runs without a pane, and each refusal of `mate send`. Load it on a `blocked` item, when a Crew loops, stops responding, asks what its brief already answers, or shows a dialog or sign-in screen, and before you tell the captain a task failed. Covers Codex, Claude Code and Antigravity.
 ---
 
 # crew-recovery
@@ -102,55 +102,6 @@ Claude also shows a one-time bypass-permissions acceptance screen the first time
 
 Claude renders a greyed-out suggestion inside an otherwise-empty composer after a turn ends.
 It is not typed text and the classifier ignores it, but it is why a peek of an idle Claude pane can look like it has something in the box when `state` says the composer is empty; believe `state`.
-
-## pi
-
-A Crew runs on pi when a spawn is given `--harness pi`.
-
-| Fact | Value |
-| --- | --- |
-| Busy signature | the line above the composer turns into `── ⠴ Working ───`, with a spinner cell that changes on every read |
-| Idle composer | an empty row between two full-width rules, over two footer lines (the cwd, then usage and `(provider) model • thinking`) |
-| Directory trust | `Trust project folder?`, only in a directory with its own `.pi/` resources; the launch passes `--no-approve`, so it should not appear |
-| Instructions | the brief is appended to the system prompt by path at launch, so nothing lands in the worktree; the project's `AGENTS.md` still loads |
-| Model and effort | `--model` takes `provider/id` (`deepseek/deepseek-flash`); `--effort` low to max becomes `--thinking`, which pi may clamp to what the model supports |
-
-pi draws no prompt glyph: a draft starts at the left edge of the row under the first rule, and a turn in flight leaves that row empty under the spinner line, which is why `mate state` reads the spinner before the composer.
-pi never asks permission before running a tool, so a pi Crew does not stop on an approval prompt the way it would on another harness.
-
-pi lowers or raises the thinking level to what the model supports without saying so: a Crew asked for `--effort medium` on `deepseek/deepseek-flash` thinks at `high`.
-The level it really used is the last word of the footer's second line, and the dashboard shows it for the Crew as its runtime effort once the first turn is recorded.
-
-A Mate requires pi 1.0.4 or later. Mate explicitly loads its own extension with `-e` for prompt/answer receipts and recall, and its `.pi/skills` with `--skill`; automatic extension and skill discovery remains disabled.
-
-A Mate initializes pi's native `createMcpExtension` with a workspace-only config loader and registers each plugin server with direct tool exposure. pi handles connections, OAuth (`/mcp`), tool results and shutdown. MCP server names replace `-` with `_` in tool names; global/project MCP files are ignored, so global servers cannot add tools or override workspace instances.
-
-Plugin changes apply at the next start. Crews receive no workspace plugin servers or Mate hooks.
-
-## grok
-
-A Crew runs on Grok when a spawn is given `--harness grok`.
-
-| Fact | Value |
-| --- | --- |
-| Busy signature | a braille spinner, a space and an ellipsis (`⠹ Waiting for response…`, `⠋ Thinking…`, `⠼ Responding…`), or the hint `Ctrl+c:cancel`, while the composer box stays empty |
-| Idle composer | the bottom box, its first row `❯` and nothing else; the footer names the model and `always-approve` |
-| Directory trust | the launch passes `--trust`, so a worktree is trusted without a folder dialog; the privacy banner above the box does not take keys |
-| Instructions | the brief is inlined with `--append-system-prompt`; the project's `AGENTS.md` still loads, and so does the operator's home `Claude.md`, because the Crew uses the operator's grok home |
-| Model and effort | `--model` when one is named; `--effort` low, medium, high and xhigh are passed, and max is left out |
-
-Grok draws `❯` at the start of the composer box.
-A turn in flight leaves that box empty, so `mate state` reads the spinner and `Ctrl+c:cancel` before the composer.
-Lines in the scrollback also start with `❯`; only the box at the bottom is the composer.
-
-Grok asks no permission before a tool when the launch passes `--always-approve`.
-`--no-plan` keeps plan mode off, and `--fullscreen` pins the layout these screens were measured in.
-
-A Crew inherits the operator's global hooks and the rules in the grok home, because authentication lives in that home and no flag was measured that turns them off.
-A hook that fails prints a notice above the composer and does not take the composer.
-
-A Mate cannot run on Grok yet.
-Grok has hooks, but mate has not measured a hook whose stdin is what `mate hook` writes, and a Mate's memory and inbox rest on that.
 
 ## agy
 

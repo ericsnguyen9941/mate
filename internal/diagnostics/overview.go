@@ -102,8 +102,9 @@ func (p *projection) makeOverviews() {
 }
 
 // endedTurn reports a stop reason that hands the turn back: Claude's and
-// Codex's end_turn, pi's stop. A call cut short (length, error, aborted) or
-// one that asked for a tool did not.
+// Codex's end_turn, and the stop that recordings of a retired harness hold.
+// A call cut short (length, error, aborted) or one that asked for a tool did
+// not.
 func endedTurn(outcome string) bool { return outcome == "end_turn" || outcome == "stop" }
 
 func (p *projection) promptOverview(promptID string, observations []workObservation, callKinds map[string]map[string]bool) Overview {

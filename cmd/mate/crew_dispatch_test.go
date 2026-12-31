@@ -362,14 +362,14 @@ func TestAReviewWithoutAProfileTakesTheReviewProfile(t *testing.T) {
 }
 
 // rotationTable is a table with the captain's rotation (CON-77): three
-// turns of claude, then codex, then pi; rule 1 has a rotation of its own.
+// turns of claude, then codex, then agy; rule 1 has a rotation of its own.
 const rotationTable = `{
   "rules": [
     {"when": "a small change", "use": {"harness": "claude", "model": "sonnet"}, "rotate": ["claude", "codex"]},
     {"when": "anything else", "use": {"harness": "codex"}}
   ],
   "default": {"harness": "codex"},
-  "rotate": ["claude", "claude", "claude", "codex", "pi"]
+  "rotate": ["claude", "claude", "claude", "codex", "agy"]
 }`
 
 // rotationWorkspace is dispatchWorkspace with a project "shop" whose crews
@@ -397,7 +397,7 @@ func rotationWorkspace(t *testing.T, table string, slots ...int) *store.Workspac
 		}
 	}
 	// A crew with no slot: a spawn the captain steered off the rotation.
-	if err := w.WriteCrewMeta("shop", "steered", map[string]string{"harness": "pi", "branch": "mate/steered", "task": "t"}); err != nil {
+	if err := w.WriteCrewMeta("shop", "steered", map[string]string{"harness": "agy", "branch": "mate/steered", "task": "t"}); err != nil {
 		t.Fatal(err)
 	}
 	return w
@@ -416,22 +416,22 @@ func TestCrewDispatchPrintsTheNextInRotation(t *testing.T) {
 	}{
 		{"no prior slot", nil, nil, []string{
 			"  rotation: claude, codex\n  next in rotation: claude (position 1/2)\n",
-			"\nrotation: claude, claude, claude, codex, pi\nnext in rotation: claude (position 1/5)\n",
+			"\nrotation: claude, claude, claude, codex, agy\nnext in rotation: claude (position 1/5)\n",
 		}},
 		{"one prior slot", []int{1}, nil, []string{
 			"  next in rotation: codex (position 2/2)\n",
-			"\nrotation: claude, claude, claude, codex, pi\nnext in rotation: claude (position 2/5)\n",
+			"\nrotation: claude, claude, claude, codex, agy\nnext in rotation: claude (position 2/5)\n",
 		}},
 		{"four prior slots", []int{1, 2, 3, 4}, nil, []string{
 			"  next in rotation: claude (position 1/2)\n",
-			"\nrotation: claude, claude, claude, codex, pi\nnext in rotation: pi (position 5/5)\n",
+			"\nrotation: claude, claude, claude, codex, agy\nnext in rotation: agy (position 5/5)\n",
 		}},
 		{"skip", []int{1, 2, 3}, []string{"--skip", "codex"}, []string{
 			"  rotation: claude, codex\n  skipped codex: --skip\n  next in rotation: claude (position 1/2)\n",
-			"\nrotation: claude, claude, claude, codex, pi\nskipped codex: --skip\nnext in rotation: pi (position 5/5)\n",
+			"\nrotation: claude, claude, claude, codex, agy\nskipped codex: --skip\nnext in rotation: agy (position 5/5)\n",
 		}},
-		{"everything skipped", []int{1}, []string{"--skip", "codex", "--skip", "claude", "--skip", "pi"}, []string{
-			"\nrotation: claude, claude, claude, codex, pi\nskipped claude: --skip\nskipped codex: --skip\nskipped pi: --skip\nnext in rotation: none (every harness in the rotation is skipped)\n",
+		{"everything skipped", []int{1}, []string{"--skip", "codex", "--skip", "claude", "--skip", "agy"}, []string{
+			"\nrotation: claude, claude, claude, codex, agy\nskipped claude: --skip\nskipped codex: --skip\nskipped agy: --skip\nnext in rotation: none (every harness in the rotation is skipped)\n",
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -459,7 +459,7 @@ func TestCrewDispatchPrintsTheNextInRotation(t *testing.T) {
 	if err := testCLI().run([]string{"crew", "dispatch", "--workspace", w.Root()}, &out, &errw); err != nil {
 		t.Fatalf("crew dispatch without a project: %v", err)
 	}
-	if !strings.Contains(out.String(), "rotation: claude, claude, claude, codex, pi\nnext in rotation: unknown; pass the project (mate crew dispatch <project>)") || !strings.Contains(out.String(), "rule 2:") {
+	if !strings.Contains(out.String(), "rotation: claude, claude, claude, codex, agy\nnext in rotation: unknown; pass the project (mate crew dispatch <project>)") || !strings.Contains(out.String(), "rule 2:") {
 		t.Fatalf("output = %s", out.String())
 	}
 
@@ -495,9 +495,9 @@ func TestApplyRotationConsumesOnlyTheNextHarness(t *testing.T) {
 		{"first turn", nil, claude.KindClaude, nil, 1, ""},
 		{"fourth turn is codex", []int{1, 2, 3}, codex.KindCodex, nil, 4, ""},
 		{"the rule's rotation counts too", []int{1}, codex.KindCodex, nil, 2, ""},
-		{"captain's words win", []int{1, 2, 3}, "pi", nil, 0, "rotation not advanced: harness pi is not the rotation's next, codex is next (position 2/2); the captain's words win"},
-		{"skip passes over codex", []int{1, 2, 3}, "pi", []harness.Kind{codex.KindCodex}, 5, ""},
-		{"everything skipped", []int{1}, "pi", []harness.Kind{claude.KindClaude, codex.KindCodex, "pi"}, 0, "rotation not advanced: harness pi is not the rotation's next, every harness in it is skipped; the captain's words win"},
+		{"captain's words win", []int{1, 2, 3}, "agy", nil, 0, "rotation not advanced: harness agy is not the rotation's next, codex is next (position 2/2); the captain's words win"},
+		{"skip passes over codex", []int{1, 2, 3}, "agy", []harness.Kind{codex.KindCodex}, 5, ""},
+		{"everything skipped", []int{1}, "agy", []harness.Kind{claude.KindClaude, codex.KindCodex, "agy"}, 0, "rotation not advanced: harness agy is not the rotation's next, every harness in it is skipped; the captain's words win"},
 		{"no harness takes the default", []int{1, 2, 3}, "", nil, 4, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -508,7 +508,7 @@ func TestApplyRotationConsumesOnlyTheNextHarness(t *testing.T) {
 			}
 		})
 	}
-	slot, note, err := applyRotation(rotationWorkspace(t, "", 1), "shop", "pi", nil)
+	slot, note, err := applyRotation(rotationWorkspace(t, "", 1), "shop", "agy", nil)
 	if err != nil || slot != 0 || note != "" {
 		t.Fatalf("built-in table: %d %q %v; want nothing", slot, note, err)
 	}

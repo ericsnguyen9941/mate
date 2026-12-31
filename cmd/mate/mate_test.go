@@ -49,7 +49,7 @@ func TestMateStartRejectsAnUnknownHarness(t *testing.T) {
 func TestMateStartRefusesACrewOnlyHarness(t *testing.T) {
 	t.Parallel()
 	var out, errw bytes.Buffer
-	err := testCLI().run([]string{"mate-agent", "start", "shop", "--harness", "grok"}, &out, &errw)
+	err := testCLI().run([]string{"mate-agent", "start", "shop", "--harness", "agy"}, &out, &errw)
 	var ue *usageError
 	if !errors.As(err, &ue) || !strings.Contains(err.Error(), "Hooks") {
 		t.Fatalf("err = %v, want a *usageError naming Hooks", err)

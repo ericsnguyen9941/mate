@@ -20,9 +20,9 @@ type Delivery string
 const (
 	// DeliveryAppendSystemPromptFile passes the canonical context path as the
 	// value of one flag the harness names (LaunchPlan.ContextFlag): Claude's
-	// --append-system-prompt-file, pi's --append-system-prompt. Claude 2.1.251
-	// exits 1 on a missing file; pi 0.99.1 reads a missing path as text, so
-	// the file is checked here before any launch.
+	// --append-system-prompt-file. Claude 2.1.251 exits 1 on a missing file,
+	// and another harness may read a missing path as text, so the file is
+	// checked here before any launch.
 	DeliveryAppendSystemPromptFile Delivery = "append_system_prompt_file"
 	// DeliveryAppendSystemPrompt is the bounded Claude fallback. It inlines
 	// file *contents* (never an @path token — Claude does not resolve those)

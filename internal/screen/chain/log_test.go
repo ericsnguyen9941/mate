@@ -52,7 +52,7 @@ func TestParseLogLineReadsWhatStringWrote(t *testing.T) {
 	for _, l := range []chain.LogLine{
 		{Time: time.Date(2026, 10, 8, 9, 0, 0, 0, time.UTC), Kind: "codex", Hash: "0123456789ab", Latency: 284 * time.Millisecond,
 			Source: "jev", Composer: screen.ComposerEmpty, Dialog: screen.DialogNone, Confidence: 0.91},
-		{Time: time.Date(2026, 10, 8, 9, 0, 1, 0, time.UTC), Kind: "pi", Hash: "ba9876543210", Latency: 8 * time.Second,
+		{Time: time.Date(2026, 10, 8, 9, 0, 1, 0, time.UTC), Kind: "agy", Hash: "ba9876543210", Latency: 8 * time.Second,
 			Source: "fixture", Composer: screen.ComposerDraft, Dialog: screen.DialogHooksReview, Confidence: 0.5, Fallback: chain.FallbackThreshold},
 		{Time: time.Date(2026, 10, 8, 9, 0, 2, 0, time.UTC), Kind: "claude", Hash: "ba9876543210", Latency: time.Second,
 			Source: "jev", Composer: screen.ComposerBusy, Dialog: screen.DialogNone, Confidence: 0.9, Fixture: screen.ComposerEmpty,

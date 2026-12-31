@@ -9,12 +9,12 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/notice"
 )
 
-// TestLiveJevObserverDrift sends the 90 screens of the 2026-10-08 corpus to
+// TestLiveJevObserverDrift sends the 67 screens of the 2026-10-08 corpus to
 // Jev live and reports, per axis, how many answers agree with the cassette
 // they were recorded in (docs/plans/jev-observer-2026-10-08.md section 7:
 // the model drifting). It fails only on a request that does not answer; a
 // disagreement is reported, for the day the observer is turned on to
-// judge. Run explicitly, with a key; it costs 90 requests.
+// judge. Run explicitly, with a key; it costs 67 requests.
 func TestLiveJevObserverDrift(t *testing.T) {
 	if os.Getenv("MATE_LIVE") != "1" || os.Getenv("MATE_JEV_API_KEY_FILE") == "" {
 		t.Skip("requires MATE_LIVE=1 and MATE_JEV_API_KEY_FILE")

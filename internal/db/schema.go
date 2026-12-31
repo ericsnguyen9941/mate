@@ -479,7 +479,7 @@ var schema4 = []string{
 
 // schema5 is CON-75's model/effort column: every turn says which reasoning
 // effort it ran at, from the harness's own record when it keeps one
-// (Codex's and pi's telemetry state) and otherwise from the launch profile
+// (Codex's telemetry state) and otherwise from the launch profile
 // in the actor's `.meta` (`effort=`), the same fallback `model` takes when
 // a transcript names none. Without it, Opus high and Sonnet medium on the
 // same kind of task could not be told apart in the ledger.

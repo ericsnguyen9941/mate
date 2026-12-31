@@ -137,7 +137,7 @@ func bxAllGlyphs(g glyphSet) map[string]string {
 var testHarnesses = []query.Harness{
 	{Kind: "claude", Icon: query.HarnessIcon{Nerd: "\uec82", Unicode: "✻", ASCII: "*"}, Mate: true},
 	{Kind: "codex", Icon: query.HarnessIcon{Nerd: "\uec81", Unicode: "⌬", ASCII: "#"}, Mate: true},
-	{Kind: "pi", Icon: query.HarnessIcon{Nerd: "π", Unicode: "π", ASCII: "p"}},
+	{Kind: "agy", Icon: query.HarnessIcon{Nerd: "A", Unicode: "A", ASCII: "A"}},
 }
 
 // TestAsciiSetIsActuallyASCII: a stray box-drawing glyph in the fallback

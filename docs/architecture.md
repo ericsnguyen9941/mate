@@ -42,7 +42,7 @@ names the layers its imports and importers allow.
 | 1 leaf (lá) | Types, rules, formats and OS shims that import no other layer | `assets`, `brief`, `capability`, `config`, `consolecmd`, `crewstate`, `fswatch`, `loopstat`, `memory`, `names`, `observability`, `platform`, `process`, `telemetry` |
 | 2 storage (lưu trữ) | The workspace store and the database and config files beside it | `store`, `db`, `plugin`, `learnings` |
 | 3 read (đọc) | Read models over stored state, and the ports they read through | `query`, `coreapi`, `box`, `timeline/scene`, `timeline/read`, `diagnostics`, `dispatch`, `harness`, `runtime` |
-| 4 integration (tích hợp) | Adapters to something outside mate: harness CLIs, Herdr, the terminal host, git, `gh`, Jev, OS notifications | `harness/catalog`, `harness/agy`, `harness/claude`, `harness/codex`, `harness/grok`, `harness/pi`, `screen`, `screen/fixture`, `screen/jev`, `screen/chain`, `send`, `notice`, `host`, `panerun`, `gitx`, `github`, `facts`, `quota`, `teardown`, `notifications`, `matehost`, `crewhost`, `coreclient`, `node`, `runtime/herdr` |
+| 4 integration (tích hợp) | Adapters to something outside mate: harness CLIs, Herdr, the terminal host, git, `gh`, Jev, OS notifications | `harness/catalog`, `harness/agy`, `harness/claude`, `harness/codex`, `screen`, `screen/fixture`, `screen/jev`, `screen/chain`, `send`, `notice`, `host`, `panerun`, `gitx`, `github`, `facts`, `quota`, `teardown`, `notifications`, `matehost`, `crewhost`, `coreclient`, `node`, `runtime/herdr` |
 | 5 service (dịch vụ) | Application logic that combines the layers below, and the core that runs it | `spawn`, `outbox`, `autopilot`, `watch`, `timeline`, `recovery`, `refresh`, `prwatch`, `route`, `migrate`, `mateassets`, `hook`, `wake`, `recall`, `dashboard`, `usage`, `usage/why`, `core` |
 | 6 UI (giao diện) | What the captain looks at; Office and City are web pages in `internal/dashboard/ui/`, served by `dashboard` (service) | `ui/console` |
 | 7 binary | Wiring and CLI | `cmd/mate` |
@@ -132,7 +132,7 @@ import `usage`.
 | Core | `mate`, `mate <dir>`, `mate core run` (foreground); `mate core start` (background, CON-213) | `cmdCoreHere`, `cmdCoreRun`, `runCore`, `cmd/mate/core.go`; start/stop/status in `cmd/mate/core_control.go`, stats in `cmd/mate/core_stats.go` | The engine, with or without a console: observer, timeline, outbox, auto daemon, recovery, Office/City and notifications, plus `.mate/core.sock` and the clients' routes on it (CON-212). Stops within the engine's bound on SIGINT, SIGTERM or SIGHUP. `start` runs `mate core run` in a session of its own with its output in `.mate/core.log`; `stop` sends SIGTERM, then SIGKILL after 60 s, only to the pid `core.lock`'s holder wrote ([core.md](core.md)). With `MATE_PPROF=127.0.0.1:6060` in its environment it serves Go's profiles on that address, loopback only (CON-257, `cmd/mate/core_pprof.go`). `mate core stats` asks it, over the socket, what each of its loops and the process have cost since it started (CON-263) |
 | Pane runner | the console's host columns | `mate pane serve`, `internal/panerun` | One per sibling pane: the stage, and command tabs (a file review is a command tab); ends when the console's pid is gone. The stage runs `herdr agent attach --takeover` for a crew or a pane Mate, and the Mate REPL for a headless Mate (CON-224); a direct Crew has nothing to attach to, and the stage names `mate peek` instead |
 | Herdr server | `herdr.Herdr` (`internal/runtime/herdr`), when the session it needs is not running | `herdr server --session <s>` (external) | Every agent pane: a pane Mate and every Crew but a direct one. Outlives the console |
-| Mate, pane mode | `spawn` | harness TUI in a Herdr pane | Claude Code calls `mate hook mate-prompt` / `mate-stop` (`internal/hook`). `mate.mode: pane`; a Mate runs only on a harness with headless turns (CON-236), so Codex and pi run Crews only |
+| Mate, pane mode | `spawn` | harness TUI in a Herdr pane | Claude Code calls `mate hook mate-prompt` / `mate-stop` (`internal/hook`). `mate.mode: pane`; a Mate runs only on a harness with headless turns (CON-236), so Codex and agy run Crews only |
 | Mate, headless | `spawn` (`startHost`, `internal/spawn/headless.go`; `ExecHosts`, `hostproc.go`) | `mate mate-agent host <project> --no-repl`, `internal/matehost` (`Host.Live`) | One per headless Mate, a background process of its own outside Herdr (CON-225): its own session (`platform.StartNewSession`), no terminal, no tab or pane, stdout and stderr in `host.log`. Each turn is one `claude -p`. `mate.meta` records its `pid` and `socket`; whether it is alive is what `host.sock` answers (`spawn.HostLiveness`; a host that does not answer but still holds its host lock is alive and wedged). Runs until the `stop` op, SIGTERM or SIGHUP; a stop the op does not end sends SIGTERM, then SIGKILL, to the recorded pid, only while some process holds the host lock and no host answers under another pid. The escalation runs to its end even when the stop was cut short. The engine watches it (CON-226, `internal/core/hostwatch.go`): a host found dead in two looks 5 s apart, under the same `pid`, is started again on its session through `recovery.RestartHost`, at most 3 times in 10 minutes per Mate; the next death is left to the captain, with a notification and a notice. A stop drops `pid` from `mate.meta`, so a stopped Mate is not watched. Stopping the core sends the host nothing; recovery at the next engine start also brings back a host that died meanwhile. Run by hand in a terminal it runs the REPL as a child process, `mate mate-agent repl <project> --in-pane`. A host an older binary started in its Herdr pane keeps that pane, and Herdr answers for it, until its next restart. Each start also writes the `tui` script into the Mate's directory and opens, or finds, the Mate's shell pane in the workspace's Herdr session: a Herdr workspace and tab `mate-<project>-shell`, cwd the Mate's directory, no `MATE_*` variable (CON-227, `internal/spawn/mate_shell.go`); a stop leaves it open, and a restart of mate's own (recovery, the watch) opens it only in a session already running. Neither failing fails the start |
 | Mate TUI | the captain: `./tui` in the Mate's directory (its shell pane), or `mate mate-agent tui <project>` in any terminal | `cmdMateTUI`, `cmd/mate/mate_tui.go`; `matehost.RunTUI`, `internal/matehost/tui.go` | A headless Mate's session in the harness's own TUI, for a while (CON-227): `claude` with the Mate's launch (`host.launch.json`) and `--resume <mate.meta's session_id>`, in the foreground of that terminal. It takes `.mate/tui.lock` (one per workspace), waits for the turn in flight and holds the Mate's turn lock until the TUI ends, however it ends; then, when the Mate's hooks recorded another session meanwhile, it writes it into `host.launch.json` and moves the host to it (`set-session`). The host stays alive and runs no turn meanwhile (`matehost.Options.Paused`), and the outbox tries none of the Mate's lines; every UI only looks (section 2). A `mate mate-agent tui` killed outright leaves the flag up while the Claude its record names (`harness_pid`) still runs (`store.TUIRunning`, Orphaned). Needs no core |
 | Mate REPL | the console's stage; the captain, in any terminal | `mate mate-agent repl <project>`, `matehost.RunREPL` | A client of `host.sock` (CON-223): `subscribe` for events, `history` on each connection, one op per action; connects again on its own when the host restarts. Any number per Mate; they share the chat and the draft |
@@ -423,7 +423,7 @@ How processes exchange state:
   | **Bypass**: a Crew's `echo "…" >> $MATE_STATUS` | a crew's `.status` | no; the core's file watch, while the crew is open (CON-266) |
   | **Bypass**: a Crew writing its own files with its harness's tools | `report.md`, `handback.md` in its crew directory | no |
   | **Bypass**: the Mate editing `PROJECT.md`; the captain's `.env`, `WORKSPACE.md`, `CREW.md`, `console.yaml`, `crew-dispatch.json`, or `workspace.yaml` by hand | | no; the core's file watch for `PROJECT.md` and `workspace.yaml` (CON-266) |
-  | **Bypass**: the harnesses' transcripts (Claude, Codex, pi), outside `.mate/` | what the timeline ingest reads | no; the core's file watch, once the ingest located it, for an open Crew and a running Mate (CON-266) |
+  | **Bypass**: the harnesses' transcripts (Claude, Codex, agy), outside `.mate/` | what the timeline ingest reads | no; the core's file watch, once the ingest located it, for an open Crew and a running Mate (CON-266) |
   | **Bypass**: Herdr's panes, the repositories and pull requests, outside `.mate/` | | no: the observer and the PR watcher ask them |
 
 Names (2026-11-05, CON-216): **mate core** is the process that runs the
@@ -636,6 +636,25 @@ harnesses; in `cmd/` and `internal/`, only `cmd/mate` imports `catalog`. The con
 `internal/harness/catalog/contract_test.go` then runs over it, and the
 harness ratchet keeps its name out of every other package. Live tests use
 `internal/harness/harnesstest`. Design: `docs/plans/harness-registry-2026-09-30.md`.
+
+**Removing a harness.** Delete its package and its line in `catalog.Default`,
+and add its name to `retired` in `internal/harness/retired.go`, the one list of
+harnesses mate used to have (pi and grok, since 2026-12-31). Workspaces keep
+such names in files nobody rewrites. A refusal of one wraps
+`harness.ErrRetired`, says that the harness was removed and names the ones
+there are; `Registry.Parse` still returns the name. So:
+
+- `crew-dispatch.json` still loads. `internal/dispatch` passes over each entry
+  on a retired harness, in `use`, `rotate`, `default` and the review lines, and
+  `mate crew dispatch`, `mate crew spawn` and `mate review` say in one line
+  which entries can be deleted. A rule left with no profile stays in the table,
+  and a task of its kind takes the default. A name that was never a harness is
+  still `dispatch.ErrInvalid`.
+- A spawn, a Mate start and a relaunch on it are refused, also when only
+  `workspace.yaml` names it.
+- An old Crew or Mate whose meta names it is listed, drawn, stopped and
+  counted. Its turns and prices stay in `mate.db`; its transcript has no reader
+  any more, which the ingest records as `unknown_harness` and goes on.
 
 **A harness that runs Crews without a terminal.** Implement
 `harness.DirectAgent` and its `DirectConn` (`internal/harness/direct.go`) in

@@ -25,7 +25,7 @@ func citySnapshot() query.Snapshot {
 		{Crew: fixtureCrew, Verb: "blocked", Text: "old", Resolve: "resolve: old", AssignKey: "crews/k3.status@40", Handed: true},
 	}})
 	snap.Workspace = query.KnownField(query.WorkspaceValue{MateHarness: "codex"})
-	snap.Harnesses = []query.Harness{{Kind: "claude", Mate: true}, {Kind: "codex", Mate: true}, {Kind: "pi"}}
+	snap.Harnesses = []query.Harness{{Kind: "claude", Mate: true}, {Kind: "codex", Mate: true}, {Kind: "agy"}}
 	return snap
 }
 

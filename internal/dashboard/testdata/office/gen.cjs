@@ -45,9 +45,9 @@ const docsTasks = [
     turns: 19, tokens: tokens(18800, 40800, 0, 5100), context_tokens_last: 74000, context_pct: 29 }),
   task({ crew: "i18n", text: "Locale scaffolding", state: "walking_to_ceo", since: at(1 * m), target: "mate", detail: "question", harness: "codex",
     turns: 9, tokens: tokens(6300, 13700, 0, 1800), context_tokens_last: 36000, context_pct: 14 }),
-  task({ crew: "seo", text: "Meta tags and sitemap", state: "idle", since: at(5 * m), harness: "pi",
+  task({ crew: "seo", text: "Meta tags and sitemap", state: "idle", since: at(5 * m), harness: "codex",
     turns: 6, tokens: tokens(1000, 6500, 600, 300), context_tokens_last: 8000, context_pct: 4 }),
-  task({ crew: "search", text: "Site search index", state: "arriving", since: at(20 * 1000), harness: "pi",
+  task({ crew: "search", text: "Site search index", state: "arriving", since: at(20 * 1000), harness: "codex",
     turns: 0, tokens: tokens(0, 0, 0, 0), context_tokens_last: 0, context_pct: null })
 ];
 

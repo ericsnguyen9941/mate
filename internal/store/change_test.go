@@ -84,7 +84,7 @@ func TestStoreWritesTellTheNotifier(t *testing.T) {
 	if err := w.SetMode("shop", true); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.WriteMeta(w.CrewMeta("shop", "fix-cart"), map[string]string{"harness": "pi"}); err != nil {
+	if err := store.WriteMeta(w.CrewMeta("shop", "fix-cart"), map[string]string{"harness": "agy"}); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()

@@ -130,9 +130,9 @@ func loadCorpus(root string) ([]Screen, error) {
 	}
 
 	// 2. Each harness's startup captures: ClassifyStartup. 3. Each
-	// harness's screens/ captures: ClassifyStartup, as the brief asks for
-	// the pi fixtures, except a harness whose captures are all composer
-	// screens with no startup dialog of its own (see screenAxis).
+	// harness's screens/ captures: ClassifyStartup, except a harness whose
+	// captures are all composer screens with no startup dialog of its own
+	// (see screenAxis).
 	for _, k := range kinds {
 		for _, sub := range []string{"startup", "screens"} {
 			dir := "internal/harness/" + string(k) + "/testdata/" + sub
@@ -189,9 +189,9 @@ func loadCorpus(root string) ([]Screen, error) {
 }
 
 // screenAxis is the axis a harness's screens/ captures are scored on. They
-// are scored by ClassifyStartup (the brief's rule for the pi fixtures)
-// when the harness draws a startup dialog at all; a harness that draws none
-// has only composer captures there, which ClassifyComposer labels.
+// are scored by ClassifyStartup when the harness draws a startup dialog at
+// all; a harness that draws none has only composer captures there, which
+// ClassifyComposer labels.
 func screenAxis(sp harness.ScreenProfile) Axis {
 	for _, d := range []harness.StartupScreen{harness.StartupScreenTrustDialog, harness.StartupScreenUpdateDialog,
 		harness.StartupScreenHooksReview, harness.StartupScreenBypassDialog} {

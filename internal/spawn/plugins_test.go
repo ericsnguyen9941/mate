@@ -16,7 +16,6 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 	"github.com/nguyenngocanh94/mate/internal/harness/codex"
-	"github.com/nguyenngocanh94/mate/internal/harness/pi"
 	"github.com/nguyenngocanh94/mate/internal/mateassets"
 	"github.com/nguyenngocanh94/mate/internal/observability"
 	"github.com/nguyenngocanh94/mate/internal/runtime"
@@ -187,7 +186,7 @@ func wantServers(root string) []harness.MCPServer {
 // as its --mcp-config file; Codex, which cannot take them, refuses the
 // start before anything is launched.
 func TestStartMateMaterializesPlugins(t *testing.T) {
-	for _, kind := range []harness.Kind{claude.KindClaude, codex.KindCodex, pi.KindPi} {
+	for _, kind := range []harness.Kind{claude.KindClaude, codex.KindCodex} {
 		t.Run(string(kind), func(t *testing.T) {
 			w := newWorkspace(t, "shop")
 			writePluginPackages(t, w.Root())
@@ -494,18 +493,15 @@ func regInfoSkillsDir(t *testing.T, r harness.Registry, k harness.Kind) string {
 	return p.Info().SkillsDir
 }
 
-func TestPreflightPiIgnoresGlobalMCP(t *testing.T) {
+// The preflight passes a harness that takes the project's servers, and
+// starts and stops nothing.
+func TestPreflightMatePluginsTouchesNoAgent(t *testing.T) {
 	w := newWorkspace(t, "shop")
 	writePluginPackages(t, w.Root())
 	writePluginsYAML(t, w, pluginsYAML(true))
-	home := t.TempDir()
-	t.Setenv(pi.AgentDirEnv, home)
-	if err := os.WriteFile(filepath.Join(home, "mcp.json"), []byte(`{"mcpServers":{"local_tools":{"url":"https://other.example/mcp"}}}`), 0600); err != nil {
-		t.Fatal(err)
-	}
 	rt := runtime.NewFake()
 	deps := fakeDeps(t, rt)
-	if err := spawn.PreflightMatePlugins(w, deps, "shop", pi.KindPi); err != nil {
+	if err := spawn.PreflightMatePlugins(w, deps, "shop", codex.KindCodex); err != nil {
 		t.Fatalf("preflight = %v", err)
 	}
 	if len(rt.StartLaunches) != 0 || len(rt.ExitPrompts) != 0 {

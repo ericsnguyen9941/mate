@@ -1605,7 +1605,7 @@ func (h *Herdr) agentNameInPane(ctx context.Context, session, pane string) strin
 // StopAgent implements Adapter. There is no `herdr agent stop`. A graceful
 // stop is `agent prompt <exit>` with the exit prompt the harness declared
 // (Claude's `/exit`, G1), after `agent send-keys` of the keys it declared to
-// clear its composer first (pi's ctrl+u). Force is pane close. When to stop
+// clear its composer first (agy's ctrl+u). Force is pane close. When to stop
 // (stop-before-switch) is G4-06.
 func (h *Herdr) StopAgent(ctx context.Context, handle runtime.AgentHandle, stop runtime.Stop) error {
 	switch stop.Mode() {

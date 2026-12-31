@@ -202,7 +202,7 @@ func (c *consoleColumns) close() {
 // the Mate's host (CON-224): it has no TUI to attach to, and its host
 // leaves Herdr (CON-216), so neither its pane nor the Herdr session is
 // asked. Its news and work requests (open_news and open_work, which
-// internal/core runs) reach that REPL through the host. A Mate with a TUI - Codex, pi,
+// internal/core runs) reach that REPL through the host. A Mate with a TUI -
 // `mate.mode: pane` - and a crew are attached as before.
 func consoleStage(ws *store.Workspace, deps spawn.Deps, c *consoleColumns) console.StageFunc {
 	if c == nil {

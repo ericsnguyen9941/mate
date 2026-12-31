@@ -120,6 +120,9 @@ func (c cli) cmdCrewSpawn(args []string, stdin io.Reader, stdout, stderr io.Writ
 	if note != "" {
 		fmt.Fprintf(stderr, "note: %s\n", note)
 	}
+	if err := notePassedOver(stderr, w); err != nil {
+		return err
+	}
 	slot, rotationNote, err := applyRotation(w, req.Project, req.Harness, skip)
 	if err != nil {
 		return err

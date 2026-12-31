@@ -1668,7 +1668,7 @@ func TestHerdrGracefulStopClearsTheComposerFirst(t *testing.T) {
 		t.Fatalf("unexpected argv %#v", spec.Args)
 		return process.Result{}, nil
 	})
-	h := runtime.AgentHandle{Session: session, Name: "crew-g4-01", Kind: "pi", Tab: tab}
+	h := runtime.AgentHandle{Session: session, Name: "crew-g4-01", Kind: "agy", Tab: tab}
 	if err := rt.StopAgent(context.Background(), h, runtime.StopGraceful(clearThenExit{keys: []string{"ctrl+u"}, line: "/quit"})); err != nil {
 		t.Fatal(err)
 	}

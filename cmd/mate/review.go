@@ -113,6 +113,9 @@ func cmdReview(args []string, stdout, stderr io.Writer) error {
 	if note != "" {
 		fmt.Fprintf(stderr, "note: %s\n", note)
 	}
+	if err := notePassedOver(stderr, w); err != nil {
+		return err
+	}
 	path, err := reviewRecordPath(w, project, *id)
 	if err != nil {
 		return err

@@ -109,7 +109,7 @@ func TestHerdrReadAgentDoesNotRetryOtherFailures(t *testing.T) {
 
 // A harness whose screens were measured through the visible screen is read
 // through it, once: the recent-unwrapped fallback belongs to that source
-// alone (plan 2026-09-30 section 3.2, the captain's decision on pi).
+// alone (plan 2026-09-30 section 3.2).
 func TestHerdrReadAgentReadsTheVisibleScreenWhenThatIsTheSource(t *testing.T) {
 	t.Parallel()
 	var calls [][]string

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"unicode"
 
+	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/harness/catalog"
 )
 
@@ -45,9 +46,10 @@ import (
 const harnessRatchetCeiling = 0
 
 // ratchetHarnessNames is every spelling of a harness name a literal can
-// carry: the kinds of catalog.Default(), and the names each profile
-// declares in Info() (config directory, instruction file, env keys). A new
-// harness enters the ratchet by being registered.
+// carry: the kinds of catalog.Default(), the names each profile declares in
+// Info() (config directory, instruction file, env keys), and the retired
+// kinds, whose one list is package harness's. A new harness enters the
+// ratchet by being registered.
 var ratchetHarnessNames = func() []string {
 	var names []string
 	reg := catalog.Default()
@@ -62,6 +64,9 @@ var ratchetHarnessNames = func() []string {
 				names = append(names, n)
 			}
 		}
+	}
+	for _, k := range harness.RetiredKinds() {
+		names = append(names, string(k))
 	}
 	return names
 }()

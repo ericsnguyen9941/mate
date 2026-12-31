@@ -84,6 +84,8 @@ func (c claudeWithout) Capabilities() harness.Capabilities {
 		caps.Hooks = harness.Cap[harness.HookInstaller]{Status: harness.CapUnsupported, Reason: claudeUnmeasured}
 	case "TurnEnd":
 		caps.TurnEnd = harness.Cap[harness.TurnEndEvidence]{Status: harness.CapUnknown, Reason: claudeUnmeasured}
+	case "Direct":
+		caps.Direct = harness.Cap[harness.DirectAgent]{Status: harness.CapUnknown, Reason: claudeUnmeasured}
 	default:
 		panic("claudeWithout: no capability " + c.capability)
 	}

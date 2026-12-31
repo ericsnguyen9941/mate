@@ -201,7 +201,7 @@ func TestTheHarnessPickerPutsTheWorkspaceDefaultFirst(t *testing.T) {
 		{"claude", query.HarnessKind("claude"), "harness-picker-claude-default-40x36", []query.HarnessKind{query.HarnessKind("claude"), query.HarnessKind("codex")}},
 		{"codex", query.HarnessKind("codex"), "harness-picker-codex-default-40x36", []query.HarnessKind{query.HarnessKind("codex"), query.HarnessKind("claude")}},
 		{"none", "", "", []query.HarnessKind{query.HarnessKind("claude"), query.HarnessKind("codex")}},
-		{"crew-only", query.HarnessKind("pi"), "", []query.HarnessKind{query.HarnessKind("claude"), query.HarnessKind("codex")}},
+		{"crew-only", query.HarnessKind("agy"), "", []query.HarnessKind{query.HarnessKind("claude"), query.HarnessKind("codex")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tree := actMateTree(absentMate("this Project has no Mate"), actMateCaps(true, false, false))
