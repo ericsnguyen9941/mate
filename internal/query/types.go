@@ -108,8 +108,6 @@ type RuntimeStatus struct {
 	// sentences of whoever had one with "; "; none is invented by a UI, and
 	// the console adds what it knows of the core.
 	Notice string
-	// At is zero: nobody records a time beside its sentence.
-	At time.Time
 }
 
 // WorkspaceValue is where the open workspace lives. Name is the root
