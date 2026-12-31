@@ -110,6 +110,7 @@ func New(ctx context.Context, o Options) (*Server, error) {
 	})
 	s.mux.HandleFunc("GET /ws", s.serveSocket)
 	s.mux.HandleFunc("GET /api/assets/{token}/{name}", s.serveAsset)
+	s.mux.Handle("/api/mate/crew", s.crewHandler())
 	s.mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		s.Log(r.Method + " " + r.URL.Path)
 		http.NotFound(w, r)

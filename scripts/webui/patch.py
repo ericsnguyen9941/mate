@@ -92,6 +92,13 @@ edit(SRC + "components/chat/ChatHeader.tsx",
       "          ) : isServerThread && MATE_THREAD_MENU ? (\n            <SharedTooltipTrigger"),
      ("    if (renamingTitle !== null) return;\n    if (!isServerThread && onOpenProjectSettings",
       "    if (!MATE_THREAD_MENU || renamingTitle !== null) return;\n    if (!isServerThread && onOpenProjectSettings"))
+# A Crew's merge, restart and close, which T3 Code has no controls for.
+shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), "MateCrewActions.tsx"), SRC + "components/chat/MateCrewActions.tsx")
+edit(SRC + "components/chat/ChatHeader.tsx",
+     ("import { GuestShareIndicator } from \"./GuestShareControls\";\n",
+      "import { GuestShareIndicator } from \"./GuestShareControls\";\nimport { MateCrewActions } from \"./MateCrewActions\";\n"),
+     ("      {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}\n",
+      "      {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}\n      {isServerThread ? <MateCrewActions threadRef={activeThreadRef} /> : null}\n"))
 with open(SRC + "components/chat/ChatHeader.tsx", "a") as f:
     f.write("\n// mate has nothing to do to a thread from its menu.\nconst MATE_THREAD_MENU: boolean = false;\n")
 
