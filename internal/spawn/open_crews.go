@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nguyenngocanh94/mate/internal/box"
 	"github.com/nguyenngocanh94/mate/internal/crewstate"
 	"github.com/nguyenngocanh94/mate/internal/query"
 	"github.com/nguyenngocanh94/mate/internal/store"
@@ -31,13 +32,14 @@ func OpenCrews(w *store.Workspace) []OpenCrew {
 		}
 		for _, id := range ids {
 			path := w.CrewMeta(ref.Name, id)
+			looked := time.Now()
 			at, statErr := metaStampOf(path)
 			if said, ok := closedMetas.Load(path); ok && statErr == nil && said == at {
 				continue
 			}
 			meta, err := w.ReadCrewMeta(ref.Name, id)
 			if err == nil && crewstate.State(meta[MetaState]).Closed() {
-				if statErr == nil && at.settled() {
+				if statErr == nil && box.Settled(time.Unix(0, at.mtime), looked) {
 					closedMetas.Store(path, at)
 				}
 				continue
@@ -61,7 +63,3 @@ func metaStampOf(path string) (metaStamp, error) {
 	}
 	return metaStamp{size: fi.Size(), mtime: fi.ModTime().UnixNano()}, nil
 }
-
-// settled is that the next write gets another mtime, however coarse the file
-// system's clock is.
-func (s metaStamp) settled() bool { return time.Since(time.Unix(0, s.mtime)) > 2*time.Second }
