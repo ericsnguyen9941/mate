@@ -1,4 +1,5 @@
-// mate's own: adding a Project (docs/plans/app-design.md, 4.3). The page asks
+// mate's own: adding a Project (docs/plans/app-design.md, 4.3), and how the
+// page asks for that and the steps before it (MateOnboard.tsx). It asks
 // mate's server (internal/webapp/setup.go) for a step and looks at how it
 // goes, so a step outlives the page that asked for it.
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -28,9 +29,30 @@ type Adding = {
   readonly error?: string;
 };
 
+/** A program mate needs on this machine, as it was last found. */
+export type Tool = {
+  readonly id: string;
+  readonly name: string;
+  readonly why: string;
+  readonly required: boolean;
+  readonly state: "ready" | "signedout" | "missing" | "unsure";
+  readonly says: string;
+  readonly account?: string;
+  readonly help?: string;
+  readonly install?: boolean;
+};
+
 export type Setup = {
   readonly can: boolean;
-  readonly workspace: { readonly path: string };
+  readonly workspace: { readonly path: string; readonly ready: boolean };
+  /** Null before the first check. */
+  readonly tools: readonly Tool[] | null;
+  readonly signingIn?: {
+    readonly tool: string;
+    readonly hint?: string;
+    readonly done: boolean;
+    readonly error?: string;
+  };
   readonly adding?: Adding;
 };
 
@@ -75,9 +97,15 @@ function projectName(from: string) {
 type AppBridge = { readonly postMessage: (message: object) => Promise<string | null> };
 
 /** What the Mac app does for its page; a plain browser has none. */
-export function appBridge() {
+function appBridge() {
   const { webkit } = window as { webkit?: { messageHandlers?: { mate?: AppBridge } } };
   return webkit?.messageHandlers?.mate ?? null;
+}
+
+/** Has the Mac app ask for a folder; null in a plain browser, which cannot. */
+export function folderPicker(title: string, onPick: (path: string) => void) {
+  const app = appBridge();
+  return app && (() => void app.postMessage({ ask: "folder", title }).then((path) => path && onPick(path)));
 }
 
 /** A folder's path, typed or, in the Mac app, picked. */
@@ -92,11 +120,7 @@ export function FolderField({
   readonly onChange: (path: string) => void;
   readonly placeholder: string;
 }) {
-  const app = appBridge();
-  const pick = async () => {
-    const path = await app?.postMessage({ ask: "folder", title: label });
-    if (path) onChange(path);
-  };
+  const pick = folderPicker(label, onChange);
   return (
     <div className="flex items-center gap-2">
       <Input
@@ -108,8 +132,8 @@ export function FolderField({
         autoCorrect="off"
         onChange={(event) => onChange(event.target.value)}
       />
-      {app ? (
-        <Button type="button" variant="outline" onClick={() => void pick()}>
+      {pick ? (
+        <Button type="button" variant="outline" onClick={pick}>
           <FolderIcon />
           Chọn…
         </Button>

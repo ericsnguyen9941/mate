@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -114,7 +115,7 @@ func TestAProjectIsAddedFromThePage(t *testing.T) {
 	var mu sync.Mutex
 	var did []coreapi.Action
 	s, err := New(t.Context(), Options{Root: root, Log: func(string) {}, UI: fstest.MapFS{},
-		Snapshot: oneProject(), Setup: onboard.New(t.Context(), onboard.Options{}),
+		Snapshot: oneProject(), Setup: onboard.New(t.Context(), onboard.Options{Env: func(context.Context) []string { return os.Environ() }}),
 		Act: func(_ context.Context, r coreapi.ActionRequest) (string, error) {
 			mu.Lock()
 			defer mu.Unlock()

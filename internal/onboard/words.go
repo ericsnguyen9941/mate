@@ -6,8 +6,11 @@ import (
 	"io/fs"
 	"strings"
 	"syscall"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
+	"github.com/nguyenngocanh94/mate/internal/github"
 	"github.com/nguyenngocanh94/mate/internal/reposource"
 )
 
@@ -23,6 +26,12 @@ func plain(err error) error {
 	return errors.New(said)
 }
 
+// lower is text as it goes on inside a sentence.
+func lower(text string) string {
+	r, n := utf8.DecodeRuneInString(text)
+	return string(unicode.ToLower(r)) + text[n:]
+}
+
 // words are the failures a person can do something about, the first that
 // fits an error being the one said: by what it is, or by what a program or
 // the core said, in lower case.
@@ -31,6 +40,11 @@ var words = []struct {
 	says, text string
 }{
 	{is: context.Canceled, text: "đã dừng"},
+	{is: context.DeadlineExceeded, text: "chờ lâu quá nên đã dừng, thử lại"},
+	{is: github.ErrNotInstalled, text: "GitHub CLI (gh) chưa cài trên máy này"},
+	{is: github.ErrTooOld, text: "GitHub CLI (gh) trên máy này cũ quá, cập nhật nó rồi thử lại"},
+	{is: github.ErrOffline, text: "không nối được GitHub, kiểm tra mạng rồi thử lại"},
+	{is: github.ErrNotSignedIn, text: "chưa đăng nhập được GitHub, bấm “Đăng nhập” để thử lại"},
 	{is: reposource.ErrHoldsCopy, text: "thư mục này chứa cả thư mục làm việc của mate, chọn đúng thư mục chứa mã nguồn"},
 	{is: reposource.ErrWorktree, text: "thư mục này là một worktree hoặc submodule của git, lịch sử nằm ở nơi khác. Chọn thư mục gốc của repo"},
 	{is: reposource.ErrTaken, text: "trong thư mục làm việc đã có thư mục mang tên này, chọn tên dự án khác"},

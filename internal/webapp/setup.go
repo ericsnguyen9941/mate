@@ -12,8 +12,9 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/query"
 )
 
-// What the page does before there is a talk: add a Project, and turn a Mate
-// on (docs/plans/app-design.md, 4.3). These are mate's own calls, like the
+// What the page does before there is a talk: see that the machine has what
+// mate needs, make the workspace, add a Project, and turn a Mate on
+// (docs/plans/app-design.md, 4.3). These are mate's own calls, like the
 // Crew's (crew.go), and guarded like them: a POST is refused when another
 // site asks for it, and on a page that only looks.
 
@@ -38,7 +39,7 @@ func (s *Server) serveSetup(w http.ResponseWriter, _ *http.Request) {
 // runs what internal/onboard has for it.
 func (s *Server) doSetup(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Do string
+		Do, Tool string
 		onboard.AddRequest
 	}
 	if !s.may(w, r, &in) {
@@ -46,6 +47,16 @@ func (s *Server) doSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	var err error
 	switch in.Do {
+	case "check":
+		s.Setup.Check()
+	case "signin":
+		err = s.Setup.SignIn(in.Tool)
+	case "stop-signin":
+		s.Setup.StopSignIn()
+	case "install":
+		err = s.Setup.Install()
+	case "workspace":
+		err = s.Setup.MakeWorkspace(in.Path)
 	case "add":
 		err = s.Setup.Add(in.AddRequest)
 	case "cancel":

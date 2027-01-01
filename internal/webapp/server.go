@@ -45,8 +45,8 @@ var configJSON []byte
 
 // Options are what a Server is made of.
 type Options struct {
-	// Root is the workspace directory; MateDir and CrewDir name a Mate's
-	// and a Crew's own.
+	// Root is the workspace directory, "" while Setup is still to make one;
+	// MateDir and CrewDir name a Mate's and a Crew's own.
 	Root    string
 	MateDir func(project string) string
 	CrewDir func(project, crew string) string
@@ -60,7 +60,8 @@ type Options struct {
 	LandsByPR func(project, crew string) bool
 	// OpenedAt is when a Crew was opened, zero if that is not known.
 	OpenedAt func(project, crew string) time.Time
-	// Setup is what adds a Project; nil and the page cannot.
+	// Setup is what makes a workspace and adds a Project; nil and the page
+	// cannot.
 	Setup *onboard.Service
 	// UI is the page's built files.
 	UI fs.FS
@@ -102,7 +103,8 @@ func New(ctx context.Context, o Options) (*Server, error) {
 	if err := json.Unmarshal(configJSON, &s.config); err != nil {
 		return nil, err
 	}
-	s.config["cwd"], s.config["keybindingsConfigPath"] = o.Root, o.Root+"/keybindings.json"
+	// The page takes no blank one, and reads nothing by it.
+	s.config["cwd"], s.config["keybindingsConfigPath"] = cmp.Or(o.Root, "/"), o.Root+"/keybindings.json"
 	s.mux.HandleFunc("GET /.well-known/t3/environment", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, s.config["environment"])
 	})
@@ -120,7 +122,9 @@ func New(ctx context.Context, o Options) (*Server, error) {
 	s.mux.Handle("/api/mate/crew", s.crewHandler())
 	s.mux.Handle("/api/mate/mate", s.mateHandler())
 	if s.Setup != nil {
-		s.Setup.Use(o.Root, s.Act)
+		if o.Root != "" {
+			s.Setup.Use(o.Root, s.Act)
+		}
 		s.mux.Handle("/api/mate/setup", s.setupHandler())
 	}
 	s.mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
@@ -221,7 +225,7 @@ func (s *Server) answer(ctx context.Context, method string, k call) {
 	case "subscribeServerLifecycle":
 		env := s.config["environment"]
 		_ = k.chunk(ctx, obj{"version": 1, "sequence": 1, "type": "welcome",
-			"payload": obj{"environment": env, "cwd": s.Root, "projectName": "mate"}})
+			"payload": obj{"environment": env, "cwd": s.config["cwd"], "projectName": "mate"}})
 		_ = k.chunk(ctx, obj{"version": 1, "sequence": 2, "type": "ready",
 			"payload": obj{"environment": env, "at": stamp(time.Now())}})
 		<-ctx.Done()

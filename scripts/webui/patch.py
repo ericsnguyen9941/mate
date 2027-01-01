@@ -103,6 +103,7 @@ edit(SRC + "components/Sidebar.tsx",
       "          {showThreadList && MATE_LISTS ? (\n            <MateCrews openKey={routeRowThreadKey} onOpen={navigateToThread} />\n          ) : showThreadList ? (\n            <DndContext\n"))
 # The first page is a Mate, not a new thread.
 shutil.copy(os.path.join(own, "MateHome.tsx"), SRC + "components/MateHome.tsx")
+shutil.copy(os.path.join(own, "MateOnboard.tsx"), SRC + "components/MateOnboard.tsx")
 edit(SRC + "routes/_chat.index.tsx",
      ("import { NoProjectsHero } from \"../components/NoProjectsHero\";\n",
       "import { MateHome } from \"../components/MateHome\";\nimport { NoProjectsHero } from \"../components/NoProjectsHero\";\n"),

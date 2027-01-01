@@ -6,15 +6,18 @@ import WebKit
 
 let workspaceKey = "workspace"  // also an argument: mate.app/…/mate-app -workspace <dir>
 let mateKey = "mate"  // the page of the Mate shown last, where the app opens again
+let madeWorkspace = "mate app workspace "  // what the server writes before the folder it made
 let logFile = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/mate-app.log")
 
-final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandlerWithReply {
   private let web: WKWebView
   private let window: NSWindow
   private var watching: [NSKeyValueObservation] = []
   private var server: Process?
   private var serverStdin: Pipe?  // its end is how the server learns the app is gone
   private var page: URL?
+  private var place: String?  // where the person wants a workspace made
+  private var served = ""  // the folder the server was started on
   private var links: [WKWebView] = []  // pages the page opened, until their address is known
 
   override init() {
@@ -28,6 +31,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     super.init()
     web.navigationDelegate = self
     web.uiDelegate = self
+    web.configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "mate")
     web.allowsMagnification = true
     web.isInspectable = true
     window.title = "mate"
@@ -74,37 +78,53 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
 
   // MARK: the server
 
-  private func workspace() -> String? {
+  // Where there is no workspace yet, the page makes one, in the folder named
+  // here unless the person names another.
+  private func workspace() -> String {
+    if let place { return place }
     let home = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("workspace").path
-    for dir in [UserDefaults.standard.string(forKey: workspaceKey), home] {
-      if let dir, isWorkspace(dir) { return dir }
+    guard let saved = UserDefaults.standard.string(forKey: workspaceKey), saved != home else { return home }
+    if isWorkspace(saved) { return saved }
+    if isWorkspace(home) { return home }
+    // It had one, which is not there: on a disk that is not plugged in, say.
+    let alert = NSAlert()
+    alert.messageText = "Không thấy thư mục làm việc của mate"
+    alert.informativeText = "\(saved)\nCó thể ổ đĩa chứa nó chưa được cắm, hoặc thư mục đã được chuyển đi."
+    alert.addButton(withTitle: "Thử lại")
+    alert.addButton(withTitle: "Chọn thư mục khác…")
+    alert.addButton(withTitle: "Tạo mới")
+    switch alert.runModal() {
+    case .alertFirstButtonReturn: return workspace()
+    case .alertSecondButtonReturn:
+      _ = chooseWorkspace()
+      return workspace()
+    default:
+      place = home
+      return home
     }
-    return chooseWorkspace()
   }
 
   private func isWorkspace(_ dir: String) -> Bool {
-    var folder: ObjCBool = false
-    return FileManager.default.fileExists(atPath: dir + "/.mate", isDirectory: &folder) && folder.boolValue
+    FileManager.default.fileExists(atPath: dir + "/.mate/workspace.yaml")
   }
 
-  private func chooseWorkspace() -> String? {
+  private func chooseWorkspace() -> Bool {
     let panel = NSOpenPanel()
     panel.canChooseDirectories = true
     panel.canChooseFiles = false
-    panel.message = "Chọn thư mục làm việc của mate, thư mục có .mate bên trong."
+    panel.canCreateDirectories = true
+    panel.message = "Chọn thư mục làm việc của mate, hoặc một thư mục mới để mate tạo ở đó."
     panel.prompt = "Mở"
-    while panel.runModal() == .OK, let dir = panel.url?.path {
-      if isWorkspace(dir) {
-        UserDefaults.standard.set(dir, forKey: workspaceKey)
-        return dir
-      }
-      panel.message = "Thư mục đó không có .mate bên trong. Chọn thư mục khác."
-    }
-    return nil
+    guard panel.runModal() == .OK, let dir = panel.url?.path else { return false }
+    if isWorkspace(dir) { UserDefaults.standard.set(dir, forKey: workspaceKey) }
+    place = isWorkspace(dir) ? nil : dir
+    return true
   }
 
   private func serve() {
-    guard let dir = workspace(), let resources = Bundle.main.resourceURL else { return NSApp.terminate(nil) }
+    guard let resources = Bundle.main.resourceURL else { return NSApp.terminate(nil) }
+    let dir = workspace()
+    served = dir
     let server = Process()
     let input = Pipe()
     let output = Pipe()
@@ -112,7 +132,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     server.arguments = ["app", "--window", "--act", "--ui", resources.appendingPathComponent("ui").path, "--workspace", dir]
     // Started again, it takes the port it had: the page goes on where it was.
     if let port = page?.port { server.arguments! += ["--port", String(port)] }
-    server.currentDirectoryURL = URL(fileURLWithPath: dir)
+    server.currentDirectoryURL = isWorkspace(dir) ? URL(fileURLWithPath: dir) : FileManager.default.homeDirectoryForCurrentUser
     server.standardInput = input
     server.standardOutput = output
     FileManager.default.createFile(atPath: logFile.path, contents: nil)
@@ -122,11 +142,16 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
       let data = file.availableData
       if data.isEmpty { file.readabilityHandler = nil }
       said += String(decoding: data, as: UTF8.self)
-      guard let end = said.firstIndex(of: "\n") else { return }
-      let words = said[..<end].split(separator: " ")
-      said = ""
-      guard let url = words.first(where: { $0.hasPrefix("http://127.0.0.1:") }).flatMap({ URL(string: String($0)) }) else { return }
-      DispatchQueue.main.async { self?.open(url) }
+      while let end = said.firstIndex(of: "\n") {
+        let line = String(said[..<end])
+        said.removeSubrange(...end)
+        if line.hasPrefix(madeWorkspace) {
+          let dir = String(line.dropFirst(madeWorkspace.count))
+          DispatchQueue.main.async { self?.made(dir) }
+        } else if let url = line.split(separator: " ").first(where: { $0.hasPrefix("http://127.0.0.1:") }).flatMap({ URL(string: String($0)) }) {
+          DispatchQueue.main.async { self?.open(url) }
+        }
+      }
     }
     let started = Date()
     server.terminationHandler = { [weak self] ended in
@@ -148,6 +173,13 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     }
   }
 
+  // The page made the workspace: the app opens there from now on.
+  private func made(_ dir: String) {
+    UserDefaults.standard.set(dir, forKey: workspaceKey)
+    UserDefaults.standard.removeObject(forKey: mateKey)
+    place = nil
+  }
+
   private func stop() {
     server = nil
     try? serverStdin?.fileHandleForWriting.close()
@@ -157,7 +189,8 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
   private func open(_ url: URL) {
     if url == page { return }
     page = url
-    let last = UserDefaults.standard.string(forKey: mateKey) ?? "/"
+    // With no workspace there is no Mate to go back to.
+    let last = isWorkspace(served) ? UserDefaults.standard.string(forKey: mateKey) ?? "/" : "/"
     web.load(URLRequest(url: URL(string: last, relativeTo: url)?.absoluteURL ?? url))
   }
 
@@ -179,7 +212,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
   }
 
   @objc func changeWorkspace() {
-    guard chooseWorkspace() != nil else { return }
+    guard chooseWorkspace() else { return }
     stop()
     page = nil
     UserDefaults.standard.removeObject(forKey: mateKey)
@@ -261,6 +294,30 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
   }
   func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
     if (error as NSError).code != NSURLErrorCancelled { say("Không tải được file", error.localizedDescription) }
+  }
+
+  // MARK: what the page asks of the app
+
+  // A folder's path, which a page cannot pick: {ask: "folder", title: …}
+  // answers the path, or null. Only the app's own page may ask, and not a
+  // frame or a window it opened.
+  func userContentController(
+    _ controller: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void
+  ) {
+    let from = message.frameInfo.securityOrigin
+    guard message.webView === web, message.frameInfo.isMainFrame,
+      from.protocol == page?.scheme, from.host == page?.host, from.port == page?.port,
+      let ask = message.body as? [String: Any], ask["ask"] as? String == "folder"
+    else { return replyHandler(nil, "mate.app does not do that") }
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = true
+    panel.canChooseFiles = false
+    panel.canCreateDirectories = true
+    panel.message = ask["title"] as? String ?? ""
+    panel.prompt = "Chọn"
+    panel.beginSheetModal(for: window) { answer in
+      replyHandler(answer == .OK ? panel.url?.path ?? NSNull() : NSNull(), nil)
+    }
   }
 
   // MARK: what a browser asks for the page

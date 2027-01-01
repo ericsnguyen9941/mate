@@ -90,7 +90,7 @@ func (s *Service) Add(req AddRequest) error {
 		home := ws.ProjectHome(req.Name)
 		job.Steps = append(job.Steps, Step{Text: "Chép mã nguồn vào thư mục làm việc"})
 		fetch = func(ctx context.Context) (string, error) {
-			return s.o.Git.Copy(ctx, src, home, folderName(src, req.Name))
+			return s.git().Copy(ctx, src, home, folderName(src, req.Name))
 		}
 	case FromNone:
 	default:

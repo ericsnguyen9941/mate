@@ -38,7 +38,7 @@ func newLab(t *testing.T) *lab {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l := &lab{Service: New(t.Context(), Options{}), root: filepath.Join(dir, "ws")}
+	l := &lab{Service: New(t.Context(), Options{Env: func(context.Context) []string { return os.Environ() }}), root: filepath.Join(dir, "ws")}
 	if _, err := store.Init(l.root, store.Defaults{MateHarness: "m", CrewHarness: "c"}); err != nil {
 		t.Fatal(err)
 	}

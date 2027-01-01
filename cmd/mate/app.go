@@ -7,20 +7,23 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
+	"github.com/nguyenngocanh94/mate/internal/coreapi"
 	"github.com/nguyenngocanh94/mate/internal/coreclient"
 	"github.com/nguyenngocanh94/mate/internal/crewhost"
 	"github.com/nguyenngocanh94/mate/internal/crewstate"
 	"github.com/nguyenngocanh94/mate/internal/onboard"
+	"github.com/nguyenngocanh94/mate/internal/query"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/webapp"
 )
@@ -32,7 +35,8 @@ const appUsage = "usage: mate app --ui <dir> [--workspace <dir>] [--port n] [--a
 // binds loopback only, since the page has no sign-in, and only looks unless
 // --act lets it send. --window is how mate.app runs it (scripts/macapp): it
 // starts the core when none runs, and ends when stdin does, as it does
-// however the app ends.
+// however the app ends. With no workspace there yet it serves the page that
+// makes one (internal/onboard), and says on stdout where that is.
 func cmdApp(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("app", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -47,46 +51,54 @@ func cmdApp(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if *ui == "" || fs.NArg() != 0 {
 		return newUsageError(appUsage)
 	}
-	w, err := resolveWorkspace(*workspace)
+	dir, err := findWorkspaceDir(*workspace)
+	if err != nil && *window { // where mate.app makes one
+		var home string
+		home, err = os.UserHomeDir()
+		dir = filepath.Join(home, "workspace")
+	}
 	if err != nil {
+		return err
+	}
+	w, err := store.Open(dir)
+	none := *window && (errors.Is(err, store.ErrNotWorkspace) || errors.Is(err, os.ErrNotExist))
+	if err != nil && !none {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if *window {
 		go func() { _, _ = io.Copy(io.Discard, stdin); stop() }()
-		if err := coreForWindow(ctx, w, stderr); err != nil {
+	}
+	p := &appPage{ctx: ctx, ui: os.DirFS(*ui), act: *act, window: *window, stderr: stderr}
+	defer p.close()
+	setup := onboard.Options{Harnesses: harnesses, Env: p.env, Tell: func(root string) {
+		if w, err := store.Open(root); err == nil {
+			notifyCore(store.Change{Socket: w.CoreSocket(), Kind: store.ChangeWorkspace})
+		}
+	}}
+	if none {
+		if setup.Place, err = filepath.Abs(dir); err != nil {
+			return err
+		}
+		setup.Open = func(_ context.Context, root string) error {
+			w, err := store.Open(root)
+			if err == nil {
+				err = p.serve(w)
+			}
+			if err == nil {
+				fmt.Fprintf(stdout, "mate app workspace %s\n", w.Root())
+			}
 			return err
 		}
 	}
-	core, err := coreclient.Dial(w.CoreSocket())
-	if err != nil {
-		return err
+	p.setup = onboard.New(ctx, setup)
+	defer p.setup.Wait()
+	if none {
+		err = p.serveNone()
+	} else {
+		err = p.serve(w)
 	}
-	defer core.Close()
-	opts := webapp.Options{Root: w.Root(), MateDir: w.MateDir, CrewDir: w.CrewDir, Snapshot: core.SnapshotNoBox,
-		UI: os.DirFS(*ui), Log: func(line string) { fmt.Fprintln(stderr, "not answered:", line) }}
-	opts.LandsByPR = func(project, crew string) bool {
-		meta, _ := w.ReadCrewMeta(project, crew)
-		return crewstate.LandsByPR(meta)
-	}
-	opts.OpenedAt = func(project, crew string) time.Time {
-		meta, _ := w.ReadCrewMeta(project, crew)
-		at, _ := time.Parse(time.RFC3339, meta["started_at"])
-		return at
-	}
-	if *act {
-		opts.Act = core.Act
-		opts.StopTurn = func(ctx context.Context, project, crew string) (bool, error) {
-			return crewhost.Dial(w.CrewDir(project, crew)).Interrupt(ctx)
-		}
-	}
-	setup := onboard.New(ctx, onboard.Options{Tell: func(root string) {
-		notifyCore(store.Change{Socket: w.CoreSocket(), Kind: store.ChangeWorkspace})
-	}})
-	defer setup.Wait()
-	opts.Setup = setup
-	s, err := webapp.New(ctx, opts)
 	if err != nil {
 		return err
 	}
@@ -99,12 +111,101 @@ func cmdApp(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(stdout, "mate app on http://%s (Ctrl+C to stop)\n", ln.Addr())
-	srv := &http.Server{Handler: s, ReadHeaderTimeout: 5 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
+	srv := &http.Server{Handler: p, ReadHeaderTimeout: 5 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
 	go func() { <-ctx.Done(); _ = srv.Close() }()
 	if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	return nil
+}
+
+// appPage serves one workspace's page, or the one that makes a workspace
+// until there is one.
+type appPage struct {
+	ctx         context.Context
+	ui          fs.FS
+	act, window bool
+	stderr      io.Writer
+	setup       *onboard.Service
+	now         atomic.Pointer[webapp.Server]
+	core        atomic.Pointer[coreclient.Client]
+}
+
+func (p *appPage) ServeHTTP(w http.ResponseWriter, r *http.Request) { p.now.Load().ServeHTTP(w, r) }
+
+func (p *appPage) close() {
+	if core := p.core.Load(); core != nil {
+		core.Close()
+	}
+}
+
+func (p *appPage) options() webapp.Options {
+	return webapp.Options{UI: p.ui, Setup: p.setup, Log: func(line string) { fmt.Fprintln(p.stderr, "not answered:", line) }}
+}
+
+// serve has the page show w, whose core it starts first under mate.app.
+func (p *appPage) serve(w *store.Workspace) error {
+	if p.window {
+		if err := coreForWindow(p.ctx, w, p.stderr); err != nil {
+			return err
+		}
+	}
+	core, err := coreclient.Dial(w.CoreSocket())
+	if err != nil {
+		return err
+	}
+	p.core.Store(core)
+	opts := p.options()
+	opts.Root, opts.MateDir, opts.CrewDir, opts.Snapshot = w.Root(), w.MateDir, w.CrewDir, core.SnapshotNoBox
+	opts.LandsByPR = func(project, crew string) bool {
+		meta, _ := w.ReadCrewMeta(project, crew)
+		return crewstate.LandsByPR(meta)
+	}
+	opts.OpenedAt = func(project, crew string) time.Time {
+		meta, _ := w.ReadCrewMeta(project, crew)
+		at, _ := time.Parse(time.RFC3339, meta["started_at"])
+		return at
+	}
+	if p.act {
+		opts.Act = core.Act
+		opts.StopTurn = func(ctx context.Context, project, crew string) (bool, error) {
+			return crewhost.Dial(w.CrewDir(project, crew)).Interrupt(ctx)
+		}
+	}
+	return p.show(opts)
+}
+
+// serveNone has the page show that there is no workspace yet.
+func (p *appPage) serveNone() error {
+	opts := p.options()
+	opts.Snapshot = func(context.Context) (query.Snapshot, error) { return query.Snapshot{}, nil }
+	if p.act {
+		opts.Act = func(context.Context, coreapi.ActionRequest) (string, error) {
+			return "", errors.New("there is no workspace yet")
+		}
+	}
+	return p.show(opts)
+}
+
+func (p *appPage) show(opts webapp.Options) error {
+	s, err := webapp.New(p.ctx, opts)
+	if err == nil {
+		p.now.Store(s)
+	}
+	return err
+}
+
+// env is what the captain's own tools run in: this process's environment
+// from a terminal, the login shell's under mate.app.
+func (p *appPage) env(ctx context.Context) []string {
+	if !p.window {
+		return os.Environ()
+	}
+	env, err := crewhost.LoginEnv(ctx, os.Environ())
+	if err != nil {
+		fmt.Fprintln(p.stderr, err)
+	}
+	return env
 }
 
 // coreForWindow starts w's core when none runs. An app opened from the Dock
@@ -124,12 +225,8 @@ func coreForWindow(ctx context.Context, w *store.Workspace, stderr io.Writer) er
 	if err != nil {
 		return err
 	}
-	for _, kv := range env {
-		if path, ok := strings.CutPrefix(kv, "PATH="); ok {
-			if installed := findIn(path, "mate"); installed != "" {
-				mate = installed
-			}
-		}
+	if installed := crewhost.Program(env, "mate"); installed != "" {
+		mate = installed
 	}
 	cmd := exec.CommandContext(ctx, mate, "core", "start", "--workspace", w.Root())
 	cmd.Env = env
@@ -137,15 +234,4 @@ func coreForWindow(ctx context.Context, w *store.Workspace, stderr io.Writer) er
 		return fmt.Errorf("%s core start: %w\n%s", mate, err, bytes.TrimSpace(out))
 	}
 	return nil
-}
-
-// findIn is the program name in the directories of path, or "".
-func findIn(path, name string) string {
-	for _, dir := range filepath.SplitList(path) {
-		file := filepath.Join(dir, name)
-		if fi, err := os.Stat(file); filepath.IsAbs(file) && err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
-			return file
-		}
-	}
-	return ""
 }
