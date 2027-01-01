@@ -9,7 +9,7 @@ import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
-import { FocusIcon, type LucideIcon } from "lucide-react";
+import { FocusIcon, ListChecksIcon, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { useLocalStorage } from "~/hooks/useLocalStorage";
@@ -18,6 +18,7 @@ import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { useUiStateStore } from "~/uiStateStore";
 
 import { MateAddProject } from "../MateAddProject";
+import { closeBoard, toggleBoard, useBoardShown } from "../MateBoard";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { SidebarGroup } from "../ui/sidebar";
@@ -50,6 +51,7 @@ function useOnlyProject() {
 
 export function MateProjects({ openKey, onOpen }: ListProps) {
   const { projects, only, keep } = useOnlyProject();
+  const board = useBoardShown(openKey);
   const threads = useVisibleThreadShells();
   const mates = new Map(threads.map((thread) => [`${thread.environmentId}:${thread.id}`, thread]));
   const mateOf = (project: EnvironmentProject) =>
@@ -73,6 +75,13 @@ export function MateProjects({ openKey, onOpen }: ListProps) {
               className="h-8 items-center"
               aside={
                 <>
+                  <Toggle
+                    icon={ListChecksIcon}
+                    label={`Bảng trực của ${project.title}`}
+                    pressed={board === scopedThreadKey(thread)}
+                    shown={open}
+                    onClick={() => toggleBoard(thread, openKey, onOpen)}
+                  />
                   {projects.length > 1 ? (
                     <Toggle
                       icon={FocusIcon}
@@ -198,7 +207,10 @@ function Row({
       <button
         type="button"
         aria-current={open ? "page" : undefined}
-        onClick={() => onOpen(thread)}
+        onClick={() => {
+          closeBoard(); // a row opens the talk, also the one a board is over
+          onOpen(thread);
+        }}
         {...prefetch}
         className={cn(
           "flex min-w-0 flex-1 cursor-pointer gap-2 px-2 text-left outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-1 focus-visible:after:ring-ring focus-visible:after:ring-inset",

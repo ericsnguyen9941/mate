@@ -127,6 +127,7 @@ func New(ctx context.Context, o Options) (*Server, error) {
 		}
 		s.mux.Handle("/api/mate/setup", s.setupHandler())
 	}
+	s.mux.Handle("/api/mate/work", s.workHandler())
 	s.mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		s.Log(r.Method + " " + r.URL.Path)
 		http.NotFound(w, r)

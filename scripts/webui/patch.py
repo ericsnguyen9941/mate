@@ -101,6 +101,26 @@ edit(SRC + "components/Sidebar.tsx",
      ("          {showEmptyState ? (\n", "          {showEmptyState && !MATE_LISTS ? (\n"),
      ("          {showThreadList ? (\n            <DndContext\n",
       "          {showThreadList && MATE_LISTS ? (\n            <MateCrews openKey={routeRowThreadKey} onOpen={navigateToThread} />\n          ) : showThreadList ? (\n            <DndContext\n"))
+# A Project's board takes the place of the chat, which stays mounted under it,
+# and "Trả lời" on it brings up the question it names.
+shutil.copy(os.path.join(own, "MateBoard.tsx"), SRC + "components/MateBoard.tsx")
+edit(SRC + "components/ChatView.tsx",
+     ('import { ChatHeader } from "./chat/ChatHeader";\n', 'import { ChatHeader } from "./chat/ChatHeader";\nimport { UnderBoard } from "./MateBoard";\n'),
+     ("export default function ChatView(props: ChatViewProps) {\n",
+      """export default function ChatView(props: ChatViewProps) {
+  return (
+    <UnderBoard environmentId={props.environmentId} threadId={props.threadId}>
+      <Chat {...props} />
+    </UnderBoard>
+  );
+}
+
+function Chat(props: ChatViewProps) {
+"""))
+edit(SRC + "components/chat/usePendingThreadRequests.ts",
+     ('import { toastManager } from "../ui/toast";\n', 'import { usePickedFirst } from "../MateBoard";\nimport { toastManager } from "../ui/toast";\n'),
+     ("  const pendingUserInputs =\n    pendingRequests.userInputs.length === 0\n      ? NO_PENDING_USER_INPUTS\n      : derivePendingUserInputs(pendingRequests.userInputs);\n",
+      "  const pendingUserInputs = usePickedFirst(\n    pendingRequests.userInputs.length === 0\n      ? NO_PENDING_USER_INPUTS\n      : derivePendingUserInputs(pendingRequests.userInputs),\n  );\n"))
 # The first page is a Mate, not a new thread.
 shutil.copy(os.path.join(own, "MateHome.tsx"), SRC + "components/MateHome.tsx")
 shutil.copy(os.path.join(own, "MateOnboard.tsx"), SRC + "components/MateOnboard.tsx")

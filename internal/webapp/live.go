@@ -35,6 +35,14 @@ func (l *live) changed() <-chan struct{} {
 	return l.news
 }
 
+// poke has what follows the Mates look again.
+func (l *live) poke() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	close(l.news)
+	l.news = make(chan struct{})
+}
+
 // mate is a Mate as it is now. The first ask starts listening to its host,
 // until ctx ends.
 func (l *live) mate(ctx context.Context, dir string) mateNow {
