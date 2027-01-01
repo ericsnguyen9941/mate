@@ -3,6 +3,7 @@ package platform_test
 import (
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nguyenngocanh94/mate/internal/platform"
@@ -31,5 +32,14 @@ func TestURLOpenerIsThisSystems(t *testing.T) {
 	wantName, wantArgs := platform.URLOpenerFor(runtime.GOOS)
 	if name != wantName || !slices.Equal(args, wantArgs) {
 		t.Fatalf("URLOpener() = %q %q, want %q %q", name, args, wantName, wantArgs)
+	}
+}
+
+func TestTreeCopierFor(t *testing.T) {
+	for goos, want := range map[string]string{"darwin": "/bin/cp -cpR", "linux": "cp -a"} {
+		name, args := platform.TreeCopierFor(goos)
+		if got := strings.Join(append([]string{name}, args...), " "); got != want {
+			t.Errorf("TreeCopierFor(%q) = %q, want %q", goos, got, want)
+		}
 	}
 }
