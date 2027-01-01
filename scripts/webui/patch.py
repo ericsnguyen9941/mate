@@ -118,6 +118,20 @@ edit(SRC + "components/chat/ChatHeader.tsx",
 with open(SRC + "components/chat/ChatHeader.tsx", "a") as f:
     f.write("\n// mate has nothing to do to a thread from its menu.\nconst MATE_THREAD_MENU: boolean = false;\n")
 
+# What gets a Project and its Mate going: the add-a-Project form, and a word
+# over the composer when the Mate is off.
+shutil.copy(os.path.join(own, "MateSetup.tsx"), SRC + "components/MateSetup.tsx")
+shutil.copy(os.path.join(own, "MateStart.tsx"), SRC + "components/chat/MateStart.tsx")
+edit(SRC + "components/ChatView.tsx",
+     ('import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";\n',
+      'import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";\nimport { MateStart } from "./chat/MateStart";\n'),
+     ("                    <ChildThreadApprovals\n",
+      "                    <MateStart threadRef={activeThreadRef} />\n                    <ChildThreadApprovals\n"))
+
+edit(SRC + "components/chat/MessagesTimeline.tsx",
+     ("<T>No messages yet</T>", "Chưa có tin nhắn"),
+     ("<T>Send a message to start the conversation.</T>", "Gửi một tin nhắn để bắt đầu."))
+
 # No terminal or details panel. The right panel is for a Crew's diff and the
 # files an agent names: its button opens the diff, and a Mate, which has no
 # checkout, gets one once a file is open there.

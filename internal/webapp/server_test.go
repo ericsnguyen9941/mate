@@ -226,7 +226,7 @@ func TestCrewIsAsOldAsItsOpening(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := list["threads"].([]any)[0].(obj)["createdAt"]; got != stamp(at) {
+	if got := list["threads"].([]any)[1].(obj)["createdAt"]; got != stamp(at) { // after its Mate
 		t.Fatalf("createdAt = %v, want %v", got, stamp(at))
 	}
 }

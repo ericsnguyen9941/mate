@@ -128,6 +128,7 @@ var layers = map[string]layer{
 	"internal/route":           service,
 	"internal/migrate":         service,
 	"internal/mateassets":      service,
+	"internal/onboard":         service,
 	"internal/hook":            service,
 	"internal/wake":            service,
 	"internal/recall":          service,

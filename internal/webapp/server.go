@@ -33,6 +33,7 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
 	"github.com/nguyenngocanh94/mate/internal/crewhost"
 	"github.com/nguyenngocanh94/mate/internal/matehost"
+	"github.com/nguyenngocanh94/mate/internal/onboard"
 	"github.com/nguyenngocanh94/mate/internal/query"
 )
 
@@ -59,6 +60,8 @@ type Options struct {
 	LandsByPR func(project, crew string) bool
 	// OpenedAt is when a Crew was opened, zero if that is not known.
 	OpenedAt func(project, crew string) time.Time
+	// Setup is what adds a Project; nil and the page cannot.
+	Setup *onboard.Service
 	// UI is the page's built files.
 	UI fs.FS
 	// Log is told of every method the page asked for that mate lacks.
@@ -115,6 +118,11 @@ func New(ctx context.Context, o Options) (*Server, error) {
 	s.mux.HandleFunc("GET /ws", s.serveSocket)
 	s.mux.HandleFunc("GET /api/assets/{token}/{name}", s.serveAsset)
 	s.mux.Handle("/api/mate/crew", s.crewHandler())
+	s.mux.Handle("/api/mate/mate", s.mateHandler())
+	if s.Setup != nil {
+		s.Setup.Use(o.Root, s.Act)
+		s.mux.Handle("/api/mate/setup", s.setupHandler())
+	}
 	s.mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		s.Log(r.Method + " " + r.URL.Path)
 		http.NotFound(w, r)
@@ -406,6 +414,9 @@ func (s *Server) dispatch(ctx context.Context, k call) {
 	}
 	err := s.once(in.CommandID, func() error { return s.command(context.WithoutCancel(ctx), in) })
 	if err != nil {
+		if strings.Contains(err.Error(), mateIsOff) {
+			err = errors.New("Mate đang tắt nên chưa nhận được lời nhắn. Bấm “Bật Mate” ngay trên ô nhắn rồi gửi lại.")
+		}
 		_ = k.fail(ctx, obj{"_tag": "OrchestrationV2DispatchCommandError", "commandId": in.CommandID,
 			"commandType": in.Type, "message": err.Error()})
 		return
@@ -647,10 +658,7 @@ func (s *Server) shell(ctx context.Context) (obj, error) {
 		oldest := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 		projects = append(projects, obj{"id": p.ProjectID, "title": p.Name, "workspaceRoot": s.MateDir(p.ProjectID),
 			"defaultModelSelection": nil, "scripts": []any{}, "createdAt": stamp(oldest), "updatedAt": stamp(oldest)})
-		if p.Mate.Designated.IsKnown() {
-			b := s.mate(p)
-			threads = append(threads, b.shell(p.ProjectID, "Mate", oldest, s.mateStatus(p.ProjectID), true, "", ""))
-		}
+		threads = append(threads, s.mate(p).shell(p.ProjectID, "Mate", oldest, s.mateStatus(p.ProjectID), true, "", ""))
 		for _, c := range p.Crews {
 			b := s.crew(p.ProjectID, c)
 			threads = append(threads, b.shell(p.ProjectID, crewTitle(c), s.openedAt(c), crewStatus(c.Status, b), false, c.Worktree.Value.Branch, s.worktree(c)))

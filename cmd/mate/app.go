@@ -20,6 +20,7 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/coreclient"
 	"github.com/nguyenngocanh94/mate/internal/crewhost"
 	"github.com/nguyenngocanh94/mate/internal/crewstate"
+	"github.com/nguyenngocanh94/mate/internal/onboard"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/webapp"
 )
@@ -80,6 +81,11 @@ func cmdApp(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 			return crewhost.Dial(w.CrewDir(project, crew)).Interrupt(ctx)
 		}
 	}
+	setup := onboard.New(ctx, onboard.Options{Tell: func(root string) {
+		notifyCore(store.Change{Socket: w.CoreSocket(), Kind: store.ChangeWorkspace})
+	}})
+	defer setup.Wait()
+	opts.Setup = setup
 	s, err := webapp.New(ctx, opts)
 	if err != nil {
 		return err

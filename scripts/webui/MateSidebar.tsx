@@ -17,6 +17,7 @@ import { cn } from "~/lib/utils";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { useUiStateStore } from "~/uiStateStore";
 
+import { MateAddProject } from "../MateSetup";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { SidebarGroup } from "../ui/sidebar";
@@ -57,7 +58,7 @@ export function MateProjects({ openKey, onOpen }: ListProps) {
   const asking = others.filter((project) => mateOf(project)?.hasPendingUserInput).length;
   return (
     <SidebarGroup className="pt-2">
-      <Heading label="Dự án" count={only ? null : projects.length} />
+      <Heading label="Dự án" count={only ? null : projects.length} aside={<MateAddProject />} />
       <ul className="flex max-h-[45dvh] flex-col gap-px overflow-y-auto">
         {(only ? [only] : projects).map((project) => {
           const mate = mateOf(project);
@@ -81,7 +82,7 @@ export function MateProjects({ openKey, onOpen }: ListProps) {
                       onClick={() => keep(only ? null : projectKey(project))}
                     />
                   ) : null}
-                  {mate ? <Status thread={mate} /> : null}
+                  {mate && mate.itemCount > 0 ? <Status thread={mate} /> : null}
                 </>
               }
             >
@@ -151,13 +152,22 @@ export function MateCrews({ openKey, onOpen }: ListProps) {
   );
 }
 
-function Heading({ label, count }: { readonly label: string; readonly count: number | null }) {
+function Heading({
+  label,
+  count,
+  aside,
+}: {
+  readonly label: string;
+  readonly count: number | null;
+  readonly aside?: ReactNode;
+}) {
   return (
     <h2 className="flex h-7 shrink-0 items-center gap-1.5 px-2 text-xs font-medium text-sidebar-muted-foreground">
       {label}
       {count === null ? null : (
         <span className="font-normal tabular-nums opacity-75">{count}</span>
       )}
+      {aside}
     </h2>
   );
 }
