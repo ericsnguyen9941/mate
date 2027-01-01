@@ -1,13 +1,18 @@
-// mate's side list, in place of T3 Code's one list of threads. The Projects
-// stay on top, each opening its Mate; the open Crews of all of them scroll
-// below, so a Crew that is done or stuck shows whatever Project is open.
+// mate's side list, in place of T3 Code's one list of threads and its search
+// (docs/plans/app-design.md, 4.1). The Projects stay on top, each opening its
+// Mate; the open Crews of all of them scroll below, so a Crew that is done or
+// stuck shows whatever Project is open. Or the captain looks at one Project
+// only, and the rest is a line that says how many of them ask something.
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject, EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
+import { FocusIcon, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { cn } from "~/lib/utils";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { useUiStateStore } from "~/uiStateStore";
@@ -28,45 +33,88 @@ type ListProps = {
   readonly onOpen: (thread: ScopedThreadRef) => void;
 };
 
-export function MateProjects({ openKey, onOpen }: ListProps) {
+const ONLY_KEY = "mate:only-project";
+const ONLY_SCHEMA = Schema.NullOr(Schema.String);
+
+const projectKey = (project: EnvironmentProject) => `${project.environmentId}:${project.id}`;
+
+/** The one Project to show, null for all: kept for the next time the app opens. */
+function useOnlyProject() {
   const projects = useProjects();
+  const [kept, keep] = useLocalStorage<string | null, string | null>(ONLY_KEY, null, ONLY_SCHEMA);
+  // One that has left the workspace, or that is alone in it, hides nothing.
+  const only = projects.length > 1 ? projects.find((project) => projectKey(project) === kept) : null;
+  return { projects, only: only ?? null, keep };
+}
+
+export function MateProjects({ openKey, onOpen }: ListProps) {
+  const { projects, only, keep } = useOnlyProject();
   const threads = useVisibleThreadShells();
   const mates = new Map(threads.map((thread) => [`${thread.environmentId}:${thread.id}`, thread]));
+  const mateOf = (project: EnvironmentProject) =>
+    mates.get(`${project.environmentId}:mate.${project.id}`);
+  const others = only ? projects.filter((project) => project !== only) : [];
+  const asking = others.filter((project) => mateOf(project)?.hasPendingUserInput).length;
   return (
-    <SidebarGroup className="pt-0">
-      <Heading label="Dự án" count={projects.length} />
+    <SidebarGroup className="pt-2">
+      <Heading label="Dự án" count={only ? null : projects.length} />
       <ul className="flex max-h-[45dvh] flex-col gap-px overflow-y-auto">
-        {projects.map((project) => {
-          const id = `mate.${project.id}`;
-          const mate = mates.get(`${project.environmentId}:${id}`);
+        {(only ? [only] : projects).map((project) => {
+          const mate = mateOf(project);
+          const thread = scopeThreadRef(project.environmentId, ThreadId.make(`mate.${project.id}`));
+          const open = scopedThreadKey(thread) === openKey;
           return (
             <Row
-              key={id}
-              thread={scopeThreadRef(project.environmentId, ThreadId.make(id))}
+              key={project.id}
+              thread={thread}
               openKey={openKey}
               onOpen={onOpen}
               className="h-8 items-center"
+              aside={
+                <>
+                  {projects.length > 1 ? (
+                    <Toggle
+                      icon={FocusIcon}
+                      label={`Chỉ xem ${project.title}`}
+                      pressed={only !== null}
+                      shown={open}
+                      onClick={() => keep(only ? null : projectKey(project))}
+                    />
+                  ) : null}
+                  {mate ? <Status thread={mate} /> : null}
+                </>
+              }
             >
               <ProjectFavicon project={project} className="size-4 shrink-0" />
               <span className="min-w-0 flex-1 truncate font-medium" dir="auto">
                 {project.title}
               </span>
-              {mate ? <Status thread={mate} /> : null}
             </Row>
           );
         })}
       </ul>
+      {only ? (
+        <button
+          type="button"
+          onClick={() => keep(null)}
+          className="mt-px flex h-7 w-full min-w-0 cursor-pointer items-center rounded-md px-2 text-left text-xs text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <span className="truncate tabular-nums">
+            {others.length} dự án khác{asking > 0 ? ` · ${asking} đang hỏi` : ""}
+          </span>
+        </button>
+      ) : null}
     </SidebarGroup>
   );
 }
 
 export function MateCrews({ openKey, onOpen }: ListProps) {
-  const projects = new Map<string, EnvironmentProject>(
-    useProjects().map((project) => [`${project.environmentId}:${project.id}`, project]),
-  );
+  const { projects, only } = useOnlyProject();
+  const byKey = new Map(projects.map((project) => [projectKey(project), project]));
   // By when it was opened, so a row keeps its place while its Crew works.
   const crews = useVisibleThreadShells()
     .filter((thread) => thread.id.startsWith("crew."))
+    .filter((crew) => !only || `${crew.environmentId}:${crew.projectId}` === projectKey(only))
     .toSorted((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
   return (
     <>
@@ -76,7 +124,7 @@ export function MateCrews({ openKey, onOpen }: ListProps) {
       ) : null}
       <ul className="flex flex-col gap-px">
         {crews.map((crew) => {
-          const project = projects.get(`${crew.environmentId}:${crew.projectId}`);
+          const project = byKey.get(`${crew.environmentId}:${crew.projectId}`);
           return (
             <Row
               key={crew.id}
@@ -103,44 +151,90 @@ export function MateCrews({ openKey, onOpen }: ListProps) {
   );
 }
 
-function Heading({ label, count }: { readonly label: string; readonly count: number }) {
+function Heading({ label, count }: { readonly label: string; readonly count: number | null }) {
   return (
     <h2 className="flex h-7 shrink-0 items-center gap-1.5 px-2 text-xs font-medium text-sidebar-muted-foreground">
       {label}
-      <span className="font-normal tabular-nums opacity-75">{count}</span>
+      {count === null ? null : (
+        <span className="font-normal tabular-nums opacity-75">{count}</span>
+      )}
     </h2>
   );
 }
 
+/** A row opens its thread wherever it is pressed but on what stands aside. */
 function Row({
   thread,
   openKey,
   onOpen,
   className,
+  aside,
   children,
 }: ListProps & {
   readonly thread: ScopedThreadRef;
   readonly className: string;
+  readonly aside?: ReactNode;
   readonly children: ReactNode;
 }) {
   const open = scopedThreadKey(thread) === openKey;
   const prefetch = useThreadIntentPrefetch(thread);
   return (
-    <li className="list-none">
+    <li
+      className={cn(
+        "group/row relative flex min-w-0 list-none items-center rounded-md text-sm text-sidebar-foreground",
+        open ? "bg-sidebar-row-active" : "hover:bg-sidebar-row-hover",
+      )}
+    >
       <button
         type="button"
         aria-current={open ? "page" : undefined}
         onClick={() => onOpen(thread)}
         {...prefetch}
         className={cn(
-          "flex w-full min-w-0 cursor-pointer gap-2 rounded-md px-2 text-left text-sm text-sidebar-foreground outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
-          open ? "bg-sidebar-row-active" : "hover:bg-sidebar-row-hover",
+          "flex min-w-0 flex-1 cursor-pointer gap-2 px-2 text-left outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-1 focus-visible:after:ring-ring focus-visible:after:ring-inset",
           className,
         )}
       >
         {children}
       </button>
+      {aside ? <div className="flex shrink-0 items-center gap-0.5 pr-2">{aside}</div> : null}
     </li>
+  );
+}
+
+/** An icon on a row, seen when the row is pointed at, in focus or open, or while it is on. */
+function Toggle({
+  icon: Icon,
+  label,
+  pressed,
+  shown,
+  onClick,
+}: {
+  readonly icon: LucideIcon;
+  readonly label: string;
+  readonly pressed: boolean;
+  readonly shown: boolean;
+  readonly onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={pressed}
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+      className={cn(
+        "z-10 size-6 cursor-pointer items-center justify-center rounded-md outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset",
+        pressed
+          ? "bg-black/9 text-sidebar-foreground dark:bg-white/16"
+          : "text-sidebar-muted-foreground hover:text-sidebar-foreground",
+        pressed || shown
+          ? "flex"
+          : "hidden group-focus-within/row:flex group-hover/row:flex [@media(hover:none)]:flex",
+      )}
+    >
+      <Icon aria-hidden className="size-3.5" />
+    </button>
   );
 }
 
@@ -156,7 +250,7 @@ function Status({ thread }: { readonly thread: EnvironmentThreadShell }) {
     gt,
   );
   return (
-    <span className="shrink-0 text-xs text-sidebar-muted-foreground tabular-nums">
+    <span className="pointer-events-none shrink-0 pl-1 text-xs text-sidebar-muted-foreground tabular-nums">
       {topStatus ? (
         <ThreadTopStatusLabel topStatus={topStatus} status={status} thread={thread} />
       ) : (

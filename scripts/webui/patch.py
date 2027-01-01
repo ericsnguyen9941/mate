@@ -74,9 +74,6 @@ edit(SRC + "state/environments.ts",
 
 # A Mate opens its Crews itself, and mate keeps which are open: no new thread,
 # no settling, snoozing, pinning or renaming one.
-cut(SRC + "components/sidebar/SidebarThreadHeader.tsx",
-    "        <SidebarHeaderIconButton\n          label={gt`New thread`}",
-    "        </SidebarHeaderIconButton>\n", "")
 edit(SRC + "components/ChatView.tsx",
      ("{...(poppedOut ? {} : { onNewThreadInProject: handleNewThreadInActiveProjectStable })}", ""))
 edit(SRC + "components/chat/ChatHeader.tsx",
@@ -91,23 +88,16 @@ edit(SRC + "components/chat/TimelineAssistantRows.tsx",
 with open(SRC + "components/chat/TimelineAssistantRows.tsx", "a") as f:
     f.write("\nconst MATE_ANSWERS: boolean = false;\n")
 own = os.path.dirname(os.path.abspath(__file__))
-# The side list is mate's: the Projects on top, the open Crews below.
+# The side list is mate's: the Projects on top, the open Crews below, and no
+# search. What searched goes with its box: nothing else opens it.
 shutil.copy(os.path.join(own, "MateSidebar.tsx"), SRC + "components/sidebar/MateSidebar.tsx")
+cut(SRC + "components/Sidebar.tsx",
+    "        fixedHeader={\n          <SidebarGroup\n", "          </SidebarGroup>\n        }\n",
+    "        fixedHeader={<MateProjects openKey={routeRowThreadKey} onOpen={navigateToThread} />}\n")
 edit(SRC + "components/Sidebar.tsx",
      ('import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";\n',
       'import { MateCrews, MateProjects } from "./sidebar/MateSidebar";\nimport { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";\n'),
      ("export default function Sidebar({", "const MATE_LISTS: boolean = true;\n\nexport default function Sidebar({"),
-     ("hasProjects={projects.length > 0 || excludedIds.length > 0}", "hasProjects={!MATE_LISTS}"),
-     ("        fixedHeader={\n          <SidebarGroup\n", "        fixedHeader={\n          <>\n          <SidebarGroup\n"),
-     ("""          </SidebarGroup>
-        }
-      >
-""", """          </SidebarGroup>
-          {showThreadList ? <MateProjects openKey={routeRowThreadKey} onOpen={navigateToThread} /> : null}
-          </>
-        }
-      >
-"""),
      ("          {showEmptyState ? (\n", "          {showEmptyState && !MATE_LISTS ? (\n"),
      ("          {showThreadList ? (\n            <DndContext\n",
       "          {showThreadList && MATE_LISTS ? (\n            <MateCrews openKey={routeRowThreadKey} onOpen={navigateToThread} />\n          ) : showThreadList ? (\n            <DndContext\n"))
