@@ -162,6 +162,34 @@ func TestAProjectTheCoreRefusesLeavesNoCopy(t *testing.T) {
 	}
 }
 
+func TestACopyTheCoreTookIsKeptWhenItFailsAfter(t *testing.T) {
+	l := newLab(t)
+	src := filepath.Join(t.TempDir(), "backend")
+	write(t, filepath.Join(src, "main.go"), "package main\n")
+	l.says = func(r coreapi.ActionRequest) error {
+		if r.Action != coreapi.ActionOnboard {
+			return nil
+		}
+		w, err := store.Open(l.root)
+		if err == nil {
+			err = w.AddProject(r.Input, store.ProjectConfig{Repos: []store.RepoConfig{{Name: "backend", Path: r.Repo, DefaultBranch: "main"}}})
+		}
+		if err != nil {
+			t.Error(err)
+		}
+		return errors.New("the disk went away")
+	}
+	if err := l.Add(AddRequest{From: FromFolder, Name: "shop", Path: src}); err != nil {
+		t.Fatal(err)
+	}
+	if got := l.ends(t); got.Error == "" || !got.Added {
+		t.Errorf("it ended as %+v", got)
+	}
+	if _, err := os.Stat(filepath.Join(l.root, "shop", "backend", "main.go")); err != nil {
+		t.Errorf("the Project lost its source: %v", err)
+	}
+}
+
 func TestAMateThatDoesNotStartLeavesItsProject(t *testing.T) {
 	l := newLab(t)
 	l.says = func(r coreapi.ActionRequest) error {

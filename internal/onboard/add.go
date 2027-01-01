@@ -147,7 +147,14 @@ func (s *Service) add(ctx context.Context, act coreapi.ActionFunc, root string, 
 		s.stepDone()
 	}
 	if _, err := act(ctx, coreapi.ActionRequest{Action: coreapi.ActionOnboard, TargetKind: "workspace", Input: req.Name, Repo: repo}); err != nil {
-		if repo != "" { // made here, and nobody's yet
+		ws, openErr := store.Open(root)
+		switch {
+		case openErr != nil: // whose the copy is now cannot be told
+		case ws.RequireProject(req.Name) == nil: // the core failed after it had added it
+			s.mu.Lock()
+			s.adding.Added = true
+			s.mu.Unlock()
+		case repo != "": // made here, and nobody's yet
 			_ = os.RemoveAll(repo)
 			_ = os.Remove(filepath.Dir(repo))
 		}
