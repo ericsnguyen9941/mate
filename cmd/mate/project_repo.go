@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/nguyenngocanh94/mate/internal/gitx"
+	"github.com/nguyenngocanh94/mate/internal/reposource"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 )
 
@@ -59,19 +60,21 @@ func cmdProjectRepoAdd(args []string, stdout, stderr io.Writer) error {
 	if err := requireProject(w, project); err != nil {
 		return err
 	}
+	ctx, git := context.Background(), reposource.Git{}
 	shown := repoPath
-	if isGitURL(repoPath) {
-		cloned, err := cloneRepo(stdout, w.ProjectHome(project), repoPath, *nameFlag)
+	if reposource.IsURL(repoPath) {
+		cloned, err := git.Clone(ctx, w.ProjectHome(project), repoPath, *nameFlag)
 		if err != nil {
 			return fmt.Errorf("project repo add %s: %w", project, err)
 		}
+		fmt.Fprintf(stdout, "cloned %s into %s\n", repoPath, filepath.Base(cloned))
 		repoPath, shown = cloned, filepath.Base(cloned)
 	}
 	absRepo, err := filepath.Abs(repoPath)
 	if err != nil {
 		return err
 	}
-	repo, err := spawn.RepoConfigFor(context.Background(), gitx.New(), absRepo, shown, *nameFlag, *defaultBranchFlag)
+	repo, err := spawn.RepoConfigFor(ctx, gitx.New(), absRepo, shown, *nameFlag, *defaultBranchFlag)
 	if err != nil {
 		return err
 	}
@@ -80,7 +83,7 @@ func cmdProjectRepoAdd(args []string, stdout, stderr io.Writer) error {
 	if err := w.CheckAddRepo(project, repo); err != nil {
 		return fmt.Errorf("project repo add %s: %w", project, err)
 	}
-	made, err := ensureFirstCommit(absRepo, repo.DefaultBranch)
+	made, err := git.EnsureFirstCommit(ctx, absRepo, repo.DefaultBranch)
 	if err != nil {
 		return fmt.Errorf("project repo add %s: %w", project, err)
 	}

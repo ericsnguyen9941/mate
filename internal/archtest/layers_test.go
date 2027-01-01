@@ -116,6 +116,7 @@ var layers = map[string]layer{
 	"internal/crewhost":        integration,
 	"internal/coreclient":      integration,
 	"internal/node":            integration,
+	"internal/reposource":      integration,
 	"internal/spawn":           service,
 	"internal/outbox":          service,
 	"internal/autopilot":       service,
