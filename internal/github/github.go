@@ -9,8 +9,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 )
 
@@ -20,6 +22,9 @@ type Command struct {
 	// the caller's own checkout would. Empty means the process's own.
 	Dir  string
 	Args []string
+	// Heard is given what gh writes to stderr as it writes it; nil for a
+	// command that only its end matters of.
+	Heard func([]byte)
 }
 
 // Result is the observed outcome. A non-zero exit is a result, not an
@@ -41,6 +46,8 @@ type Runner interface {
 type ExecRunner struct {
 	// Binary overrides the program name. Empty means "gh" on PATH.
 	Binary string
+	// Env replaces this process's environment, nil for that one.
+	Env []string
 }
 
 // ErrNotInstalled is returned when the `gh` binary cannot be started.
@@ -57,10 +64,17 @@ func (r ExecRunner) Run(ctx context.Context, cmd Command) (Result, error) {
 	}
 	c := exec.CommandContext(ctx, bin, cmd.Args...)
 	c.Dir = cmd.Dir
-	c.Env = append(os.Environ(), "GH_PROMPT_DISABLED=1", "NO_COLOR=1")
+	env := r.Env
+	if env == nil {
+		env = os.Environ()
+	}
+	c.Env = append(slices.Clone(env), "GH_PROMPT_DISABLED=1", "NO_COLOR=1")
 	var stdout, stderr strings.Builder
 	c.Stdout = &stdout
 	c.Stderr = &stderr
+	if cmd.Heard != nil {
+		c.Stderr = io.MultiWriter(&stderr, hearer(cmd.Heard))
+	}
 	err := c.Run()
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return Result{}, ctxErr
@@ -79,6 +93,11 @@ func (r ExecRunner) Run(ctx context.Context, cmd Command) (Result, error) {
 	}
 	return res, nil
 }
+
+// hearer hands on what is written to it.
+type hearer func([]byte)
+
+func (h hearer) Write(p []byte) (int, error) { h(p); return len(p), nil }
 
 // Client is the command surface mate needs from `gh`.
 type Client struct {

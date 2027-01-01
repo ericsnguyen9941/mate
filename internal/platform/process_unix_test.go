@@ -160,3 +160,23 @@ func TestSignalRefusesAPidThatNamesNoProcess(t *testing.T) {
 		}
 	}
 }
+
+// TestStartOnNewTerminalIsATerminalToItsCommand: what it writes is read from
+// the file returned.
+func TestStartOnNewTerminalIsATerminalToItsCommand(t *testing.T) {
+	cmd := exec.Command("sh", "-c", "[ -t 0 ] && [ -t 1 ] && [ -t 2 ] && echo terminal; stty size")
+	screen, err := platform.StartOnNewTerminal(cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer screen.Close()
+	said := bufio.NewScanner(screen)
+	for _, want := range []string{"terminal", "40 120"} {
+		if !said.Scan() || said.Text() != want {
+			t.Fatalf("it wrote %q, %v; want %q", said.Text(), said.Err(), want)
+		}
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Error(err)
+	}
+}

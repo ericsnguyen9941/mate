@@ -43,3 +43,12 @@ func TestTreeCopierFor(t *testing.T) {
 		}
 	}
 }
+
+func TestDevToolsFor(t *testing.T) {
+	if program, check, install := platform.DevToolsFor("darwin"); program != "/usr/bin/xcode-select" || !slices.Equal(check, []string{"-p"}) || !slices.Equal(install, []string{"--install"}) {
+		t.Errorf("DevToolsFor(darwin) = %q %q %q", program, check, install)
+	}
+	if program, _, _ := platform.DevToolsFor("linux"); program != "" {
+		t.Errorf("DevToolsFor(linux) = %q", program)
+	}
+}

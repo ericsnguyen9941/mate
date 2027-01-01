@@ -154,6 +154,12 @@ func lookEnv(env []string, name string) string {
 	return ""
 }
 
+// Program is where env's PATH has the program name, "" when it has not.
+func Program(env []string, name string) string {
+	path, _ := lookProgram(name, "", env)
+	return path
+}
+
 // lookProgram finds program on env's PATH, which is the agent's and not
 // this process's. A path is taken from dir, where the agent starts.
 func lookProgram(program, dir string, env []string) (string, error) {

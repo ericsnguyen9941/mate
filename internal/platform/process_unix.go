@@ -3,8 +3,11 @@
 package platform
 
 import (
+	"os"
 	"os/exec"
 	"syscall"
+
+	"github.com/creack/pty"
 )
 
 // Signal sends sig to the process pid. Signal 0 sends nothing and only
@@ -60,4 +63,24 @@ func StartNewSession(cmd *exec.Cmd) error {
 func StartOnTerminal(cmd *exec.Cmd) error {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
 	return cmd.Start()
+}
+
+// StartOnNewTerminal is StartOnTerminal on a pseudo-terminal made for cmd,
+// for a program that must believe a person runs it. What the program writes
+// is read from the file returned, which the caller closes once it ended.
+func StartOnNewTerminal(cmd *exec.Cmd) (*os.File, error) {
+	near, far, err := pty.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer far.Close() // the program has its own
+	if err = pty.Setsize(near, &pty.Winsize{Rows: 40, Cols: 120}); err == nil {
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = far, far, far
+		err = StartOnTerminal(cmd)
+	}
+	if err != nil {
+		_ = near.Close()
+		return nil, err
+	}
+	return near, nil
 }
