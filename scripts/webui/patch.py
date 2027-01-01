@@ -140,6 +140,14 @@ edit(SRC + "components/chat/ChatHeader.tsx",
 with open(SRC + "components/chat/ChatHeader.tsx", "a") as f:
     f.write("\n// mate has nothing to do to a thread from its menu.\nconst MATE_THREAD_MENU: boolean = false;\n")
 
+# A new page starts at mate's own first steps (MateHome.tsx), never at T3
+# Code's welcome, which offers what mate has not got.
+edit(SRC + "routes/__root.tsx",
+     ("          enabled={primaryEnvironmentAuthenticated}\n          hostedStatic", "          enabled={false}\n          hostedStatic"))
+edit(SRC + "routes/welcome.tsx",
+     ("      throw redirect({ to: \"/pair\", replace: true });\n    }\n",
+      "      throw redirect({ to: \"/pair\", replace: true });\n    }\n    throw redirect({ to: \"/\", replace: true });\n"))
+
 # What gets a Project and its Mate going: the add-a-Project form, and a word
 # over the composer when the Mate is off.
 shutil.copy(os.path.join(own, "MateSetup.tsx"), SRC + "components/MateSetup.tsx")
