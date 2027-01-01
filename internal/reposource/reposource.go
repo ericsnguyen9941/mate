@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -87,9 +88,20 @@ func (g Git) Clone(ctx context.Context, dir, url, name string) (string, error) {
 	// git makes dir if the captain removed it since `project add`; running
 	// from its parent, the workspace root, works either way.
 	if _, err := g.run(ctx, filepath.Dir(dir), append(args, "--", url, dest)...); err != nil {
+		_ = os.RemoveAll(dest) // git's own, unless it was cut off
 		return "", fmt.Errorf("clone %s: %w", url, err)
 	}
 	return dest, nil
+}
+
+// Branch is the one the repo at dir has checked out, with a commit on it or
+// none yet, and "main" when it has none checked out.
+func (g Git) Branch(ctx context.Context, dir string) string {
+	branch, err := g.run(ctx, dir, "symbolic-ref", "--short", "HEAD")
+	if err != nil {
+		return "main"
+	}
+	return branch
 }
 
 // EnsureFirstCommit gives a repo with no commit on any ref an empty first
@@ -115,9 +127,20 @@ func (g Git) empty(ctx context.Context, dir string) (bool, error) {
 	return out == "", err
 }
 
+// Error is git ending badly.
+type Error struct {
+	Args []string
+	// Said is what git wrote to stderr, or how it ended when it said nothing.
+	Said string
+}
+
+func (e *Error) Error() string { return fmt.Sprintf("git %s: %s", strings.Join(e.Args, " "), e.Said) }
+
 func (g Git) run(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, cmp.Or(g.Program, "git"), args...)
 	cmd.Dir, cmd.Env, cmd.WaitDelay = dir, g.Env, 2*time.Second
+	// Asked to end, git ends what it runs too, and takes half a clone away.
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -129,7 +152,7 @@ func (g Git) run(ctx context.Context, dir string, args ...string) (string, error
 		if msg == "" {
 			msg = err.Error()
 		}
-		return "", fmt.Errorf("git %s: %s", strings.Join(args, " "), msg)
+		return "", &Error{Args: args, Said: msg}
 	}
 	return strings.TrimSpace(stdout.String()), nil
 }

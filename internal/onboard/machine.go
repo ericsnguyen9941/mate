@@ -62,6 +62,7 @@ const (
 	signInWait = 10 * time.Minute
 
 	gitID, githubID = "git", "github"
+	ghProgram       = "gh"
 )
 
 // tool is how one is looked at and signed in to.
@@ -117,7 +118,7 @@ func (s *Service) tools() []tool {
 		add(crew, "Crew chạy bằng "+crew.Info().Name, false)
 	}
 	return append(all,
-		tool{Tool: Tool{ID: githubID, Name: "GitHub", Why: "Để tải mã nguồn và mở pull request", Help: "https://cli.github.com"}, program: "gh",
+		tool{Tool: Tool{ID: githubID, Name: "GitHub", Why: "Để tải mã nguồn và mở pull request", Help: "https://cli.github.com"}, program: ghProgram,
 			look: func(ctx context.Context, env []string, path string, t *Tool) {
 				account, err := github.Client{Runner: github.ExecRunner{Binary: path, Env: env}}.Account(ctx)
 				switch {

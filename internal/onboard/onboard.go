@@ -68,7 +68,8 @@ func New(ctx context.Context, o Options) *Service { return &Service{o: o, ctx: c
 // git fetches repos, with the person's own git.
 func (s *Service) git() reposource.Git {
 	env := s.toolEnv()
-	return reposource.Git{Program: crewhost.Program(env, "git"), Env: env}
+	// In English, which is what the page's words are looked up by (plain).
+	return reposource.Git{Program: crewhost.Program(env, "git"), Env: append(slices.Clone(env), "LC_ALL=C")}
 }
 
 // Wait returns once what the service runs is over, which it is soon after its

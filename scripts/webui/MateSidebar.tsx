@@ -17,7 +17,7 @@ import { cn } from "~/lib/utils";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { useUiStateStore } from "~/uiStateStore";
 
-import { MateAddProject } from "../MateSetup";
+import { MateAddProject } from "../MateAddProject";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { SidebarGroup } from "../ui/sidebar";

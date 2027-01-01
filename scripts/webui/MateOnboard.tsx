@@ -2,28 +2,20 @@
 // Project (docs/plans/app-design.md, 4.3). First the machine: what mate needs
 // on it, and where the Projects go. Then the first Project, which is the form
 // the + in the side list opens too.
-import {
-  CheckIcon,
-  CircleDashedIcon,
-  ExternalLinkIcon,
-  FolderIcon,
-  GitBranchIcon,
-  GitPullRequestIcon,
-  type LucideIcon,
-  SparkleIcon,
-  SquareTerminalIcon,
-} from "lucide-react";
+import { FolderIcon } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 
 import { T3Wordmark } from "./T3Wordmark";
+import { AddProjectForm } from "./MateAddProject";
 import {
-  AddProjectForm,
   askSetup,
   FolderField,
   folderPicker,
   sentence,
   type Setup,
-  type Tool,
+  type Step,
+  ToolRow,
+  useSigningIn,
 } from "./MateSetup";
 import { Alert, AlertDescription } from "./ui/alert";
 import { Button } from "./ui/button";
@@ -102,10 +94,10 @@ function Machine({
   // Another place for the workspace, null for the usual one.
   const [place, setPlace] = useState<string | null>(null);
   const pick = folderPicker("Chọn nơi mate chứa các dự án", setPlace);
-  const waiting = setup.signingIn && !setup.signingIn.done ? setup.signingIn : null;
+  const waiting = useSigningIn(setup, onSetup);
 
   const ask = useCallback(
-    async (step?: Parameters<typeof askSetup>[0]) => {
+    async (step: Step) => {
       setError(null);
       try {
         onSetup(await askSetup(step));
@@ -136,12 +128,6 @@ function Machine({
     window.addEventListener("focus", look);
     return () => window.removeEventListener("focus", look);
   }, [lacks, onSetup]);
-
-  useEffect(() => {
-    if (!waiting) return;
-    const timer = setTimeout(() => void ask(), 1000);
-    return () => clearTimeout(timer);
-  }, [ask, setup, waiting]);
 
   const next = async () => {
     if (setup.workspace.ready) {
@@ -247,84 +233,5 @@ function Machine({
         </Button>
       </div>
     </>
-  );
-}
-
-const ICONS: Record<string, LucideIcon> = { github: GitPullRequestIcon, git: GitBranchIcon };
-
-function ToolRow({
-  tool,
-  waiting,
-  disabled,
-  onAsk,
-}: {
-  readonly tool: Tool;
-  /** What the person is to do for the sign-in that runs, null when none does. */
-  readonly waiting: string | null;
-  readonly disabled: boolean;
-  readonly onAsk: (step: NonNullable<Parameters<typeof askSetup>[0]>) => void;
-}) {
-  const Icon = ICONS[tool.id] ?? (tool.required ? SparkleIcon : SquareTerminalIcon);
-  return (
-    <li className="flex min-h-15 items-center gap-3 px-3.5 py-2.5">
-      <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="text-sm font-medium">{tool.name}</span>
-        <span className="text-xs text-muted-foreground" aria-live="polite">
-          {waiting || tool.why}
-        </span>
-      </span>
-      {waiting !== null ? (
-        <>
-          <Spinner className="size-3.5" />
-          <Button size="sm" variant="ghost" onClick={() => onAsk({ do: "stop-signin" })}>
-            Hủy
-          </Button>
-        </>
-      ) : tool.state === "ready" ? (
-        <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <CheckIcon aria-hidden className="size-4 text-success" />
-          {tool.says}
-        </span>
-      ) : tool.state === "signedout" ? (
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={disabled}
-          aria-label={`Đăng nhập ${tool.name}`}
-          onClick={() => onAsk({ do: "signin", tool: tool.id })}
-        >
-          Đăng nhập
-        </Button>
-      ) : tool.state === "missing" ? (
-        <>
-          <span className="text-xs text-muted-foreground">{tool.says}</span>
-          {tool.install ? (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={disabled}
-              onClick={() => onAsk({ do: "install" })}
-            >
-              Cài đặt…
-            </Button>
-          ) : (
-            <Button
-              size="sm"
-              variant="outline"
-              render={<a href={tool.help} target="_blank" rel="noreferrer" />}
-            >
-              Cách cài
-              <ExternalLinkIcon />
-            </Button>
-          )}
-        </>
-      ) : (
-        <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <CircleDashedIcon aria-hidden className="size-4" />
-          {tool.says}
-        </span>
-      )}
-    </li>
   );
 }

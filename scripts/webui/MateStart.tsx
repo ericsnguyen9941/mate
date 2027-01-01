@@ -1,26 +1,65 @@
-// mate's own, over the composer of a Mate: a Mate that is off is turned on
-// here (docs/plans/app-design.md, 4.3). mate's server (internal/webapp/setup.go)
-// says whether it is.
+// mate's own, over the composer of a Mate (docs/plans/app-design.md, 4.3): one
+// that is off is turned on here, and one nobody has given any work has three
+// first jobs to pick from, which go into the composer and no further. mate's
+// server (internal/webapp/setup.go) says which it is.
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { PowerIcon } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+
+import type { ComposerHandleRef } from "~/composerHandleContext";
+import { useComposerDraftStore, useComposerThreadDraft } from "~/composerDraftStore";
 
 import { sentence } from "../MateSetup";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 
-type Mate = { readonly off: boolean; readonly can: boolean };
+type Mate = {
+  readonly off: boolean;
+  readonly can: boolean;
+  /** Nobody has written to it yet. */
+  readonly fresh: boolean;
+  /** Its Project has a repo. */
+  readonly source: boolean;
+};
+
+type Job = { readonly title: string; readonly text: string };
+
+const JOBS: readonly Job[] = [
+  {
+    title: "Giải thích dự án này",
+    text: "Giải thích dự án này: nó làm gì, gồm những phần nào và chạy ra sao.",
+  },
+  { title: "Chạy thử trên máy", text: "Chạy thử dự án này trên máy rồi chỉ cách mở nó." },
+  {
+    title: "Tìm lỗi nên sửa trước",
+    text: "Tìm những lỗi nên sửa trước và nói vì sao. Chưa sửa gì.",
+  },
+];
+/** For a Project with no source yet; the person ends the sentence. */
+const FIRST_JOBS: readonly Job[] = [
+  { title: "Làm một trang web", text: "Làm một trang web đơn giản về " },
+  { title: "Làm một công cụ nhỏ", text: "Làm một công cụ nhỏ để " },
+  {
+    title: "Bàn ý tưởng trước",
+    text: "Hỏi lại những gì còn thiếu rồi đề xuất cách làm ý tưởng này: ",
+  },
+];
 
 const ENDPOINT = "/api/mate/mate";
 
-export function MateStart({ threadRef }: { readonly threadRef: ScopedThreadRef | null }) {
-  const threadId = threadRef?.threadId;
-  if (!threadId?.startsWith("mate.")) return null;
-  return <OfMate key={threadId} threadId={threadId} />;
+type Props = { readonly threadRef: ScopedThreadRef; readonly composerRef: ComposerHandleRef };
+
+export function MateStart({
+  threadRef,
+  composerRef,
+}: Pick<Props, "composerRef"> & { readonly threadRef: ScopedThreadRef | null }) {
+  if (!threadRef?.threadId.startsWith("mate.")) return null;
+  return <OfMate key={threadRef.threadId} threadRef={threadRef} composerRef={composerRef} />;
 }
 
-function OfMate({ threadId }: { readonly threadId: string }) {
+function OfMate({ threadRef, composerRef }: Props) {
+  const { threadId } = threadRef;
   const [mate, setMate] = useState<Mate | null>(null);
   const [starting, setStarting] = useState(false);
 
@@ -60,7 +99,15 @@ function OfMate({ threadId }: { readonly threadId: string }) {
     }
   };
 
-  if (!mate?.off) return null;
+  if (!mate?.off) {
+    return mate?.fresh ? (
+      <Jobs
+        jobs={mate.source ? JOBS : FIRST_JOBS}
+        threadRef={threadRef}
+        composerRef={composerRef}
+      />
+    ) : null;
+  }
   return (
     <div className="mb-2 flex items-center gap-3 rounded-xl border bg-card px-3.5 py-2.5 text-sm text-card-foreground">
       <PowerIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
@@ -76,6 +123,44 @@ function OfMate({ threadId }: { readonly threadId: string }) {
           Bật Mate
         </Button>
       ) : null}
+    </div>
+  );
+}
+
+/** The first jobs, while the composer holds nothing of the person's own. */
+function Jobs({ jobs, threadRef, composerRef }: Props & { readonly jobs: readonly Job[] }) {
+  const { prompt } = useComposerThreadDraft(threadRef);
+  const setPrompt = useComposerDraftStore((store) => store.setPrompt);
+  // Emptied, the composer has most likely just sent: the server is about to
+  // say that the Mate has its first job.
+  const [last, setLast] = useState(prompt);
+  const [sent, setSent] = useState(false);
+  if (prompt !== last) {
+    setLast(prompt);
+    setSent(prompt === "");
+  }
+  useEffect(() => {
+    if (!sent) return;
+    const timer = setTimeout(() => setSent(false), 8000);
+    return () => clearTimeout(timer);
+  }, [sent]);
+
+  if (sent || (prompt !== "" && !jobs.some((job) => job.text === prompt))) return null;
+  return (
+    <div className="mb-2 flex flex-wrap gap-2">
+      {jobs.map((job) => (
+        <Button
+          key={job.title}
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            setPrompt(threadRef, job.text);
+            requestAnimationFrame(() => composerRef.current?.focusAtEnd());
+          }}
+        >
+          {job.title}
+        </Button>
+      ))}
     </div>
   );
 }

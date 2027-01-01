@@ -104,6 +104,7 @@ edit(SRC + "components/Sidebar.tsx",
 # The first page is a Mate, not a new thread.
 shutil.copy(os.path.join(own, "MateHome.tsx"), SRC + "components/MateHome.tsx")
 shutil.copy(os.path.join(own, "MateOnboard.tsx"), SRC + "components/MateOnboard.tsx")
+shutil.copy(os.path.join(own, "MateAddProject.tsx"), SRC + "components/MateAddProject.tsx")
 edit(SRC + "routes/_chat.index.tsx",
      ("import { NoProjectsHero } from \"../components/NoProjectsHero\";\n",
       "import { MateHome } from \"../components/MateHome\";\nimport { NoProjectsHero } from \"../components/NoProjectsHero\";\n"),
@@ -127,7 +128,7 @@ edit(SRC + "components/ChatView.tsx",
      ('import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";\n',
       'import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";\nimport { MateStart } from "./chat/MateStart";\n'),
      ("                    <ChildThreadApprovals\n",
-      "                    <MateStart threadRef={activeThreadRef} />\n                    <ChildThreadApprovals\n"))
+      "                    <MateStart threadRef={activeThreadRef} composerRef={composerRef} />\n                    <ChildThreadApprovals\n"))
 
 edit(SRC + "components/chat/MessagesTimeline.tsx",
      ("<T>No messages yet</T>", "Chưa có tin nhắn"),

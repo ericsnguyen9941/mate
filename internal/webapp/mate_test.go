@@ -14,6 +14,7 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/crewhost"
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/matehost"
+	"github.com/nguyenngocanh94/mate/internal/onboard"
 	"github.com/nguyenngocanh94/mate/internal/query"
 )
 
@@ -265,5 +266,37 @@ func TestAnInterruptedTurnIsNoFailure(t *testing.T) {
 		if got := b.run()["status"]; got != want {
 			t.Errorf("a turn that ended with %q is %v, want %s", text, got, want)
 		}
+	}
+}
+
+// The app's first message to a new Mate shows as what had been done by then,
+// and the Mate counts as one nobody has given any work.
+func TestTheAppsGreetingIsNotShownAsTheCaptains(t *testing.T) {
+	s := mateLab(t, nil, nil)
+	if b := open(t, s); !b.fresh || len(b.runs) != 0 {
+		t.Errorf("a Mate nobody has written to: fresh %v, runs %v", b.fresh, b.runs)
+	}
+	hello := onboard.Greeting(onboard.FromGitHub)
+	now(s, matehost.Event{Seq: 1, State: matehost.State{Held: []matehost.Held{{ID: 1, Kind: matehost.HeldSay, Text: hello, At: nine}}}})
+	held := open(t, s)
+	if !held.fresh || len(held.waiting) != 0 || len(held.messages) != 0 || rows(held) != "system_notice, system_notice" || held.run()["status"] != "running" {
+		t.Errorf("on its way: fresh %v, %s", held.fresh, rows(held))
+	}
+
+	s = mateLab(t, nil, []matehost.Item{turn(nine.Add(5*time.Second), hello, "Chào captain")})
+	b := open(t, s)
+	// The page is told of a turn that went on, not of a second one.
+	if events, ok := b.changes(held, ""); !ok || b.run()["id"] != held.run()["id"] || len(events) != 5 {
+		t.Errorf("the page is told %v, %v", ok, events)
+	}
+	if got := rows(b); got != "system_notice, system_notice, assistant_message Chào captain" || !b.fresh {
+		t.Errorf("answered: fresh %v, %s", b.fresh, got)
+	}
+	if text := b.items[0]["message"]; text != "Đã tải mã nguồn từ GitHub" {
+		t.Errorf("it begins with %q", text)
+	}
+	s = mateLab(t, nil, []matehost.Item{turn(nine, hello, "Chào captain"), turn(nine.Add(time.Minute), "Chạy thử đi", "ok")})
+	if open(t, s).fresh {
+		t.Error("still fresh after the captain's first words")
 	}
 }

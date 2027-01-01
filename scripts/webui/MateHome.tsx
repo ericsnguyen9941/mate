@@ -12,7 +12,7 @@ import {
   useVisibleThreadShells,
 } from "../state/entities";
 import { MateOnboard } from "./MateOnboard";
-import { useOpenNewMate } from "./MateSetup";
+import { useOpenNewMate } from "./MateAddProject";
 
 export function MateHome() {
   const threads = useVisibleThreadShells();

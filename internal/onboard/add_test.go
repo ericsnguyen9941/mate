@@ -131,6 +131,7 @@ func TestAFolderBecomesAProjectWhoseMateRuns(t *testing.T) {
 		{Action: coreapi.ActionOnboard, TargetKind: "workspace", Input: "shop", Repo: repo},
 		{Action: coreapi.ActionResume, TargetKind: "project", Target: "shop"},
 		{Action: coreapi.ActionResume, TargetKind: "project", Target: "shop"},
+		{Action: coreapi.ActionSay, TargetKind: "project", Target: "shop", Input: Greeting(FromFolder)},
 	}
 	if did := l.asked(); !slices.Equal(did, want) {
 		t.Errorf("the core was asked for %+v", did)

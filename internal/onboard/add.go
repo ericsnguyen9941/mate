@@ -12,12 +12,15 @@ import (
 	"time"
 
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
+	"github.com/nguyenngocanh94/mate/internal/crewhost"
+	"github.com/nguyenngocanh94/mate/internal/github"
 	"github.com/nguyenngocanh94/mate/internal/names"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
 // Where a Project's source comes from.
 const (
+	FromGitHub = "github" // cloned from a repo there
 	FromFolder = "folder" // copied from one on this machine
 	FromNone   = "none"   // there is none yet
 )
@@ -28,6 +31,8 @@ type AddRequest struct {
 	Name string
 	// Path is the folder, for FromFolder.
 	Path string
+	// Repo is the repo, for FromGitHub: owner/name, or a link to it.
+	Repo string
 }
 
 // Adding is how adding a Project goes.
@@ -59,6 +64,9 @@ func (a *Adding) clone() *Adding {
 // its re-read of workspace.yaml, were Tell not heard.
 const known = 40 * time.Second
 
+// listWait bounds asking GitHub for the account's repos.
+const listWait = 30 * time.Second
+
 // Add starts adding a Project and returns once it is known to make sense.
 func (s *Service) Add(req AddRequest) error {
 	s.mu.Lock()
@@ -82,6 +90,14 @@ func (s *Service) Add(req AddRequest) error {
 	job := Adding{Project: req.Name}
 	fetch := func(context.Context) (string, error) { return "", nil }
 	switch req.From {
+	case FromGitHub:
+		repo, ok := github.ParseRepo(req.Repo)
+		if !ok {
+			return errors.New("đây không phải là repo trên GitHub. Ghi kiểu chủ/tên, ví dụ acme/shop, hoặc dán link của repo")
+		}
+		home := ws.ProjectHome(req.Name)
+		job.Steps = append(job.Steps, Step{Text: "Tải mã nguồn từ GitHub"})
+		fetch = func(ctx context.Context) (string, error) { return s.clone(ctx, repo, home) }
 	case FromFolder:
 		src, err := folder(root, req.Path)
 		if err != nil {
@@ -118,6 +134,9 @@ func (s *Service) Add(req AddRequest) error {
 func (s *Service) add(ctx context.Context, act coreapi.ActionFunc, root string, req AddRequest, fetch func(context.Context) (string, error)) error {
 	repo, err := fetch(ctx)
 	if err != nil {
+		if ws, openErr := store.Open(root); openErr == nil {
+			_ = os.Remove(ws.ProjectHome(req.Name)) // empty, if it was made for this
+		}
 		return err
 	}
 	s.mu.Lock()
@@ -141,8 +160,49 @@ func (s *Service) add(ctx context.Context, act coreapi.ActionFunc, root string, 
 	if err := s.start(ctx, act, root, req.Name); err != nil {
 		return err
 	}
+	s.greet(ctx, act, req)
 	s.stepDone()
 	return nil
+}
+
+// Repos lists the repos of the account gh is signed in to.
+func (s *Service) Repos(ctx context.Context) ([]github.AccountRepo, error) {
+	env := s.toolEnv()
+	gh := crewhost.Program(env, ghProgram)
+	if gh == "" {
+		return nil, plain(github.ErrNotInstalled)
+	}
+	ctx, cancel := context.WithTimeout(ctx, listWait)
+	defer cancel()
+	repos, err := github.Client{Runner: github.ExecRunner{Binary: gh, Env: env}}.Repos(ctx)
+	if err != nil {
+		return nil, plain(err)
+	}
+	return repos, nil
+}
+
+// clone clones the GitHub repo owner/name into a Project's directory, as the
+// account gh is signed in to. Nobody is at a terminal to answer a question,
+// so git asks none, and gives up on a network that went silent.
+func (s *Service) clone(ctx context.Context, name, home string) (string, error) {
+	git := s.git()
+	git.Env = append(git.Env, "GIT_TERMINAL_PROMPT=0", "GIT_HTTP_LOW_SPEED_LIMIT=1", "GIT_HTTP_LOW_SPEED_TIME=120")
+	if gh := crewhost.Program(s.toolEnv(), ghProgram); gh != "" {
+		git.CloneConfig = github.CredentialConfig(gh)
+	}
+	dir, err := git.Clone(ctx, home, github.CloneURL(name), "")
+	if err != nil {
+		return "", err
+	}
+	// A repo with nothing in it yet needs a commit for a Crew to branch from.
+	if err = git.EnsureIdentity(ctx, dir); err == nil {
+		_, err = git.EnsureFirstCommit(ctx, dir, git.Branch(ctx, dir))
+	}
+	if err != nil {
+		_ = os.RemoveAll(dir)
+		return "", err
+	}
+	return dir, nil
 }
 
 func (s *Service) stepDone() {

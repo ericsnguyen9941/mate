@@ -57,6 +57,14 @@ func (s *Server) doSetup(w http.ResponseWriter, r *http.Request) {
 		err = s.Setup.Install()
 	case "workspace":
 		err = s.Setup.MakeWorkspace(in.Path)
+	case "repos":
+		repos, err := s.Setup.Repos(r.Context())
+		if err != nil {
+			refuse(w, http.StatusConflict, err)
+			return
+		}
+		reply(w, obj{"repos": repos})
+		return
 	case "add":
 		err = s.Setup.Add(in.AddRequest)
 	case "cancel":
@@ -84,7 +92,8 @@ func (s *Server) may(w http.ResponseWriter, r *http.Request, in any) bool {
 	return true
 }
 
-// mateHandler answers whether a Project's Mate is on, and turns it on.
+// mateHandler answers whether a Project's Mate is on and has been given any
+// work, and turns it on.
 func (s *Server) mateHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/mate/mate", s.serveMate)
@@ -104,8 +113,9 @@ func (s *Server) serveMate(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusServiceUnavailable, cmp.Or(err, errors.New("mate has no such Project")))
 		return
 	}
-	off := mateOff(snap.Projects[i])
-	reply(w, obj{"off": off, "can": off && s.Act != nil})
+	p := snap.Projects[i]
+	off := mateOff(p)
+	reply(w, obj{"off": off, "can": off && s.Act != nil, "fresh": s.mate(p).fresh, "source": len(p.Repos.Value) > 0})
 }
 
 // mateIsOff is how the core refuses what only a running Mate takes.

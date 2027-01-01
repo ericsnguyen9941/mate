@@ -15,6 +15,7 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/crewhost"
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/matehost"
+	"github.com/nguyenngocanh94/mate/internal/onboard"
 )
 
 // A thread is a conversation: a project's Mate, or one of its Crews. A run
@@ -50,6 +51,10 @@ type builder struct {
 	// sent finds the id the page gave a message it sent, so the page knows
 	// it again; nil or "" when it was not sent from here.
 	sent func(text string, at time.Time) string
+	// fresh is a Mate nobody has written to, except the app (onboard.Greeting),
+	// and greetings how often the app has.
+	fresh     bool
+	greetings int
 }
 
 // waiting is a message the Mate has not started on. The page shows it over
@@ -271,14 +276,25 @@ func (b *builder) mateThread(turns []matehost.Item, now mateNow, news []matehost
 	if it := now.turn; it != nil && it.At.After(last) && (!it.Done || shown(*it)) {
 		b.turn(*it)
 	}
+	theirs := func(it matehost.Item) bool { return it.Source == matehost.SourceCaptain && !greeted(it.Text) }
+	b.fresh = len(turns) < historyLimit && !slices.ContainsFunc(turns, theirs) && (now.turn == nil || !theirs(*now.turn)) &&
+		!slices.ContainsFunc(now.queue, func(text string) bool { return !greeted(text) }) &&
+		!slices.ContainsFunc(now.held, func(h matehost.Held) bool { return !greeted(h.Text) })
 	answers := map[int]string{}
 	at := b.last
 	for i, text := range now.queue {
+		if greeted(text) {
+			continue
+		}
 		at = at.Add(time.Millisecond)
 		b.waits(at, b.messageID(text, time.Now()), text, 0, i == len(now.queue)-1)
 	}
 	for _, h := range now.held {
 		text := h.Text
+		if greeted(text) { // on its way: nothing to take back, and no words of theirs
+			b.turn(matehost.Item{At: h.At, Source: matehost.SourceCaptain, Text: text})
+			continue
+		}
 		switch h.Kind {
 		case matehost.HeldAnswer:
 			answers[h.News], text = h.Text, newsText(h.News, h.Text)
@@ -305,9 +321,20 @@ func (b *builder) first() int64 {
 	return b.runs[0]["ordinal"].(int64)
 }
 
+// greeted reports whether a message is the one the app sends a new Mate.
+func greeted(text string) bool { _, ok := onboard.Greeted(text); return ok }
+
 // turn is one of the Mate's turns, done or going.
 func (b *builder) turn(it matehost.Item) {
-	if it.Source == matehost.SourceApp {
+	if done, ok := onboard.Greeted(it.Text); ok && it.Source == matehost.SourceCaptain {
+		// One id while it waits at the host and once it runs, though the
+		// time is another: to the page it is the same turn.
+		b.greetings++
+		b.begin(it.At, fmt.Sprintf("%s.greeting%d", b.thread, b.greetings))
+		for _, text := range done {
+			b.notice(it.At, "info", text)
+		}
+	} else if it.Source == matehost.SourceApp {
 		b.begin(it.At, fmt.Sprintf("%s.m%d", b.thread, it.At.UnixMicro()))
 		b.notice(it.At, "info", matehost.Summary(it.Text))
 	} else if it.News != 0 {
