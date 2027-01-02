@@ -155,6 +155,20 @@ func RenewMate(ctx context.Context, w *store.Workspace, deps Deps, project strin
 	return reloadMate(ctx, w, deps, project, StartRequest{Resume: true})
 }
 
+// SlimMate is the prompt the Mate that meta records needs before it can work
+// with what its launch says (harness.SessionSlimmer), or "".
+func SlimMate(w *store.Workspace, deps Deps, project string, meta map[string]string) string {
+	profile, err := deps.Harnesses.Lookup(harness.Kind(meta[MetaHarness]))
+	if err != nil {
+		return ""
+	}
+	slimmer, ok := profile.Capabilities().Session.Impl.(harness.SessionSlimmer)
+	if !ok {
+		return ""
+	}
+	return slimmer.Slim(w.MateDir(project), meta[MetaSessionID])
+}
+
 func reloadMate(ctx context.Context, w *store.Workspace, deps Deps, project string, req StartRequest) (StartResult, error) {
 	if w == nil {
 		return StartResult{}, errUsage("spawn: a workspace is required")

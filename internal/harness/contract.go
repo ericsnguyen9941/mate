@@ -158,6 +158,14 @@ type SessionIdentity interface {
 	Resumable(id string) error
 }
 
+// SessionSlimmer is a SessionIdentity whose harness keeps in a resumed session
+// what an earlier launch put there, whatever its launch says now.
+type SessionSlimmer interface {
+	// Slim is the prompt that takes it out of the session id of an agent that
+	// runs in cwd, or "" when there is nothing worth a turn.
+	Slim(cwd, id string) string
+}
+
 // NoSessionError is Resumable's answer when the harness looked for a
 // session and holds no record of it. Session is how the harness names it
 // ("the Codex session <id>"); Missing says, as a clause, what is missing

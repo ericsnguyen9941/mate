@@ -503,7 +503,9 @@ func (b *builder) crewThread(path string) {
 		case string(harness.DirectNeeds), string(harness.DirectRefused):
 			b.notice(it.At, "warning", it.Text)
 		case crewhost.ItemExit:
-			b.end(it.At, "interrupted")
+			if len(b.runs) > 0 && b.run()["status"] == "running" {
+				b.end(it.At, "interrupted")
+			}
 		}
 	}
 }

@@ -77,8 +77,9 @@ type hostWatch struct {
 	restart func(ctx context.Context, project, pid string) (recovery.Item, bool)
 	// renew gives the live host of project what this mate runs a Mate with,
 	// when another mate started it: a host outlives a core, and its launch
-	// with it. done is false to be asked again at the next check; line is for
-	// the log. Nil renews nothing.
+	// with it. Then it has the session drop what an older launch left there.
+	// done is false to be asked again at the next check; line is for the log.
+	// Nil renews nothing.
 	renew func(ctx context.Context, project string) (line string, done bool)
 	// changed drops the engine's cached snapshot once what the loop says
 	// about a Mate changed.
@@ -254,7 +255,7 @@ func (h *hostWatch) checkOne(ctx context.Context, project, pid string) {
 		if pid != m.started {
 			*m = watchedHost{}
 		}
-		m.pid, m.suspect, m.notice, m.dirty = pid, false, "", dirty
+		m.pid, m.suspect, m.renewed, m.notice, m.dirty = pid, false, false, "", dirty
 	}
 	if m.gaveUp {
 		return
@@ -395,12 +396,14 @@ func (e *Engine) renewMate(ctx context.Context, project string) (line string, do
 	if err != nil {
 		return "", false
 	}
-	if !spawn.MateOutdated(deps, meta) {
+	outdated := spawn.MateOutdated(deps, meta)
+	if !outdated && !store.MateHosted(meta) {
 		return "", true
 	}
 	// Asked first: a renewal writes the Mate's directory before its host can
 	// refuse, and a turn may be reading it.
-	now, err := matehost.Dial(ws.MateDir(project)).State(ctx)
+	host := matehost.Dial(ws.MateDir(project))
+	now, err := host.State(ctx)
 	if err != nil || now.Busy || now.Queued > 0 || len(now.Held) > 0 {
 		return "", false
 	}
@@ -413,6 +416,16 @@ func (e *Engine) renewMate(ctx context.Context, project string) (line string, do
 		return "", false
 	}
 	defer release()
+	if !outdated {
+		prompt := spawn.SlimMate(ws, deps, project, meta)
+		if prompt == "" {
+			return "", true
+		}
+		if err := host.Deliver(ctx, prompt); err != nil {
+			return "", false
+		}
+		return fmt.Sprintf("Mate %s: its session still carried the tools of an older launch in full; sent it %s", project, prompt), true
+	}
 	res, err := spawn.RenewMate(ctx, ws, deps, project)
 	switch {
 	case errors.As(err, new(*matehost.BusyError)) || ctx.Err() != nil:
@@ -424,7 +437,7 @@ func (e *Engine) renewMate(ctx context.Context, project string) (line string, do
 	if res.ResumeNote != "" {
 		line += "; " + res.ResumeNote
 	}
-	return line, true
+	return line, false // what its session carries is for the next check
 }
 
 // tellHostGivenUp sends the captain the native notification that a Mate's

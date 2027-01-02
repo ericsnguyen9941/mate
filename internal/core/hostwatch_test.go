@@ -479,7 +479,8 @@ func TestTheCoreRestartsAKilledHostOnItsSession(t *testing.T) {
 }
 
 // A host that another mate started takes this one's launch between two turns,
-// once, in its own process and conversation.
+// once, in its own process and conversation, which then drops the tools it was
+// sent in full.
 func TestTheCoreRenewsAMateAnotherMateStarted(t *testing.T) {
 	l := newLiveHosts(t)
 	l.deps.Version = "v2"
@@ -489,7 +490,20 @@ func TestTheCoreRenewsAMateAnotherMateStarted(t *testing.T) {
 	if err := os.WriteFile(program, []byte(slowTurn), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	const session = "11111111-2222-3333-4444-555555555555"
+	projects, err := claude.ClaudeProjectsDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	transcript := claude.ClaudeTranscriptPath(projects, l.w.MateDir("shop"), session)
+	if err := os.MkdirAll(filepath.Dir(transcript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sent := `{"type":"api-request-shape","shape":{"tools":[{"name":"mcp__big__t","description":"` + strings.Repeat("x", 60_000) + `"}]}}`
+	if err := os.WriteFile(transcript, []byte(sent+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	l.serve(matehost.Launch{Project: "shop", Agent: "mate-shop", Dir: l.w.MateDir("shop"), Program: program, Harness: "claude", SessionID: session}, 4242)
 	if err := matehost.Dial(l.w.MateDir("shop")).Deliver(context.Background(), "a line for the Mate"); err != nil {
 		t.Fatal(err)
@@ -526,9 +540,16 @@ func TestTheCoreRenewsAMateAnotherMateStarted(t *testing.T) {
 	if meta[spawn.MetaVersion] != "v2" || meta[spawn.MetaPID] != "4242" || meta[spawn.MetaSessionID] != session || launch.SessionID != session || len(launch.Args) == 0 {
 		t.Errorf("meta %v, launch %+v", meta, launch)
 	}
-	time.Sleep(100 * time.Millisecond)
-	if starts, signals := l.counts(); starts != 0 || signals != 0 || strings.Count(e.o.Stderr.(*bytes.Buffer).String(), "renewed") != 1 {
-		t.Errorf("starts = %d, signals = %d, log %s", starts, signals, e.o.Stderr)
+	time.Sleep(300 * time.Millisecond)
+	var told []string
+	for _, it := range matehost.History(matehost.HistoryPath(l.w.MateDir("shop")), 0) {
+		told = append(told, it.Text)
+	}
+	if got := strings.Join(told, ", "); got != "a line for the Mate, /compact" {
+		t.Errorf("the Mate was told %s", got)
+	}
+	if starts, signals := l.counts(); starts != 0 || signals != 0 {
+		t.Errorf("starts = %d, signals = %d", starts, signals)
 	}
 }
 

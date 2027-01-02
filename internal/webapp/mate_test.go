@@ -252,6 +252,22 @@ func TestACrewRunsWhileItIsOnATurn(t *testing.T) {
 	}
 }
 
+// An agent that ends between turns leaves the one before as it was.
+func TestAnAgentsEndCutsOnlyTheTurnItIsOn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), crewhost.LogName)
+	asked, done, exit := `{"at":"2026-12-31T09:00:00Z","kind":"asked","id":"a","text":"go"}`+"\n", `{"at":"2026-12-31T09:00:02Z","kind":"turn_end"}`+"\n", `{"at":"2026-12-31T09:00:03Z","kind":"exit"}`+"\n"
+	for log, want := range map[string]string{asked + done + exit: "completed", asked + exit: "interrupted"} {
+		if err := os.WriteFile(path, []byte(log), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		b := &builder{thread: "crew.p.c"}
+		b.crewThread(path)
+		if got := b.run()["status"]; got != want {
+			t.Errorf("%s is %v, want %s", log, got, want)
+		}
+	}
+}
+
 func TestAnInterruptedTurnIsNoFailure(t *testing.T) {
 	for text, want := range map[string]string{harness.DirectInterrupted: "interrupted", "the model is gone": "failed"} {
 		dir := t.TempDir()
