@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
 	"github.com/nguyenngocanh94/mate/internal/loopstat"
+	"github.com/nguyenngocanh94/mate/internal/matehost"
 	"github.com/nguyenngocanh94/mate/internal/notifications"
 	"github.com/nguyenngocanh94/mate/internal/query"
 	"github.com/nguyenngocanh94/mate/internal/recovery"
@@ -73,6 +75,11 @@ type hostWatch struct {
 	// engine's action lock on the Project); acted is false when there was
 	// nothing left to do, or an action of a UI held the Mate and decides.
 	restart func(ctx context.Context, project, pid string) (recovery.Item, bool)
+	// renew gives the live host of project what this mate runs a Mate with,
+	// when another mate started it: a host outlives a core, and its launch
+	// with it. done is false to be asked again at the next check; line is for
+	// the log. Nil renews nothing.
+	renew func(ctx context.Context, project string) (line string, done bool)
 	// changed drops the engine's cached snapshot once what the loop says
 	// about a Mate changed.
 	changed func()
@@ -145,6 +152,8 @@ type watchedHost struct {
 	// gaveUp is true once the limit was reached, until mate.meta records
 	// another host (a start of the captain's) or none.
 	gaveUp bool
+	// renewed is true once renew is done with this host.
+	renewed bool
 	// dirty is true when what the loop says about this Mate changed in
 	// this check, so the cached snapshot is dropped once it is published.
 	dirty bool
@@ -256,6 +265,12 @@ func (h *hostWatch) checkOne(ctx context.Context, project, pid string) {
 	}
 	if alive {
 		m.suspect = false
+		if h.renew != nil && !m.renewed {
+			var line string
+			if line, m.renewed = h.renew(ctx, project); line != "" {
+				h.say(line)
+			}
+		}
 		return
 	}
 	if !m.suspect {
@@ -365,10 +380,51 @@ func (e *Engine) newHostWatch() *hostWatch {
 			}
 			return recovery.RestartHost(ctx, ws, deps, project, pid, hold)
 		},
+		renew:   e.renewMate,
 		changed: e.Invalidate,
 		tell:    e.tellHostGivenUp,
 		log:     e.stderr(),
 	}
+}
+
+// renewMate is hostWatch.renew: between two turns, and never beside an action
+// of a UI's or a line on its way to the Mate. The conversation goes on.
+func (e *Engine) renewMate(ctx context.Context, project string) (line string, done bool) {
+	ws, deps := e.o.Workspace, e.o.Spawn
+	meta, err := ws.ReadMateMeta(project)
+	if err != nil {
+		return "", false
+	}
+	if !spawn.MateOutdated(deps, meta) {
+		return "", true
+	}
+	// Asked first: a renewal writes the Mate's directory before its host can
+	// refuse, and a turn may be reading it.
+	now, err := matehost.Dial(ws.MateDir(project)).State(ctx)
+	if err != nil || now.Busy || now.Queued > 0 || len(now.Held) > 0 {
+		return "", false
+	}
+	if e.locks.take(project, project, coreapi.ActionRestartMate) != nil {
+		return "", false
+	}
+	defer e.locks.release(project)
+	release, ok, err := ws.TryMateMaintenance(project, true)
+	if err != nil || !ok {
+		return "", false
+	}
+	defer release()
+	res, err := spawn.RenewMate(ctx, ws, deps, project)
+	switch {
+	case errors.As(err, new(*matehost.BusyError)) || ctx.Err() != nil:
+		return "", false
+	case err != nil:
+		return fmt.Sprintf("Mate %s still runs as an older mate started it: %s; restart it", project, firstLine(err.Error())), true
+	}
+	line = fmt.Sprintf("Mate %s: renewed for mate %s", project, deps.Version)
+	if res.ResumeNote != "" {
+		line += "; " + res.ResumeNote
+	}
+	return line, true
 }
 
 // tellHostGivenUp sends the captain the native notification that a Mate's

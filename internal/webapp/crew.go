@@ -47,6 +47,9 @@ func (s *Server) serveCrew(w http.ResponseWriter, r *http.Request) {
 		reply(w, obj{"can": []string{}}) // a Mate, or a Crew that has closed
 	default:
 		out := obj{"base": c.Repo.Value.DefaultBranch, "can": s.can(c), "pr": s.LandsByPR != nil && s.LandsByPR(project, crew)}
+		if old := s.chats("crew." + project + "." + crew); old != nil {
+			out["chats"] = old
+		}
 		if s.CompactsAt != nil && s.Act != nil {
 			if own, standard, ok := s.CompactsAt(project, crew); ok {
 				out["compact"] = obj{"own": own, "standard": standard}

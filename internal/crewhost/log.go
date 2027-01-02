@@ -2,6 +2,7 @@ package crewhost
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -78,7 +79,12 @@ const tailBytes = 256 << 10
 // Tail is the last n items the Crew in crewDir left, oldest first. A Crew
 // no host ever ran has none.
 func Tail(crewDir string, n int) ([]Item, error) {
-	items, err := (&LogReader{Dir: crewDir}).Next()
+	return TailFile(filepath.Join(crewDir, LogName), n)
+}
+
+// TailFile is Tail of the log at path, wherever it was moved to.
+func TailFile(path string, n int) ([]Item, error) {
+	items, err := (&LogReader{path: path}).Next()
 	if len(items) > n {
 		items = items[len(items)-n:]
 	}
@@ -88,15 +94,16 @@ func Tail(crewDir string, n int) ([]Item, error) {
 // LogReader reads a Crew's log as it grows.
 type LogReader struct {
 	// Dir is the Crew's directory.
-	Dir string
-	at  int64
+	Dir  string
+	path string // of the log, when it is not Dir's
+	at   int64
 }
 
 // Next is the items the log gained since the last call; the first call
 // returns the log's end. A line still being written is left for a later
 // call.
 func (r *LogReader) Next() ([]Item, error) {
-	f, err := os.Open(filepath.Join(r.Dir, LogName))
+	f, err := os.Open(cmp.Or(r.path, filepath.Join(r.Dir, LogName)))
 	if os.IsNotExist(err) {
 		return nil, nil
 	}

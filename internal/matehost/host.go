@@ -612,6 +612,9 @@ func (h *Host) Reload(l Launch) error {
 	h.runner.Launch, h.runner.turns = l, 0
 	ev := h.eventLocked(nil)
 	ev.Note = "context refreshed; new session " + l.SessionID
+	if l.SessionID == cur.SessionID {
+		ev.Note = "Mate đã nhận cấu hình của bản mate mới, vẫn trong cuộc trò chuyện này"
+	}
 	h.mu.Unlock()
 	h.emit(ev)
 	return nil

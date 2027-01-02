@@ -114,8 +114,12 @@ func (s *Server) serveMate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := snap.Projects[i]
-	off := mateOff(p)
-	reply(w, obj{"off": off, "can": off && s.Act != nil, "fresh": s.mate(p).fresh, "source": len(p.Repos.Value) > 0})
+	off, empty, chats := mateOff(p), s.mate(p).fresh, s.chats("mate."+project)
+	out := obj{"off": off, "can": off && s.Act != nil, "fresh": empty && len(chats) == 0, "source": len(p.Repos.Value) > 0}
+	if empty && len(chats) > 0 {
+		out["last"] = chats[0]
+	}
+	reply(w, out)
 }
 
 // mateIsOff is how the core refuses what only a running Mate takes.

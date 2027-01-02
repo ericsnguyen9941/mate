@@ -262,7 +262,7 @@ func TestAnInterruptedTurnIsNoFailure(t *testing.T) {
 			t.Fatal(err)
 		}
 		b := &builder{thread: "crew.p.c"}
-		b.crewThread(dir)
+		b.crewThread(filepath.Join(dir, crewhost.LogName))
 		if got := b.run()["status"]; got != want {
 			t.Errorf("a turn that ended with %q is %v, want %s", text, got, want)
 		}

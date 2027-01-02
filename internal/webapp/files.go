@@ -266,7 +266,8 @@ func (s *Server) assetURL(ctx context.Context, thread, name string) (obj, error)
 		if err != nil {
 			return nil, err
 		}
-		project, _, _ := parseThread(thread)
+		live, _ := liveThread(thread)
+		project, _, _ := parseThread(live)
 		cwd = s.MateDir(project)
 		if dir, _ := t["worktreePath"].(string); dir != "" {
 			cwd = dir

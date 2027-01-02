@@ -696,6 +696,9 @@ func (s *Server) once(id string, run func() error) error {
 
 // Thread ids: "mate.<project>" and "crew.<project>.<crew>".
 func parseThread(id string) (project, crew string, ok bool) {
+	if _, old := liveThread(id); old {
+		return "", "", false
+	}
 	kind, rest, _ := strings.Cut(id, ".")
 	if kind == "mate" {
 		return rest, "", rest != ""
@@ -875,7 +878,9 @@ func (s *Server) mate(p query.ProjectNode) *builder {
 	s.mu.Lock()
 	aside := maps.Clone(s.aside[id])
 	s.mu.Unlock()
-	return s.built(id, fmt.Sprint(one, "|", two, "|", now.n, aside), func(b *builder) {
+	chat := chatsKey(dir)
+	return s.built(id, fmt.Sprint(one, "|", two, "|", now.n, aside, chat), func(b *builder) {
+		b.chat = chat
 		b.provider, b.model = s.provider(p.Mate.Designated.Value.HarnessKind), "default"
 		b.mateThread(turns, now, news, aside)
 	})
@@ -883,13 +888,18 @@ func (s *Server) mate(p query.ProjectNode) *builder {
 
 func (s *Server) crew(project string, c query.CrewNode) *builder {
 	dir := s.CrewDir(project, c.CrewID)
-	key := ""
-	if info, err := os.Stat(filepath.Join(dir, crewhost.LogName)); err == nil {
-		key = fmt.Sprint(info.Size(), info.ModTime().UnixNano())
+	log, chat := filepath.Join(dir, crewhost.LogName), chatsKey(dir)
+	key := fmt.Sprint(chat)
+	if info, err := os.Stat(log); err == nil {
+		key = fmt.Sprint(chat, info.Size(), info.ModTime().UnixNano())
 	}
 	return s.built("crew."+project+"."+c.CrewID, key, func(b *builder) {
 		b.provider, b.model = s.provider(c.HarnessKind), cmp.Or(c.Model, "default")
-		b.crewThread(dir)
+		b.chat = chat
+		b.crewThread(log)
+		if chat == 0 && len(b.items) == 0 {
+			b.oldCrew(dir)
+		}
 	})
 }
 
@@ -940,7 +950,8 @@ func (b *builder) shell(project, title string, created time.Time, status string,
 
 // thread is one conversation, and what the page knows it by.
 func (s *Server) thread(ctx context.Context, id string) (*builder, obj, error) {
-	project, crew, ok := parseThread(id)
+	live, old := liveThread(id)
+	project, crew, ok := parseThread(live)
 	if !ok {
 		return nil, nil, fmt.Errorf("no thread %q", id)
 	}
@@ -952,11 +963,17 @@ func (s *Server) thread(ctx context.Context, id string) (*builder, obj, error) {
 		if p.ProjectID != project {
 			continue
 		}
+		if old && crew == "" {
+			return s.putAway(id, p, nil)
+		}
 		if crew == "" {
 			b := s.mate(p)
 			return b, b.base(project, "Mate", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), true, "", ""), nil
 		}
 		for _, c := range p.Crews {
+			if c.CrewID == crew && old {
+				return s.putAway(id, p, &c)
+			}
 			if c.CrewID == crew {
 				b := s.crew(project, c)
 				return b, b.base(project, crewTitle(c), s.openedAt(c), false, c.Worktree.Value.Branch, s.worktree(c)), nil

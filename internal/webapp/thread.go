@@ -57,6 +57,9 @@ type builder struct {
 	// and greetings how often the app has.
 	fresh     bool
 	greetings int
+	// chat is which of the agent's chats this is: one more with each that was
+	// put away.
+	chat int
 }
 
 // waiting is a message the Mate has not started on. The page shows it over
@@ -410,6 +413,9 @@ func (b *builder) allRuns() []obj {
 // the thread as it is: a run, message or row that is new or no longer the
 // same. ok is false when some went away, which only a snapshot can say.
 func (b *builder) changes(was *builder, at string) (events []any, ok bool) {
+	if b.chat != was.chat {
+		return nil, false
+	}
 	ok = true
 	diff := func(was, now []obj, fresh, changed string) {
 		old := make(map[any]obj, len(was))
@@ -449,15 +455,9 @@ var eventCount atomic.Int64
 // crewLimit is how many lines of a Crew's log the page looks back over.
 const crewLimit = 4000
 
-// crewThread is a Crew's own words and steps: its host's log. A Crew an
-// older mate ran in a pane left none, and shows its brief and what it
-// reported.
-func (b *builder) crewThread(crewDir string) {
-	items, _ := crewhost.Tail(crewDir, crewLimit)
-	if len(items) == 0 {
-		b.oldCrew(crewDir)
-		return
-	}
+// crewThread is a Crew's own words and steps: its host's log, at path.
+func (b *builder) crewThread(path string) {
+	items, _ := crewhost.TailFile(path, crewLimit)
 	if len(items) == crewLimit { // cut: begin at a message, so rows keep their ids
 		first := slices.IndexFunc(items, func(it crewhost.Item) bool { return it.Kind == crewhost.ItemAsked })
 		items = items[max(0, first):]
@@ -508,6 +508,7 @@ func (b *builder) crewThread(crewDir string) {
 	}
 }
 
+// oldCrew is a Crew an older mate ran in a pane, which left no log: its brief.
 func (b *builder) oldCrew(crewDir string) {
 	brief := filepath.Join(crewDir, "brief.md")
 	text, err := os.ReadFile(brief)

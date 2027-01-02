@@ -98,6 +98,10 @@ type RelaunchOptions struct {
 	// asked for: in its conversation, and still waiting if it waited. It is
 	// what Lost does for a dead host, but a live agent is ended first.
 	Keep bool
+	// NewChat puts what the crew's agent said so far away (store.PutChatAway)
+	// once it has ended, so the UIs begin at this start. What the agent
+	// remembers is for Resume and Keep to say. A crew on a node keeps its log.
+	NewChat bool
 	// Autocompact, when not nil, is the crew's own compaction threshold from
 	// this start on, 0 for the workspace's.
 	Autocompact *int
@@ -338,6 +342,11 @@ func (h thisMachine) relaunch(ctx context.Context, project, crew, note string, m
 	untaken, unread, err := untakenOrders(w, project, crew, ordinal+1, inputPath)
 	if err != nil {
 		startNote = "may have missed the first line of its last start: " + oneLineErr(err)
+	}
+	if opt.NewChat {
+		if err := store.PutChatAway(filepath.Join(w.CrewDir(project, crew), crewhost.LogName), deps.now()); err != nil && startNote == "" {
+			startNote = "still shows its chat so far: " + oneLineErr(err)
+		}
 	}
 	waiting, asked := "", ""
 	if (opt.Lost || opt.Keep) && len(untaken) == 0 {

@@ -19,7 +19,13 @@ var projectActions = map[string]coreapi.Action{
 
 func (s *Server) projectHandler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/mate/project", func(w http.ResponseWriter, _ *http.Request) { reply(w, obj{"can": s.Act != nil}) })
+	mux.HandleFunc("GET /api/mate/project", func(w http.ResponseWriter, r *http.Request) {
+		out := obj{"can": s.Act != nil}
+		if old := s.chats("mate." + r.URL.Query().Get("project")); old != nil {
+			out["chats"] = old
+		}
+		reply(w, out)
+	})
 	mux.HandleFunc("POST /api/mate/project", s.actOnProject)
 	return http.NewCrossOriginProtection().Handler(mux)
 }

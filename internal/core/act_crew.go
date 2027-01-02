@@ -43,14 +43,14 @@ func (e *Engine) stopCrew(ctx context.Context, req coreapi.ActionRequest) (strin
 // calls the same function `mate crew relaunch` calls, so a UI and the
 // command line report one event in the same words, and it passes no note:
 // a UI has no place to type one, and the crew's `.status` file already
-// carries what it said before its agent ended.
+// carries what it said before its agent ended. Its chat begins anew with it.
 func (e *Engine) relaunchCrew(ctx context.Context, req coreapi.ActionRequest) (string, error) {
 	ws, deps := e.o.Workspace, e.o.Spawn
 	if req.Target == "" || req.Crew == "" {
 		return "", observability.NewError(observability.CodeUsage,
 			"restart crew needs both a Project and one of its Crews; the request named "+req.Target+"/"+req.Crew)
 	}
-	res, err := spawn.RelaunchCrew(ctx, ws, deps, req.Target, req.Crew, "")
+	res, err := spawn.RelaunchCrew(ctx, ws, deps, req.Target, req.Crew, "", spawn.RelaunchOptions{NewChat: true})
 	if err != nil {
 		return "", err
 	}

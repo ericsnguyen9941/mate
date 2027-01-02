@@ -43,6 +43,31 @@ async function run(doing: string, done: string, path: string, body: object, say 
   }
 }
 
+/** A chat a restart put away: a thread of its own, and when it ended. */
+export type OldChat = { readonly thread: string; readonly at: string };
+
+/** When a chat put away ended, as the menu and the page name it. */
+export function endedAt(chat: OldChat) {
+  const at = new Date(chat.at);
+  const time = at.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
+  return at.toDateString() === new Date().toDateString()
+    ? `${time} hôm nay`
+    : `${time} ${at.toLocaleDateString("vi-VN")}`;
+}
+
+/** The chats put away, each to open and read: nothing where there are none. */
+const oldChats = (chats: readonly OldChat[] = []) =>
+  chats.length === 0
+    ? []
+    : [
+        {
+          id: "chats",
+          label: "Chat đã lưu trữ",
+          separatorBefore: true,
+          children: chats.map((chat) => ({ id: chat.thread, label: `Tới ${endedAt(chat)}` })),
+        },
+      ];
+
 type Deed = "restart" | "remove" | "delete";
 
 const DEEDS: Record<
@@ -51,7 +76,7 @@ const DEEDS: Record<
 > = {
   restart: {
     question: (name) =>
-      `Khởi động lại Mate và mọi Crew đang chạy của ${name}?\nViệc đang làm dở bị ngắt ngay. Agent nào cũng chạy tiếp trong đúng cuộc trò chuyện cũ.`,
+      `Khởi động lại Mate và mọi Crew đang chạy của ${name}?\nViệc đang làm dở bị ngắt ngay. Chat cũ vào lưu trữ và khung chat bắt đầu lại, còn agent vẫn nhớ việc cũ để làm tiếp.`,
     doing: "Đang khởi động lại",
     done: "Mate và Crew đã chạy lại",
   },
@@ -80,28 +105,36 @@ export function useProjectMenu(onOpen: (thread: ScopedThreadRef) => void) {
     look: { readonly alone: boolean; readonly toggle: () => void },
     isOpen: boolean,
   ) => {
-    const { can } = await ask<{ can: boolean }>("project").catch(() => ({ can: false }));
+    const { can, chats } = await ask<{ can: boolean; chats?: OldChat[] }>(
+      `project?project=${encodeURIComponent(project.id)}`,
+    ).catch(() => ({ can: false, chats: [] }));
     const items = [
       ...(projects.length > 1
-        ? [{ id: "look" as const, label: look.alone ? "Xem mọi dự án" : "Chỉ xem dự án này" }]
+        ? [{ id: "look", label: look.alone ? "Xem mọi dự án" : "Chỉ xem dự án này" }]
         : []),
       ...(can
         ? [
             {
-              id: "restart" as const,
+              id: "restart",
               label: "Khởi động lại Mate và Crew…",
               separatorBefore: projects.length > 1,
             },
-            { id: "remove" as const, label: "Gỡ khỏi mate…", separatorBefore: true },
-            { id: "delete" as const, label: "Xóa dự án…", destructive: true },
+            ...oldChats(chats),
+            { id: "remove", label: "Gỡ khỏi mate…", separatorBefore: true },
+            { id: "delete", label: "Xóa dự án…", destructive: true },
           ]
-        : []),
+        : oldChats(chats)),
     ];
     if (items.length === 0) return;
     const api = ensureLocalApi();
-    const picked = await api.contextMenu.show<"look" | Deed>(items, at);
-    if (picked === null) return;
-    if (picked === "look") return look.toggle();
+    const choice = await api.contextMenu.show<string>(items, at);
+    if (choice === null) return;
+    if (choice === "look") return look.toggle();
+    if (!(choice in DEEDS)) {
+      onOpen({ environmentId: project.environmentId, threadId: ThreadId.make(choice) });
+      return;
+    }
+    const picked = choice as Deed;
     const { question, doing, done } = DEEDS[picked];
     const sure = await api.dialogs.confirm(
       question(project.title),
@@ -142,32 +175,48 @@ export function useProjectMenu(onOpen: (thread: ScopedThreadRef) => void) {
 const CHOICES = [200_000, 300_000, 400_000, 500_000, 700_000] as const;
 const size = (tokens: number) => `${Math.round(tokens / 1000)}k`;
 
-/** The menu of a Crew: how large its context grows before it compacts. */
-export async function openCrewMenu(thread: ScopedThreadRef, title: string, at: Position) {
-  const { compact } = await ask<{ compact?: { own: number; standard: number } }>(
-    `crew?thread=${encodeURIComponent(thread.threadId)}`,
-  ).catch(() => ({ compact: undefined }));
+/** The menu of a Crew: how large its context grows before it compacts, and its old chats. */
+export async function openCrewMenu(
+  thread: ScopedThreadRef,
+  title: string,
+  at: Position,
+  onOpen: (thread: ScopedThreadRef) => void,
+) {
+  const { compact, chats } = await ask<{
+    compact?: { own: number; standard: number };
+    chats?: OldChat[];
+  }>(`crew?thread=${encodeURIComponent(thread.threadId)}`).catch(() => ({
+    compact: undefined,
+    chats: [],
+  }));
   const api = ensureLocalApi();
   const head = { id: "", label: "Tự compact khi context tới", header: true };
   if (!compact) {
-    await api.contextMenu.show(
-      [head, { id: "none", label: "Chưa chỉnh được với Crew này", disabled: true }],
+    const old = await api.contextMenu.show<string>(
+      [
+        head,
+        { id: "none", label: "Chưa chỉnh được với Crew này", disabled: true },
+        ...oldChats(chats),
+      ],
       at,
     );
+    if (old !== null) onOpen({ ...thread, threadId: ThreadId.make(old) });
     return;
   }
   const standard = compact.standard > 0 ? size(compact.standard) : "agent tự chọn";
   const own = CHOICES.some((tokens) => tokens === compact.own) || compact.own === 0 ? [] : [compact.own];
-  const picked = await api.contextMenu.show(
+  const picked = await api.contextMenu.show<string>(
     [
       head,
       { id: "0", label: `Như cả thư mục làm việc (${standard})`, checked: compact.own === 0 },
       ...[...CHOICES, ...own]
         .toSorted((a, b) => a - b)
         .map((tokens) => ({ id: String(tokens), label: size(tokens), checked: compact.own === tokens })),
+      ...oldChats(chats),
     ],
     at,
   );
+  if (picked?.includes("@")) return onOpen({ ...thread, threadId: ThreadId.make(picked) });
   if (picked === null || Number(picked) === compact.own) return;
   const tokens = Number(picked);
   const level = tokens === 0 ? standard : size(tokens);

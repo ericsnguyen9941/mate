@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nguyenngocanh94/mate/internal/config"
 	"github.com/nguyenngocanh94/mate/internal/github"
 	"github.com/nguyenngocanh94/mate/internal/gitx"
 	"github.com/nguyenngocanh94/mate/internal/harness"
@@ -62,6 +63,10 @@ const (
 	// or ModePane is what an older mate wrote for one it ran in a pane
 	// (store.MateInPane). A stop keeps it.
 	MetaMode = store.MetaMateMode
+	// MetaVersion is the mate that prepared a Mate's launch (Deps.Version).
+	// A host outlives the mate that started it and keeps the launch it was
+	// given, so a newer mate renews it (RenewMate).
+	MetaVersion = "mate_version"
 	// MetaPID and MetaSocket are a Mate's host (CON-225): its pid and the
 	// socket it answers on. A Mate's meta has no pane, tab or workspace; a
 	// stop drops both.
@@ -118,6 +123,9 @@ type Deps struct {
 	// Binary is the absolute path of the mate binary the Mate invokes.
 	// Empty means os.Executable.
 	Binary string
+	// Version is the version of this mate, which a Mate's meta records with
+	// its launch (MetaVersion); empty records none, and renews no Mate.
+	Version string
 	// ReadinessTimeout bounds the wait for a Mate's host to answer on its
 	// socket. Zero means DefaultReadinessTimeout.
 	ReadinessTimeout time.Duration
@@ -149,7 +157,7 @@ type Deps struct {
 // LiveDeps is what the CLI uses: the harnesses the binary was built with, and
 // this machine's processes.
 func LiveDeps(harnesses harness.Registry) Deps {
-	return Deps{Harnesses: harnesses, Cleaner: teardown.Live()}
+	return Deps{Harnesses: harnesses, Cleaner: teardown.Live(), Version: config.Version}
 }
 
 // Cleaner is what a crew stop asks to tear a worktree's resources down.

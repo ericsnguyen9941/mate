@@ -478,6 +478,60 @@ func TestTheCoreRestartsAKilledHostOnItsSession(t *testing.T) {
 	}
 }
 
+// A host that another mate started takes this one's launch between two turns,
+// once, in its own process and conversation.
+func TestTheCoreRenewsAMateAnotherMateStarted(t *testing.T) {
+	l := newLiveHosts(t)
+	l.deps.Version = "v2"
+	recordHost(t, l.w, "shop", 4242)
+	bin := t.TempDir()
+	program := filepath.Join(bin, "claude")
+	if err := os.WriteFile(program, []byte(slowTurn), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const session = "11111111-2222-3333-4444-555555555555"
+	l.serve(matehost.Launch{Project: "shop", Agent: "mate-shop", Dir: l.w.MateDir("shop"), Program: program, Harness: "claude", SessionID: session}, 4242)
+	if err := matehost.Dial(l.w.MateDir("shop")).Deliver(context.Background(), "a line for the Mate"); err != nil {
+		t.Fatal(err)
+	}
+	e := l.engine(t)
+	defer e.Stop()
+	renewed := func() map[string]string {
+		meta, err := l.w.ReadMateMeta("shop")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if meta[spawn.MetaVersion] == "" {
+			return nil
+		}
+		return meta
+	}
+	time.Sleep(150 * time.Millisecond)
+	if meta := renewed(); meta != nil {
+		t.Fatalf("renewed in the middle of a turn: %v", meta)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "release"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); renewed() == nil; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("never renewed: %s", e.o.Stderr)
+		}
+	}
+	launch, err := matehost.ReadLaunch(l.w.MateDir("shop"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := renewed()
+	if meta[spawn.MetaVersion] != "v2" || meta[spawn.MetaPID] != "4242" || meta[spawn.MetaSessionID] != session || launch.SessionID != session || len(launch.Args) == 0 {
+		t.Errorf("meta %v, launch %+v", meta, launch)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if starts, signals := l.counts(); starts != 0 || signals != 0 || strings.Count(e.o.Stderr.(*bytes.Buffer).String(), "renewed") != 1 {
+		t.Errorf("starts = %d, signals = %d, log %s", starts, signals, e.o.Stderr)
+	}
+}
+
 // slowTurn plays `claude -p`: it waits for a file named release beside it,
 // then answers like stream-json.
 const slowTurn = `#!/bin/sh

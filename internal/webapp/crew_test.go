@@ -17,7 +17,9 @@ import (
 func TestTheCaptainMergesACrewFromThePage(t *testing.T) {
 	var did []coreapi.ActionRequest
 	refusal := error(nil)
+	dir := t.TempDir()
 	s, err := New(t.Context(), Options{Log: func(string) {}, UI: fstest.MapFS{},
+		MateDir: func(string) string { return dir }, CrewDir: func(string, string) string { return dir },
 		LandsByPR:  func(_, crew string) bool { return crew == "c" },
 		CompactsAt: func(string, string) (int, int, bool) { return 400_000, 200_000, true },
 		Act: func(_ context.Context, r coreapi.ActionRequest) (string, error) {

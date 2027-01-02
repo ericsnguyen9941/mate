@@ -24,7 +24,7 @@ const QUESTIONS: Record<Action, (base: string, pr: boolean) => string> = {
   merge: (base, pr) =>
     `${pr ? "Merge PR của Crew này trên GitHub" : `Merge nhánh của Crew này vào ${base}`}?\nXong thì Crew đóng lại, nhánh và thư mục làm việc của nó được dọn.`,
   restart_crew: () =>
-    "Khởi động lại Crew này?\nAgent chạy trong phiên mới và đọc lại brief. Code đang làm giữ nguyên, nhưng nó không nhớ cuộc trò chuyện cũ.",
+    "Khởi động lại Crew này?\nAgent chạy trong phiên mới và đọc lại brief. Code đang làm giữ nguyên, nhưng nó không nhớ cuộc trò chuyện cũ. Chat cũ vào lưu trữ.",
   rebase: (base) =>
     `Chưa merge được, vì ${base} đã có commit mới.\nNhờ Crew đưa nhánh lên ${base} mới và kiểm lại? Khi nó báo xong thì bấm Merge lần nữa.`,
   stop: () =>

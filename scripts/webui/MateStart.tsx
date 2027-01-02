@@ -1,14 +1,19 @@
 // mate's own, over the composer of a Mate (docs/plans/app-design.md, 4.3): one
 // that is off is turned on here, and one nobody has given any work has three
 // first jobs to pick from, which go into the composer and no further. mate's
-// server (internal/webapp/setup.go) says which it is.
+// server (internal/webapp/setup.go) says which it is. A chat that a restart put
+// away (internal/webapp/chats.go) has no composer, and says so here.
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { PowerIcon } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
+import { ArchiveIcon, PowerIcon } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import type { ComposerHandleRef } from "~/composerHandleContext";
 import { useComposerDraftStore, useComposerThreadDraft } from "~/composerDraftStore";
+import { buildThreadRouteParams } from "~/threadRoutes";
 
+import { endedAt, type OldChat } from "../MateMenu";
 import { sentence } from "../MateSetup";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
@@ -21,6 +26,8 @@ type Mate = {
   readonly fresh: boolean;
   /** Its Project has a repo. */
   readonly source: boolean;
+  /** The chat a restart put away, while nothing is said in this one. */
+  readonly last?: OldChat;
 };
 
 type Job = { readonly title: string; readonly text: string };
@@ -50,18 +57,48 @@ const ENDPOINT = "/api/mate/mate";
 
 type Props = { readonly threadRef: ScopedThreadRef; readonly composerRef: ComposerHandleRef };
 
+/** A chat that was put away is for reading. */
+export const isPutAway = (threadId: string) => threadId.includes("@");
+
 export function MateStart({
   threadRef,
   composerRef,
 }: Pick<Props, "composerRef"> & { readonly threadRef: ScopedThreadRef | null }) {
+  if (threadRef && isPutAway(threadRef.threadId)) return <PutAway threadRef={threadRef} />;
   if (!threadRef?.threadId.startsWith("mate.")) return null;
   return <OfMate key={threadRef.threadId} threadRef={threadRef} composerRef={composerRef} />;
+}
+
+const BAR =
+  "mb-2 flex items-center gap-3 rounded-xl border bg-card px-3.5 py-2.5 text-sm text-card-foreground";
+
+function useOpenChat({ environmentId }: ScopedThreadRef) {
+  const navigate = useNavigate();
+  return (threadId: string) =>
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams({ environmentId, threadId: ThreadId.make(threadId) }),
+    });
+}
+
+function PutAway({ threadRef }: Pick<Props, "threadRef">) {
+  const open = useOpenChat(threadRef);
+  return (
+    <div className={BAR}>
+      <ArchiveIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+      <span className="min-w-0 flex-1">Chat đã lưu trữ, chỉ để xem lại.</span>
+      <Button size="sm" onClick={() => open(threadRef.threadId.split("@")[0]!)}>
+        Về chat đang dùng
+      </Button>
+    </div>
+  );
 }
 
 function OfMate({ threadRef, composerRef }: Props) {
   const { threadId } = threadRef;
   const [mate, setMate] = useState<Mate | null>(null);
   const [starting, setStarting] = useState(false);
+  const open = useOpenChat(threadRef);
 
   const refresh = useCallback(async () => {
     const answer = await fetch(`${ENDPOINT}?thread=${encodeURIComponent(threadId)}`);
@@ -99,6 +136,23 @@ function OfMate({ threadRef, composerRef }: Props) {
     }
   };
 
+  if (mate && !mate.off && mate.last) {
+    const { last } = mate;
+    return (
+      <div className={BAR}>
+        <ArchiveIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        <span className="min-w-0 flex-1">
+          Chat cũ tới {endedAt(last)} đã vào lưu trữ.
+          <span className="block text-xs text-muted-foreground">
+            Mate vẫn nhớ việc cũ, cứ nhắn tiếp như thường.
+          </span>
+        </span>
+        <Button size="sm" variant="outline" onClick={() => open(last.thread)}>
+          Xem chat cũ
+        </Button>
+      </div>
+    );
+  }
   if (!mate?.off) {
     return mate?.fresh ? (
       <Jobs
@@ -109,7 +163,7 @@ function OfMate({ threadRef, composerRef }: Props) {
     ) : null;
   }
   return (
-    <div className="mb-2 flex items-center gap-3 rounded-xl border bg-card px-3.5 py-2.5 text-sm text-card-foreground">
+    <div className={BAR}>
       <PowerIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
       <span className="min-w-0 flex-1">
         {starting ? "Đang bật Mate…" : "Mate đang tắt."}

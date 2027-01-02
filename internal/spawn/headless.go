@@ -139,6 +139,23 @@ var ErrNoReload = errors.New("the Mate cannot change session in place")
 // A *matehost.BusyError means a turn runs or waits: nothing changed.
 // ErrNoReload means the caller must stop and start the Mate instead.
 func ReloadMate(ctx context.Context, w *store.Workspace, deps Deps, project string) (StartResult, error) {
+	return reloadMate(ctx, w, deps, project, StartRequest{Fresh: true})
+}
+
+// MateOutdated reports whether the Mate meta records runs a launch that
+// another mate prepared.
+func MateOutdated(deps Deps, meta map[string]string) bool {
+	return deps.Version != "" && store.MateHosted(meta) && meta[MetaVersion] != deps.Version
+}
+
+// RenewMate is ReloadMate in the conversation the Mate is in: its host takes
+// the launch this mate prepares - tools, settings, manual - and goes on from
+// there. A conversation the harness no longer has begins anew, as on a start.
+func RenewMate(ctx context.Context, w *store.Workspace, deps Deps, project string) (StartResult, error) {
+	return reloadMate(ctx, w, deps, project, StartRequest{Resume: true})
+}
+
+func reloadMate(ctx context.Context, w *store.Workspace, deps Deps, project string, req StartRequest) (StartResult, error) {
 	if w == nil {
 		return StartResult{}, errUsage("spawn: a workspace is required")
 	}
@@ -179,12 +196,12 @@ func ReloadMate(ctx context.Context, w *store.Workspace, deps Deps, project stri
 	if err := prepareMateDir(w, deps, project, cfg, profile, mateDir, plugins.skills); err != nil {
 		return StartResult{}, err
 	}
-	fresh := resumeDecision{}
-	prep, err := prepareMateLaunch(ctx, w, deps, profile, mateDir, fresh, plugins.servers)
+	decision := checkResume(profile, decideResume(meta, kind, req))
+	prep, err := prepareMateLaunch(ctx, w, deps, profile, mateDir, decision, plugins.servers)
 	if err != nil {
 		return StartResult{}, err
 	}
-	hostLaunch, launch, err := buildHostLaunch(ctx, w, deps, project, profile, mateDir, fresh, prep, plugins.servers, meta[MetaAgent])
+	hostLaunch, launch, err := buildHostLaunch(ctx, w, deps, project, profile, mateDir, decision, prep, plugins.servers, meta[MetaAgent])
 	if err != nil {
 		return StartResult{}, err
 	}
@@ -201,7 +218,7 @@ func ReloadMate(ctx context.Context, w *store.Workspace, deps Deps, project stri
 	if err := matehost.WriteLaunch(mateDir, hostLaunch); err != nil {
 		return StartResult{}, err
 	}
-	return recordHeadless(w, deps, project, kind, mateDir, fresh, meta[MetaAgent], hostPID(meta), hostLaunch.SessionID, launchedAt, launch)
+	return recordHeadless(w, deps, project, kind, mateDir, decision, meta[MetaAgent], hostPID(meta), hostLaunch.SessionID, launchedAt, launch)
 }
 
 // recordHeadless writes mate.meta for a Mate whose host runs as pid, 0 for a
@@ -220,6 +237,9 @@ func recordHeadless(w *store.Workspace, deps Deps, project string, kind harness.
 	}
 	if pid > 0 {
 		meta[MetaPID] = strconv.Itoa(pid)
+	}
+	if deps.Version != "" {
+		meta[MetaVersion] = deps.Version
 	}
 	if launch.Model() != "" {
 		meta[MetaModel] = launch.Model()

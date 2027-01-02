@@ -12,6 +12,7 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/autopilot"
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
 	"github.com/nguyenngocanh94/mate/internal/harness"
+	"github.com/nguyenngocanh94/mate/internal/matehost"
 	"github.com/nguyenngocanh94/mate/internal/observability"
 	"github.com/nguyenngocanh94/mate/internal/outbox"
 	"github.com/nguyenngocanh94/mate/internal/query"
@@ -201,6 +202,10 @@ func (e *Engine) restartMate(ctx context.Context, req coreapi.ActionRequest) (st
 	if err != nil && !gone {
 		return "", err
 	}
+	chat := ""
+	if err := e.newMateChat(req.Target); err != nil {
+		chat = "; its chat so far stays: " + firstLine(err.Error())
+	}
 	res, err := spawn.StartMate(ctx, ws, deps, spawn.StartRequest{Project: req.Target, Resume: true, Harness: kind})
 	if err != nil {
 		return "", err
@@ -209,7 +214,13 @@ func (e *Engine) restartMate(ctx context.Context, req coreapi.ActionRequest) (st
 	if gone || stopped.AlreadyGone {
 		was = "the previous Mate was already gone"
 	}
-	return modeNote(res) + fmt.Sprintf("%s; %s; Mate %s is running on %s %s", stow.Outcome(), was, res.Agent, res.Harness, res.Place()), nil
+	return modeNote(res) + fmt.Sprintf("%s; %s; Mate %s is running on %s %s", stow.Outcome(), was, res.Agent, res.Harness, res.Place()) + chat, nil
+}
+
+// newMateChat puts the chat of a Mate that has stopped away, so the UIs begin
+// at its next start.
+func (e *Engine) newMateChat(project string) error {
+	return store.PutChatAway(matehost.HistoryPath(e.o.Workspace.MateDir(project)), e.now())
 }
 
 // restartHarness is the harness mate.meta records for the project's Mate,

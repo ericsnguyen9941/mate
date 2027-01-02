@@ -69,8 +69,8 @@ export function MateProjects({ openKey, onOpen }: ListProps) {
           const thread = scopeThreadRef(project.environmentId, ThreadId.make(`mate.${project.id}`));
           const open = scopedThreadKey(thread) === openKey;
           const look = () => keep(only ? null : projectKey(project));
-          // Its Mate, or one of its Crews: a Project's name has no dot.
-          const within = openKey?.split(":").at(-1)?.split(".")[1] === project.id;
+          // Its Mate, one of its Crews, or an old chat: a Project's name has no dot and no @.
+          const within = openKey?.split(":").at(-1)?.split(/[.@]/)[1] === project.id;
           return (
             <Row
               key={project.id}
@@ -147,7 +147,7 @@ export function MateCrews({ openKey, onOpen }: ListProps) {
               thread={scopeThreadRef(crew.environmentId, crew.id)}
               openKey={openKey}
               onOpen={onOpen}
-              onMenu={(at) => void openCrewMenu(scopeThreadRef(crew.environmentId, crew.id), crew.title, at)}
+              onMenu={(at) => void openCrewMenu(scopeThreadRef(crew.environmentId, crew.id), crew.title, at, onOpen)}
               className="flex-col gap-0.5 py-1.5"
             >
               <span className="w-full truncate" title={crew.title} dir="auto">

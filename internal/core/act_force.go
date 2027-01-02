@@ -19,8 +19,9 @@ import (
 // What the app page's menus on a Project and on a Crew ask for, and no other
 // UI does.
 
-// forceRestart is ActionForceRestart. One agent that does not come up keeps
-// none of the others down.
+// forceRestart is ActionForceRestart. Every agent goes on in the conversation
+// it remembers, and its chat in the UIs begins anew. One that does not come up
+// keeps none of the others down.
 func (e *Engine) forceRestart(ctx context.Context, req coreapi.ActionRequest) (string, error) {
 	ws, deps := e.o.Workspace, e.o.Spawn
 	if err := ws.RequireProject(req.Target); err != nil {
@@ -34,6 +35,9 @@ func (e *Engine) forceRestart(ctx context.Context, req coreapi.ActionRequest) (s
 		return "", err
 	}
 	var failed []error
+	if err := e.newMateChat(req.Target); err != nil {
+		failed = append(failed, fmt.Errorf("the Mate's chat so far stays: %w", err))
+	}
 	if _, err := spawn.StartMate(ctx, ws, deps, spawn.StartRequest{Project: req.Target, Resume: true, Harness: kind}); err != nil {
 		failed = append(failed, fmt.Errorf("the Mate: %w", err))
 	}
@@ -48,7 +52,7 @@ func (e *Engine) forceRestart(ctx context.Context, req coreapi.ActionRequest) (s
 			continue
 		}
 		if err == nil {
-			_, err = spawn.RelaunchCrew(ctx, ws, deps, req.Target, id, "", spawn.RelaunchOptions{Keep: true})
+			_, err = spawn.RelaunchCrew(ctx, ws, deps, req.Target, id, "", spawn.RelaunchOptions{Keep: true, NewChat: true})
 		}
 		if err != nil {
 			failed = append(failed, fmt.Errorf("crew %s: %w", id, err))

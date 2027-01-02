@@ -155,9 +155,11 @@ shutil.copy(os.path.join(own, "MateSetup.tsx"), SRC + "components/MateSetup.tsx"
 shutil.copy(os.path.join(own, "MateStart.tsx"), SRC + "components/chat/MateStart.tsx")
 edit(SRC + "components/ChatView.tsx",
      ('import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";\n',
-      'import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";\nimport { MateStart } from "./chat/MateStart";\n'),
+      'import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";\nimport { isPutAway, MateStart } from "./chat/MateStart";\n'),
      ("                    <ChildThreadApprovals\n",
-      "                    <MateStart threadRef={activeThreadRef} composerRef={composerRef} />\n                    <ChildThreadApprovals\n"))
+      "                    <MateStart threadRef={activeThreadRef} composerRef={composerRef} />\n                    <ChildThreadApprovals\n"),
+     ('                    <div className="relative">\n                      <ComposerSurface.Shell contextRow=',
+      '                    <div className="relative" hidden={isPutAway(threadId)}>\n                      <ComposerSurface.Shell contextRow='))
 
 edit(SRC + "components/chat/MessagesTimeline.tsx",
      ("<T>No messages yet</T>", "Chưa có tin nhắn"),

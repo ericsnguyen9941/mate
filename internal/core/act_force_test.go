@@ -11,10 +11,12 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/crewhost"
 	"github.com/nguyenngocanh94/mate/internal/harness/catalog"
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
+	"github.com/nguyenngocanh94/mate/internal/matehost"
 	"github.com/nguyenngocanh94/mate/internal/matehost/matehosttest"
 	"github.com/nguyenngocanh94/mate/internal/query"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/spawn/crewtest"
+	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
 // A Crew gets a threshold of its own, in the middle of its work and without
@@ -150,6 +152,12 @@ func TestAForcedRestartKeepsEveryConversation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	mateChat, crewChat := matehost.HistoryPath(w.MateDir("shop")), filepath.Join(w.CrewDir("shop", "k3"), crewhost.LogName)
+	for _, path := range []string{mateChat, crewChat} {
+		if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if said := restart(); said != "the Mate of shop and 1 crew(s) started again in their conversations" {
 		t.Error(said)
 	}
@@ -159,5 +167,16 @@ func TestAForcedRestartKeepsEveryConversation(t *testing.T) {
 	}
 	if l := mates.Launches(); len(l) != 2 {
 		t.Errorf("the Mate had %d starts", len(l))
+	}
+	// What was said is put away, whole; the chats begin anew.
+	for _, path := range []string{mateChat, crewChat} {
+		old := store.ChatsPutAway(filepath.Dir(path))
+		if len(old) == 0 {
+			t.Fatalf("%s was not put away", path)
+		}
+		kept, err := os.ReadFile(old[len(old)-1].Path)
+		if now, _ := os.ReadFile(path); err != nil || !strings.HasPrefix(string(kept), "{}\n") || strings.HasPrefix(string(now), "{}\n") {
+			t.Errorf("%s holds %q, and %q was put away (%v)", path, now, kept, err)
+		}
 	}
 }
