@@ -114,6 +114,20 @@ const (
 	// back. It is dangerous only in that it stops agents, so the confirmation
 	// is a plain `y`, not a typed name.
 	ActionRemoveProject Action = "remove_project"
+	// ActionForceRestart starts a Project's Mate and every Crew of it that has
+	// an agent again, at once and in the conversations they were in. Unlike
+	// ActionRestartMate it asks the Mate to record nothing first, and unlike
+	// ActionRestartCrew a Crew keeps its conversation; what an agent was in
+	// the middle of is cut. The app page's.
+	ActionForceRestart Action = "force_restart"
+	// ActionCrewContext gives a Crew a compaction threshold of its own, Input
+	// tokens, "0" for the workspace's again, and starts its agent again in its
+	// conversation, since the harness takes one only at launch. The app page's.
+	ActionCrewContext Action = "crew_context"
+	// ActionDeleteProject is ActionRemoveProject, after which what mate kept
+	// of the Project (`projects/<p>/`) goes to the machine's Trash. The repos
+	// stay. The app page's.
+	ActionDeleteProject Action = "delete_project"
 	// ActionOpenNews asks a Project's Mate REPL to open one news
 	// (Input is its id): Enter on a news in the box. It writes only the
 	// request the REPL reads, so it has no confirmation.

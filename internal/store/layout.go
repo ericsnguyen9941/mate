@@ -60,6 +60,10 @@ func (p Paths) StateDir() string { return filepath.Join(p.root, StateDirName) }
 // what it removed and what it could not (CON-114).
 func (p Paths) GCLog() string { return filepath.Join(p.StateDir(), "gc.log") }
 
+// UploadsDir is `.mate/uploads`, the files the captain sent an agent with a
+// message on the app page.
+func (p Paths) UploadsDir() string { return filepath.Join(p.StateDir(), "uploads") }
+
 // WorkspaceFile is `<root>/.mate/workspace.yaml`.
 func (p Paths) WorkspaceFile() string { return filepath.Join(p.StateDir(), workspaceFileName) }
 

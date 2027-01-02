@@ -124,6 +124,12 @@ func (e *Engine) ownAction(req coreapi.ActionRequest) coreapi.ActionFunc {
 		return e.clearComposer
 	case coreapi.ActionRemoveProject:
 		return e.removeProject
+	case coreapi.ActionForceRestart:
+		return e.forceRestart
+	case coreapi.ActionCrewContext:
+		return e.crewContext
+	case coreapi.ActionDeleteProject:
+		return e.deleteProject
 	case coreapi.ActionOpenNews:
 		return e.openNews
 	case coreapi.ActionOpenWork:

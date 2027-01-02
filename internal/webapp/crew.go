@@ -6,13 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
 	"github.com/nguyenngocanh94/mate/internal/query"
 )
 
 // What the page may do to a Crew beside talking to it: merge its branch,
-// start it over, close it. T3 Code has no such calls, so these are mate's
+// start it over, close it, set when it compacts. T3 Code has no such calls, so these are mate's
 // own (scripts/webui/MateCrewActions.tsx). Each is the core's action, whose
 // checks and words are those of the command line.
 
@@ -23,6 +24,7 @@ const rebase = "rebase"
 // crewActions are the ones the page has a control for.
 var crewActions = map[string]coreapi.Action{
 	"merge": coreapi.ActionMerge, "restart_crew": coreapi.ActionRestartCrew, "stop": coreapi.ActionStop,
+	"context": coreapi.ActionCrewContext,
 }
 
 // crewHandler answers both calls. Merging must not be another site's to ask
@@ -44,7 +46,13 @@ func (s *Server) serveCrew(w http.ResponseWriter, r *http.Request) {
 	case !open:
 		reply(w, obj{"can": []string{}}) // a Mate, or a Crew that has closed
 	default:
-		reply(w, obj{"base": c.Repo.Value.DefaultBranch, "can": s.can(c), "pr": s.LandsByPR != nil && s.LandsByPR(project, crew)})
+		out := obj{"base": c.Repo.Value.DefaultBranch, "can": s.can(c), "pr": s.LandsByPR != nil && s.LandsByPR(project, crew)}
+		if s.CompactsAt != nil && s.Act != nil {
+			if own, standard, ok := s.CompactsAt(project, crew); ok {
+				out["compact"] = obj{"own": own, "standard": standard}
+			}
+		}
+		reply(w, out)
 	}
 }
 
@@ -71,7 +79,10 @@ func (s *Server) can(c query.CrewNode) []string {
 }
 
 func (s *Server) actOnCrew(w http.ResponseWriter, r *http.Request) {
-	var in struct{ Thread, Action string }
+	var in struct {
+		Thread, Action string
+		Tokens         int // of a context
+	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<12)).Decode(&in); err != nil {
 		refuse(w, http.StatusBadRequest, err)
 		return
@@ -79,6 +90,11 @@ func (s *Server) actOnCrew(w http.ResponseWriter, r *http.Request) {
 	project, crew, ok := parseThread(in.Thread)
 	action, known := crewActions[in.Action]
 	req := coreapi.ActionRequest{Action: action, Target: project, TargetKind: "crew", Crew: crew}
+	ctx := r.Context()
+	if in.Action == "context" {
+		// A page that is closed half-way leaves no Crew with its agent ended.
+		req.Input, ctx = strconv.Itoa(in.Tokens), context.WithoutCancel(ctx)
+	}
 	if in.Action == rebase {
 		c, open, _ := s.openCrew(r.Context(), project, crew)
 		known, req.Action, req.TargetKind = open, coreapi.ActionReply, "project"
@@ -90,7 +106,7 @@ func (s *Server) actOnCrew(w http.ResponseWriter, r *http.Request) {
 	case s.Act == nil:
 		refuse(w, http.StatusForbidden, errors.New("this page only looks: mate app runs without --act"))
 	default:
-		said, err := s.Act(r.Context(), req)
+		said, err := s.Act(ctx, req)
 		if err != nil {
 			refuse(w, http.StatusConflict, err)
 			return

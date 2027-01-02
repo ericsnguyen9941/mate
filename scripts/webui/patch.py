@@ -81,7 +81,7 @@ edit(SRC + "components/chat/ChatHeader.tsx",
       "          ) : isServerThread && MATE_THREAD_MENU ? (\n            <SharedTooltipTrigger"),
      ("    if (renamingTitle !== null) return;\n    if (!isServerThread && onOpenProjectSettings",
       "    if (!MATE_THREAD_MENU || renamingTitle !== null) return;\n    if (!isServerThread && onOpenProjectSettings"))
-# No fork, and no reply that quotes: mate takes words only.
+# No fork, and no reply that quotes: mate takes words and files only.
 edit(SRC + "components/chat/TimelineAssistantRows.tsx",
      ("  if (!canFork || onForkFromRun === undefined", "  if (!MATE_ANSWERS || !canFork || onForkFromRun === undefined"),
      ("  if (!threadRef || !onReplyToResponse ||", "  if (!MATE_ANSWERS || !threadRef || !onReplyToResponse ||"))
@@ -104,6 +104,7 @@ edit(SRC + "components/Sidebar.tsx",
 # A Project's board takes the place of the chat, which stays mounted under it,
 # and "Trả lời" on it brings up the question it names.
 shutil.copy(os.path.join(own, "MateBoard.tsx"), SRC + "components/MateBoard.tsx")
+shutil.copy(os.path.join(own, "MateMenu.tsx"), SRC + "components/MateMenu.tsx")
 edit(SRC + "components/ChatView.tsx",
      ('import { ChatHeader } from "./chat/ChatHeader";\n', 'import { ChatHeader } from "./chat/ChatHeader";\nimport { UnderBoard } from "./MateBoard";\n'),
      ("export default function ChatView(props: ChatViewProps) {\n",
@@ -227,6 +228,24 @@ edit("packages/shared/src/composerTrigger.ts",
       "): ComposerTrigger | null {\n  if (!MATE_COMPLETES) return null;\n  const cursor = clampCursor(text, cursorInput);\n  const wsCheck = isWhitespaceChar ?? isWhitespace;"))
 with open("packages/shared/src/composerTrigger.ts", "a") as f:
     f.write("\nconst MATE_COMPLETES: boolean = false;\n")
+
+# Files and folders go with a message (internal/webapp/uploads.go). A folder is
+# picked through the Mac app; a page is not told the path of one dropped on it.
+edit(SRC + "components/chat/ChatComposer.tsx",
+     ("  const pickFolder = window.desktopBridge?.pickFolder;\n", "  const pickFolder = composerFolderPicker();\n"),
+     ("gt`Type the folder path with @ instead.`", '"Dùng nút đính kèm để chọn thư mục."'),
+     ("gt`Couldn't get the path of \"${{ name: folder.name }}\"`", '`Chưa lấy được đường dẫn của "${folder.name}"`'))
+with open(SRC + "components/chat/ChatComposer.tsx") as f:
+    text = f.read()
+with open(SRC + "components/chat/ChatComposer.tsx", "w") as f:
+    f.write('import { composerFolderPicker } from "../MateSetup";\n' + text)
+edit(SRC + "components/chat/ComposerAttachmentStrip.tsx",
+     ("aria-label={gt`Attach files`}", 'aria-label="Đính kèm file"'),
+     ("<T>Attach files</T>", "Đính kèm file"),
+     ("gt`Attach files or a folder`", '"Đính kèm file hoặc thư mục"'),
+     ('<T context="attach menu item, opens a file picker">Files…</T>', "File…"),
+     ('<T context="attach menu item, opens a folder picker">Folder…</T>', "Thư mục…"))
+edit(SRC + "components/chat/TimelineOverlays.tsx", ("<T>Drop files to attach</T>", "Thả file vào đây để đính kèm"))
 
 # The name, wherever the page says it. Not storage keys or package names,
 # which are written t3code.

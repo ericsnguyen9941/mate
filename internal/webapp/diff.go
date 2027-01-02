@@ -305,7 +305,13 @@ func withComments(text string, records []json.RawMessage) (string, bool) {
 	}
 	for _, raw := range records {
 		var c comment
-		if json.Unmarshal(raw, &c) != nil || c.Kind != "review-comment" {
+		if json.Unmarshal(raw, &c) != nil {
+			return "", false
+		}
+		if c.Kind == "file" || c.Kind == "image" {
+			continue // it is among the message's files too
+		}
+		if c.Kind != "review-comment" {
 			return "", false
 		}
 		fence := "```"

@@ -95,6 +95,14 @@ export function folderPicker(title: string, onPick: (path: string) => void) {
   return app && (() => void app.postMessage({ ask: "folder", title }).then((path) => path && onPick(path)));
 }
 
+/** The same, for T3 Code's composer, which asks its own desktop app. */
+export function composerFolderPicker() {
+  const app = appBridge();
+  return app
+    ? (_from?: { readonly initialPath?: string }) => app.postMessage({ ask: "folder", title: "Chọn thư mục gửi kèm lời nhắn" })
+    : undefined;
+}
+
 /** A folder's path, typed or, in the Mac app, picked. */
 export function FolderField({
   label,

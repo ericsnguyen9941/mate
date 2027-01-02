@@ -27,6 +27,7 @@ func pathCases(p Paths) map[string]struct{ got, want string } {
 		"WorkspaceCrewDoc": {p.WorkspaceCrewDoc(), "/ws/.mate/CREW.md"},
 		"PricingFile":      {p.PricingFile(), "/ws/.mate/pricing.yaml"},
 		"EnvFile":          {p.EnvFile(), "/ws/.mate/.env"},
+		"UploadsDir":       {p.UploadsDir(), "/ws/.mate/uploads"},
 		"ConsoleLockFile":  {p.ConsoleLockFile(), "/ws/.mate/console.lock"},
 		"CoreLockFile":     {p.CoreLockFile(), "/ws/.mate/core.lock"},
 		"CoreSocket":       {p.CoreSocket(), "/ws/.mate/core.sock"},

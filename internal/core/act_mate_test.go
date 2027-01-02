@@ -44,8 +44,12 @@ var ownActions = []coreapi.ActionRequest{
 	{Action: coreapi.ActionReply, Target: "shop", TargetKind: "project", Crew: "buy", Input: "A"},
 	{Action: coreapi.ActionPeek, Target: "shop", TargetKind: "project", Crew: "buy"},
 	{Action: coreapi.ActionNotice, Target: "shop", TargetKind: "crew", Crew: "buy"},
+	{Action: coreapi.ActionForceRestart, Target: "shop", TargetKind: "project"},
+	{Action: coreapi.ActionCrewContext, Target: "shop", TargetKind: "crew", Crew: "buy", Input: "400000"},
 	// Last: once it has run, shop is not there for the others.
 	{Action: coreapi.ActionRemoveProject, Target: "shop", TargetKind: "project"},
+	// Nor is anything left of it to put in the Trash of whoever runs this.
+	{Action: coreapi.ActionDeleteProject, Target: "shop", TargetKind: "project"},
 }
 
 // The engine runs every action itself, with no Options.Act (CON-232): none

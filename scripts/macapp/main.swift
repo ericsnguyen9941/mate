@@ -322,6 +322,17 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
 
   // MARK: what a browser asks for the page
 
+  // The files of an <input type=file>, which WebKit leaves to the app.
+  func webView(
+    _ view: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo,
+    completionHandler: @escaping ([URL]?) -> Void
+  ) {
+    let panel = NSOpenPanel()
+    panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+    panel.canChooseDirectories = parameters.allowsDirectories
+    panel.prompt = "Chọn"
+    panel.beginSheetModal(for: window) { completionHandler($0 == .OK ? panel.urls : nil) }
+  }
   private func say(_ title: String, _ text: String) {
     let alert = NSAlert()
     alert.messageText = title

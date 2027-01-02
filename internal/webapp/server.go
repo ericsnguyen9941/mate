@@ -58,11 +58,20 @@ type Options struct {
 	StopTurn func(ctx context.Context, project, crew string) (bool, error)
 	// LandsByPR reports whether merging a Crew merges its pull request.
 	LandsByPR func(project, crew string) bool
+	// CompactsAt is a Crew's own compaction threshold, 0 for none, and the
+	// workspace's, in tokens; ok is false for a Crew that takes neither.
+	CompactsAt func(project, crew string) (own, standard int, ok bool)
+	// Away reports a Crew on another machine, which reads none of this one's
+	// files.
+	Away func(project, crew string) bool
 	// OpenedAt is when a Crew was opened, zero if that is not known.
 	OpenedAt func(project, crew string) time.Time
 	// Setup is what makes a workspace and adds a Project; nil and the page
 	// cannot.
 	Setup *onboard.Service
+	// Uploads is the folder for the files the captain sends with a message;
+	// "" and the page cannot attach any.
+	Uploads string
 	// UI is the page's built files.
 	UI fs.FS
 	// Log is told of every method the page asked for that mate lacks.
@@ -82,6 +91,7 @@ type Server struct {
 	sentMu   sync.Mutex
 	sent     map[string][]sent   // by thread
 	receipts map[string]*receipt // by command id
+	slots    map[string]slot     // files the page is to send, by address
 
 	key  []byte          // what its files' addresses are signed with
 	ctx  context.Context // the server's own, which its listening ends with
@@ -90,7 +100,7 @@ type Server struct {
 
 // New makes a Server, which listens to the Mates until ctx ends.
 func New(ctx context.Context, o Options) (*Server, error) {
-	s := &Server{Options: o, mux: http.NewServeMux(), threads: map[string]kept{}, files: map[string]kept{}, aside: map[string]map[int]time.Time{}, sent: map[string][]sent{}, receipts: map[string]*receipt{}, key: make([]byte, 32), ctx: ctx, live: newLive()}
+	s := &Server{Options: o, mux: http.NewServeMux(), threads: map[string]kept{}, files: map[string]kept{}, aside: map[string]map[int]time.Time{}, sent: map[string][]sent{}, receipts: map[string]*receipt{}, slots: map[string]slot{}, key: make([]byte, 32), ctx: ctx, live: newLive()}
 	_, _ = rand.Read(s.key)
 	shared := &snapshots{load: o.Snapshot}
 	s.Snapshot = shared.get
@@ -105,6 +115,12 @@ func New(ctx context.Context, o Options) (*Server, error) {
 	}
 	// The page takes no blank one, and reads nothing by it.
 	s.config["cwd"], s.config["keybindingsConfigPath"] = cmp.Or(o.Root, "/"), o.Root+"/keybindings.json"
+	if s.takesUploads() {
+		can := s.config["environment"].(obj)["capabilities"].(obj)
+		can["fileAttachments"], can["questionAttachments"] = obj{"maxUploadBytes": uploadLimit}, true
+		s.dropUnsent()
+		s.mux.Handle("/api/attachments/upload/", s.uploadHandler())
+	}
 	s.mux.HandleFunc("GET /.well-known/t3/environment", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, s.config["environment"])
 	})
@@ -121,6 +137,7 @@ func New(ctx context.Context, o Options) (*Server, error) {
 	s.mux.HandleFunc("GET /api/assets/{token}/{name}", s.serveAsset)
 	s.mux.Handle("/api/mate/crew", s.crewHandler())
 	s.mux.Handle("/api/mate/mate", s.mateHandler())
+	s.mux.Handle("/api/mate/project", s.projectHandler())
 	if s.Setup != nil {
 		if o.Root != "" {
 			s.Setup.Use(o.Root, s.Act)
@@ -286,12 +303,31 @@ func (s *Server) answer(ctx context.Context, method string, k call) {
 		_ = k.done(ctx, s.metadata(ctx, input[struct{ Paths []string }](k).Paths))
 	case "assets.createUrl":
 		resource := input[struct{ Resource json.RawMessage }](k).Resource
-		var in struct{ ThreadID, Path string }
+		var in struct {
+			Tag                          string `json:"_tag"`
+			ThreadID, Path, AttachmentID string
+		}
 		_ = json.Unmarshal(resource, &in)
+		if in.Tag == "attachment" {
+			out, err := s.uploadURL(ctx, in.AttachmentID)
+			k.end(ctx, out, err, func() obj {
+				return obj{"_tag": "AssetAttachmentNotFoundError", "resource": resource}
+			})
+			return
+		}
 		out, err := s.assetURL(ctx, in.ThreadID, in.Path)
 		k.end(ctx, out, err, func() obj {
 			return obj{"_tag": "AssetWorkspaceAssetNotFoundError", "resource": resource}
 		})
+	case "attachments.createUploadUrl":
+		in := input[attachment](k)
+		out, err := s.slotFor(in.Name, in.MimeType, in.SizeBytes)
+		k.end(ctx, out, err, func() obj {
+			return obj{"_tag": "AttachmentUploadSigningKeyError", "cause": err.Error()}
+		})
+	case "attachments.delete":
+		s.dropUpload(input[struct{ AttachmentID string }](k).AttachmentID)
+		_ = k.done(ctx, obj{})
 	default:
 		s.Log(method)
 		_ = k.unknown(ctx, method)
@@ -399,16 +435,6 @@ type command struct {
 	Context                                                      struct{ Records []json.RawMessage }
 }
 
-// attached reports whether the command carries more than its words.
-func (c command) attached() bool {
-	for _, files := range c.AttachmentsByQuestionID {
-		if len(files) > 0 {
-			return true
-		}
-	}
-	return len(c.Attachments) > 0
-}
-
 // dispatch runs a command of the page's: words for a Mate or a Crew, a stop
 // of its turn, or taking back what waits. It goes through the core, as a
 // press on any other page does.
@@ -442,17 +468,38 @@ func (s *Server) command(ctx context.Context, in command) error {
 		return errors.New("this page only looks")
 	}
 	text, ok := withComments(in.Text, in.Context.Records)
-	if !ok || in.attached() {
-		// Sent without them, the message would say something else.
-		return errors.New("mate cannot take files, images or quoted context yet; nothing was sent")
+	if !ok {
+		// Sent without it, the message would say something else.
+		return errors.New("mate cannot take quoted context yet; nothing was sent")
 	}
-	in.Text = text
+	switch in.Type {
+	case "queued-run.edit":
+		if in.Attachments == nil { // the page means those it had
+			had, err := s.filesWaiting(ctx, in)
+			if err != nil {
+				return err
+			}
+			in.Attachments = had
+		}
+		fallthrough
+	case "message.dispatch":
+		var err error
+		if in.Text, err = s.withFiles(text, in.Attachments); err != nil {
+			return err
+		}
+		if in.Text != text && crew != "" && s.Away != nil && s.Away(project, crew) {
+			return errors.New("Crew này chạy trên máy khác nên không đọc được file ở máy này; lời nhắn chưa được gửi")
+		}
+	}
 	switch in.Type {
 	case "message.dispatch":
 		return s.say(ctx, project, crew, in.ThreadID, in.MessageID, in.Text)
 	case "runtime-request.respond":
 		news, ok := newsOf(in.ThreadID, in.RequestID)
-		answer := answerText(in.Answers[answerID])
+		answer, err := s.withFiles(answerText(in.Answers[answerID]), in.AttachmentsByQuestionID[answerID])
+		if err != nil {
+			return err
+		}
 		if !ok || answer == "" {
 			return errors.New("an answer has no words")
 		}
@@ -557,6 +604,28 @@ func (s *Server) putAside(in command) error {
 	}
 	s.aside[in.ThreadID][news] = time.Now()
 	return nil
+}
+
+// filesWaiting are the files of a message that waits, as the page names them.
+func (s *Server) filesWaiting(ctx context.Context, in command) ([]json.RawMessage, error) {
+	b, _, err := s.thread(ctx, in.ThreadID)
+	if err != nil {
+		return nil, err
+	}
+	var all []json.RawMessage
+	for _, w := range b.waiting {
+		if w.run["id"] == in.RunID {
+			_, files := s.filesOf(w.text)
+			for _, f := range files {
+				raw, err := json.Marshal(f)
+				if err != nil {
+					return nil, err
+				}
+				all = append(all, raw)
+			}
+		}
+	}
+	return all, nil
 }
 
 // takeBack takes back a message the Mate has not started on, and returns
@@ -772,7 +841,7 @@ func (s *Server) built(id, key string, build func(*builder)) *builder {
 	if ok && k.key == key {
 		return k.v.(*builder)
 	}
-	b := &builder{thread: id, sent: s.sentID(id)}
+	b := &builder{thread: id, sent: s.sentID(id), files: s.filesOf}
 	build(b)
 	s.mu.Lock()
 	defer s.mu.Unlock()

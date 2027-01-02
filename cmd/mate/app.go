@@ -22,8 +22,10 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/coreclient"
 	"github.com/nguyenngocanh94/mate/internal/crewhost"
 	"github.com/nguyenngocanh94/mate/internal/crewstate"
+	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/onboard"
 	"github.com/nguyenngocanh94/mate/internal/query"
+	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/webapp"
 )
@@ -161,13 +163,23 @@ func (p *appPage) serve(w *store.Workspace) error {
 		meta, _ := w.ReadCrewMeta(project, crew)
 		return crewstate.LandsByPR(meta)
 	}
+	opts.CompactsAt = func(project, crew string) (int, int, bool) {
+		meta, _ := w.ReadCrewMeta(project, crew)
+		_ = w.LoadConfig()
+		h, err := harnesses.Lookup(harness.Kind(meta[spawn.MetaHarness]))
+		return store.CrewAutocompact(meta), w.CrewAutocompact(), err == nil && h.Info().Autocompact && meta[store.MetaNode] == ""
+	}
+	opts.Away = func(project, crew string) bool {
+		meta, _ := w.ReadCrewMeta(project, crew)
+		return meta[store.MetaNode] != ""
+	}
 	opts.OpenedAt = func(project, crew string) time.Time {
 		meta, _ := w.ReadCrewMeta(project, crew)
 		at, _ := time.Parse(time.RFC3339, meta["started_at"])
 		return at
 	}
 	if p.act {
-		opts.Act = core.Act
+		opts.Act, opts.Uploads = core.Act, w.UploadsDir()
 		opts.StopTurn = func(ctx context.Context, project, crew string) (bool, error) {
 			return crewhost.Dial(w.CrewDir(project, crew)).Interrupt(ctx)
 		}

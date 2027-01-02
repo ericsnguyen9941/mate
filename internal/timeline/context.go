@@ -15,7 +15,8 @@ import (
 // the budget one: for every open crew of a project whose latest status is
 // not a hand-back, it files a `context_high` incident once when the
 // crew's latest `context_tokens_after` is above the workspace's
-// `crew.context_high`, and resolves the incident once that context is back
+// `crew.context_high`, or the crew's own compaction threshold when that is
+// larger, and resolves the incident once that context is back
 // under it (a fresh session) or the crew is closed.
 //
 // The incident never cuts a crew: a fix round in a 300k context is a fact
@@ -62,6 +63,8 @@ func (i *Ingester) checkProjectContext(ctx context.Context, project string, crew
 		if st, ok := box.LatestStatus(view, crew.ID); ok && st.State == box.StateWaitMate {
 			resting = true
 		}
+		// One the captain let grow is not reported before it could compact.
+		threshold := max(threshold, int64(store.CrewAutocompact(crew.Meta)))
 		switch {
 		case open && (closed || (latest.Valid && latest.Int64 <= threshold)):
 			why := "the crew is closed"

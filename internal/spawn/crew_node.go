@@ -262,12 +262,16 @@ func (h onNode) relaunch(ctx context.Context, project, crew, note string, meta m
 		return RelaunchResult{}, observability.NewError(observability.CodeStateConflict,
 			fmt.Sprintf("crew %s/%s runs on node %s, which opens its fresh sessions itself: use `mate send`", project, crew, on))
 	}
+	if opt.Autocompact != nil {
+		return RelaunchResult{}, observability.NewError(observability.CodeStateConflict,
+			fmt.Sprintf("crew %s/%s runs on node %s, whose own workspace says when a crew compacts", project, crew, on))
+	}
 	c, err := node.Dial(w, on)
 	if err != nil {
 		return RelaunchResult{}, err
 	}
 	var reply node.RelaunchReply
-	if err := c.Call(ctx, node.OpRelaunch, node.RelaunchRequest{Project: project, Crew: crew, Note: note, Resume: opt.Resume}, &reply); err != nil {
+	if err := c.Call(ctx, node.OpRelaunch, node.RelaunchRequest{Project: project, Crew: crew, Note: note, Resume: opt.Resume || opt.Keep, Keep: opt.Keep}, &reply); err != nil {
 		return RelaunchResult{}, err
 	}
 	// The crew runs again whether or not its new session is read now.

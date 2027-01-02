@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -144,6 +145,26 @@ const (
 	MetaBudgetReason     = "budget_reason"
 	MetaBudgetOriginal   = "budget_original"
 )
+
+// MetaAutocompact is the crew `.meta` key of the crew's own compaction
+// threshold in tokens, set from the app page. Without it the workspace's
+// `crew.autocompact` holds.
+const MetaAutocompact = "autocompact"
+
+// CrewAutocompact is a crew's own compaction threshold, 0 when it has none.
+func CrewAutocompact(meta map[string]string) int {
+	n, _ := strconv.Atoi(meta[MetaAutocompact])
+	return max(n, 0)
+}
+
+// SetCrewAutocompact gives meta a compaction threshold of its own, or with 0
+// takes it away.
+func SetCrewAutocompact(meta map[string]string, tokens int) {
+	delete(meta, MetaAutocompact)
+	if tokens > 0 {
+		meta[MetaAutocompact] = strconv.Itoa(tokens)
+	}
+}
 
 // MetaFollowups is the crew `.meta` key `mate merge --followups` writes
 // (CON-74): where the findings a passing review left standing were

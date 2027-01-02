@@ -17,6 +17,7 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/loopstat"
 	"github.com/nguyenngocanh94/mate/internal/node"
 	"github.com/nguyenngocanh94/mate/internal/notifications"
+	"github.com/nguyenngocanh94/mate/internal/platform"
 	"github.com/nguyenngocanh94/mate/internal/query"
 	"github.com/nguyenngocanh94/mate/internal/recovery"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
@@ -217,6 +218,8 @@ type Engine struct {
 	// holds is every restart held for the captain's second press, from
 	// whichever UI (restartMate).
 	holds restartHolds
+	// trash puts what it is given in the system's Trash (platform.Trash).
+	trash string
 	now   func() time.Time
 	// stopWait is StopWait; a test shortens it.
 	stopWait time.Duration
@@ -280,7 +283,7 @@ var (
 // New builds an engine over its parts. It starts nothing until Start, and
 // from here on it owns the parts: Stop, or a failed Start, releases them.
 func New(o Options) *Engine {
-	e := &Engine{o: o, now: time.Now, stopWait: StopWait, changes: &Changes{}, stats: o.Stats}
+	e := &Engine{o: o, trash: platform.Trash(), now: time.Now, stopWait: StopWait, changes: &Changes{}, stats: o.Stats}
 	if e.stats == nil {
 		e.stats = loopstat.New()
 	}

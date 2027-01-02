@@ -225,7 +225,7 @@ func (s nodeServer) coreNote(w *store.Workspace) string {
 }
 
 func (s nodeServer) relaunch(ctx context.Context, w *store.Workspace, deps spawn.Deps, req node.RelaunchRequest) (node.RelaunchReply, error) {
-	res, err := spawn.RelaunchCrew(ctx, w, deps, req.Project, req.Crew, req.Note, spawn.RelaunchOptions{Resume: req.Resume})
+	res, err := spawn.RelaunchCrew(ctx, w, deps, req.Project, req.Crew, req.Note, spawn.RelaunchOptions{Resume: req.Resume, Keep: req.Keep})
 	if err != nil {
 		return node.RelaunchReply{}, err
 	}

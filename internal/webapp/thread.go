@@ -51,6 +51,8 @@ type builder struct {
 	// sent finds the id the page gave a message it sent, so the page knows
 	// it again; nil or "" when it was not sent from here.
 	sent func(text string, at time.Time) string
+	// files parts a message's words from the files that went with it.
+	files func(text string) (words string, files []any)
 	// fresh is a Mate nobody has written to, except the app (onboard.Greeting),
 	// and greetings how often the app has.
 	fresh     bool
@@ -114,10 +116,20 @@ func (b *builder) item(kind string, at, ended time.Time, status string, more obj
 	return it
 }
 
-func (b *builder) message(role string, at time.Time, text string, streaming bool, id, run any) {
+// words is a message of the captain's as the page shows it.
+func (b *builder) words(text string) (string, []any) {
+	if b.files != nil {
+		if words, files := b.files(text); files != nil {
+			return words, files
+		}
+	}
+	return text, []any{}
+}
+
+func (b *builder) message(role string, at time.Time, text string, files []any, streaming bool, id, run any) {
 	b.messages = append(b.messages, obj{
 		"id": id, "threadId": b.thread, "runId": run, "nodeId": nil, "role": role,
-		"text": text, "attachments": []any{}, "streaming": streaming, "createdAt": stamp(at), "updatedAt": stamp(at),
+		"text": text, "attachments": files, "streaming": streaming, "createdAt": stamp(at), "updatedAt": stamp(at),
 		"createdBy": map[string]string{"user": "user", "assistant": "agent"}[role], "creationSource": "web",
 	})
 }
@@ -142,10 +154,11 @@ func (b *builder) asked(at time.Time, text string) {
 	} else {
 		b.begin(at, id)
 	}
+	text, files := b.words(text)
 	it := b.item("user_message", at, at, "completed", obj{
 		"createdBy": "user", "creationSource": "web", "messageId": id, "inputIntent": intent,
-		"text": text, "attachments": []any{}})
-	b.message("user", at, text, false, id, it["runId"])
+		"text": text, "attachments": files})
+	b.message("user", at, text, files, false, id, it["runId"])
 }
 
 func (b *builder) said(at time.Time, text string, going bool) {
@@ -155,7 +168,7 @@ func (b *builder) said(at time.Time, text string, going bool) {
 	}
 	it := b.item("assistant_message", at, ended, status, obj{"text": text, "streaming": going})
 	it["messageId"] = it["id"].(string) + ".m"
-	b.message("assistant", at, text, going, it["messageId"], it["runId"])
+	b.message("assistant", at, text, []any{}, going, it["messageId"], it["runId"])
 }
 
 func (b *builder) notice(at time.Time, level, text string) {
@@ -167,7 +180,8 @@ func (b *builder) waits(at time.Time, id, text string, held int, last bool) {
 	run := b.newRun(at, id)
 	run["status"], run["startedAt"], run["queuePosition"] = "queued", nil, len(b.waiting)+1
 	b.waiting = append(b.waiting, waiting{run: run, message: id, text: text, held: held, last: last})
-	b.message("user", at, text, false, id, run["id"])
+	text, files := b.words(text)
+	b.message("user", at, text, files, false, id, run["id"])
 }
 
 // answerID names the one question each of the page's requests asks.
@@ -187,6 +201,9 @@ func (b *builder) question(n matehost.News, answer string, aside bool) {
 	}
 	switch {
 	case answer != "":
+		if words, _ := b.words(answer); words != "" {
+			answer = words
+		}
 		req["status"], req["answers"] = "resolved", obj{answerID: answer}
 	case n.Owed() && aside:
 		req["status"], row = "cancelled", "cancelled"

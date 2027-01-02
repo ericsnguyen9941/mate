@@ -80,6 +80,23 @@ func TestCheckBudgetsFilesContextHighOnceWhileTheCrewWorks(t *testing.T) {
 		t.Fatalf("incident text = %q, want %q", open[0].Text, want)
 	}
 
+	// One whose own compaction threshold is larger is let grow to that.
+	own := func(tokens int) {
+		t.Helper()
+		if err := f.ws.UpdateCrewMeta(fixtureProject, fixtureCrew, map[string]string{store.MetaAutocompact: fmt.Sprint(tokens)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.ing.CheckBudgets(context.Background()); err != nil {
+			t.Fatalf("CheckBudgets (own threshold): %v", err)
+		}
+	}
+	if own(int(latest) + 1); len(openContextHigh(t, f.ws)) != 0 {
+		t.Fatal("incident still open under the crew's own threshold")
+	}
+	if own(500); len(openContextHigh(t, f.ws)) != 1 {
+		t.Fatal("no incident over both thresholds")
+	}
+
 	// A fresh session brings the context under the threshold: the
 	// incident is resolved, so a later overrun can be filed again.
 	setContextHigh(t, f.ws, int(latest)+1)

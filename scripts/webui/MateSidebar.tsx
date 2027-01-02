@@ -19,6 +19,7 @@ import { useUiStateStore } from "~/uiStateStore";
 
 import { MateAddProject } from "../MateAddProject";
 import { closeBoard, toggleBoard, useBoardShown } from "../MateBoard";
+import { openCrewMenu, type Position, useProjectMenu } from "../MateMenu";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { SidebarGroup } from "../ui/sidebar";
@@ -52,6 +53,7 @@ function useOnlyProject() {
 export function MateProjects({ openKey, onOpen }: ListProps) {
   const { projects, only, keep } = useOnlyProject();
   const board = useBoardShown(openKey);
+  const openMenu = useProjectMenu(onOpen);
   const threads = useVisibleThreadShells();
   const mates = new Map(threads.map((thread) => [`${thread.environmentId}:${thread.id}`, thread]));
   const mateOf = (project: EnvironmentProject) =>
@@ -66,12 +68,16 @@ export function MateProjects({ openKey, onOpen }: ListProps) {
           const mate = mateOf(project);
           const thread = scopeThreadRef(project.environmentId, ThreadId.make(`mate.${project.id}`));
           const open = scopedThreadKey(thread) === openKey;
+          const look = () => keep(only ? null : projectKey(project));
+          // Its Mate, or one of its Crews: a Project's name has no dot.
+          const within = openKey?.split(":").at(-1)?.split(".")[1] === project.id;
           return (
             <Row
               key={project.id}
               thread={thread}
               openKey={openKey}
               onOpen={onOpen}
+              onMenu={(at) => void openMenu(project, at, { alone: only !== null, toggle: look }, within)}
               className="h-8 items-center"
               aside={
                 <>
@@ -88,7 +94,7 @@ export function MateProjects({ openKey, onOpen }: ListProps) {
                       label={`Chỉ xem ${project.title}`}
                       pressed={only !== null}
                       shown={open}
-                      onClick={() => keep(only ? null : projectKey(project))}
+                      onClick={look}
                     />
                   ) : null}
                   {mate && mate.itemCount > 0 ? <Status thread={mate} /> : null}
@@ -141,6 +147,7 @@ export function MateCrews({ openKey, onOpen }: ListProps) {
               thread={scopeThreadRef(crew.environmentId, crew.id)}
               openKey={openKey}
               onOpen={onOpen}
+              onMenu={(at) => void openCrewMenu(scopeThreadRef(crew.environmentId, crew.id), crew.title, at)}
               className="flex-col gap-0.5 py-1.5"
             >
               <span className="w-full truncate" title={crew.title} dir="auto">
@@ -186,11 +193,13 @@ function Row({
   thread,
   openKey,
   onOpen,
+  onMenu,
   className,
   aside,
   children,
 }: ListProps & {
   readonly thread: ScopedThreadRef;
+  readonly onMenu: (at: Position) => void;
   readonly className: string;
   readonly aside?: ReactNode;
   readonly children: ReactNode;
@@ -199,6 +208,10 @@ function Row({
   const prefetch = useThreadIntentPrefetch(thread);
   return (
     <li
+      onContextMenu={(event) => {
+        event.preventDefault();
+        onMenu({ x: event.clientX, y: event.clientY });
+      }}
       className={cn(
         "group/row relative flex min-w-0 list-none items-center rounded-md text-sm text-sidebar-foreground",
         open ? "bg-sidebar-row-active" : "hover:bg-sidebar-row-hover",

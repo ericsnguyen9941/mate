@@ -56,7 +56,7 @@ var runnerMetaKeys = []string{store.MetaCrewRunner, MetaAgent, MetaPane, MetaTab
 
 // startMetaKeys are the keys a start of a crew writes.
 var startMetaKeys = append([]string{MetaSessionID, MetaTranscript, MetaSessions, MetaSessionStatusOffset, MetaStartedAt, MetaLaunchedAt, MetaResumed, MetaResumedFrom,
-	MetaState, MetaStoppedAt, MetaTeardown, MetaFailedReason}, runnerMetaKeys...)
+	MetaState, MetaStoppedAt, MetaTeardown, MetaFailedReason, store.MetaAutocompact}, runnerMetaKeys...)
 
 // writeStartMeta puts next's startMetaKeys into the crew's meta as it is now.
 // A crew is recorded before and after a start that may take a minute, and

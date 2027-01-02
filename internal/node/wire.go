@@ -141,6 +141,8 @@ type RelaunchRequest struct {
 	Crew    string `json:"crew"`
 	Note    string `json:"note,omitempty"`
 	Resume  bool   `json:"resume,omitempty"`
+	// Keep is spawn.RelaunchOptions.Keep.
+	Keep bool `json:"keep,omitempty"`
 }
 
 // RelaunchReply is what the relaunch established.

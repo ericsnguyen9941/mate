@@ -39,6 +39,9 @@ func (s *Server) places(ctx context.Context) ([]place, error) {
 		return nil, err
 	}
 	var all []place
+	if s.Uploads != "" {
+		all = append(all, place{cwd: s.Uploads, folders: []string{s.Uploads}})
+	}
 	for _, p := range snap.Projects {
 		mate := place{cwd: s.MateDir(p.ProjectID), folders: []string{s.MateDir(p.ProjectID)}}
 		for _, r := range p.Repos.Value {

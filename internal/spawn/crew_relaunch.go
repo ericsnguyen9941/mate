@@ -1,6 +1,7 @@
 package spawn
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -93,7 +94,18 @@ type RelaunchOptions struct {
 	// in a Herdr pane is started only when its agent is known to run no
 	// more: a PaneCrewLeft otherwise, and nothing is ended.
 	Lost bool
+	// Keep starts the crew again where it stands, for a restart somebody
+	// asked for: in its conversation, and still waiting if it waited. It is
+	// what Lost does for a dead host, but a live agent is ended first.
+	Keep bool
+	// Autocompact, when not nil, is the crew's own compaction threshold from
+	// this start on, 0 for the workspace's.
+	Autocompact *int
 }
+
+// minAutocompact is the least threshold a harness takes: Claude Code ends at
+// launch over a smaller one.
+const minAutocompact = 100_000
 
 // RelaunchCrew starts an agent for an existing crew in the worktree it
 // already has (docs/mvp.md, "Đợt 2 sau M7"; firstmate's `relaunch --note`).
@@ -195,6 +207,7 @@ func (h thisMachine) relaunch(ctx context.Context, project, crew, note string, m
 		// Somebody has something to say to the crew's agent, which may run.
 		return RelaunchResult{}, PaneCrewRefusal(project, crew)
 	}
+	opt.Resume = opt.Resume || opt.Keep
 	if store.CrewDirect(meta) {
 		meta[MetaSessionID] = CrewHostSession(ctx, w, project, crew, meta)
 	}
@@ -236,6 +249,15 @@ func (h thisMachine) relaunch(ctx context.Context, project, crew, note string, m
 		return RelaunchResult{}, observability.WrapError(observability.CodeUsage,
 			fmt.Sprintf("crew relaunch %s/%s refused, nothing was started or stopped", project, crew), err)
 	}
+	if opt.Autocompact != nil {
+		if !profile.Info().Autocompact {
+			return RelaunchResult{}, errUsage(fmt.Sprintf("crew %s/%s runs on %s, which decides for itself when it compacts", project, crew, kind))
+		}
+		if n := *opt.Autocompact; n != 0 && n < minAutocompact {
+			return RelaunchResult{}, errUsage(fmt.Sprintf("a crew compacts at %d tokens or more, not at %d", minAutocompact, n))
+		}
+		store.SetCrewAutocompact(meta, *opt.Autocompact)
+	}
 	plan := crewPlan{
 		project: project,
 		crew:    crew,
@@ -249,7 +271,7 @@ func (h thisMachine) relaunch(ctx context.Context, project, crew, note string, m
 		branch:      meta[MetaBranch],
 		worktree:    worktree,
 		repoCfg:     repoCfg,
-		autocompact: w.CrewAutocompact(),
+		autocompact: cmp.Or(store.CrewAutocompact(meta), w.CrewAutocompact()),
 	}
 
 	if opt.Fresh != nil {
@@ -318,7 +340,7 @@ func (h thisMachine) relaunch(ctx context.Context, project, crew, note string, m
 		startNote = "may have missed the first line of its last start: " + oneLineErr(err)
 	}
 	waiting, asked := "", ""
-	if opt.Lost && len(untaken) == 0 {
+	if (opt.Lost || opt.Keep) && len(untaken) == 0 {
 		waiting = waitingLine(w, project, crew, meta)
 	}
 	if path := lastInput(w, project, crew, meta); !slices.Contains(untaken, path) {
@@ -373,7 +395,7 @@ func (h thisMachine) relaunch(ctx context.Context, project, crew, note string, m
 			prompt = FreshSessionPrompt(inputPath, ordinal, note)
 		case waiting != "":
 			prompt = stillWaitingPrompt(briefPath, asked, waiting, decision.Note)
-		case decision.Resume && opt.Lost && !unread:
+		case decision.Resume && (opt.Lost || opt.Keep) && !unread:
 			prompt = goOnPrompt(briefPath)
 		case decision.Note != "":
 			prompt = withAsked(resumeLostPrompt(briefPath, note, decision.Note), asked)
