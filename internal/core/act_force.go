@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strconv"
+	"strings"
 
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
 	"github.com/nguyenngocanh94/mate/internal/crewstate"
@@ -93,6 +94,9 @@ func (e *Engine) deleteProject(ctx context.Context, req coreapi.ActionRequest) (
 	if err != nil {
 		return "", err
 	}
+	if err := e.nothingUnlanded(ctx, w, req.Target); err != nil {
+		return "", err
+	}
 	if _, err := spawn.RemoveProject(ctx, w, e.o.Spawn, req.Target, spawn.RemoveProjectOptions{}); err != nil {
 		return "", err
 	}
@@ -101,4 +105,19 @@ func (e *Engine) deleteProject(ctx context.Context, req coreapi.ActionRequest) (
 		return "", fmt.Errorf("Project %s is removed, but what mate kept of it is still at %s: %w %s", req.Target, dir, err, bytes.TrimSpace(out))
 	}
 	return fmt.Sprintf("Project %s removed, and what mate kept of it is in the Trash; its repos stay", req.Target), nil
+}
+
+// nothingUnlanded refuses to take a Project away while a Crew of it has work
+// that is nowhere else. RemoveProject refuses too, but only once it has
+// stopped the Mate and every other Crew.
+func (e *Engine) nothingUnlanded(ctx context.Context, w *store.Workspace, project string) error {
+	crews, err := spawn.UnlandedCrews(ctx, w, e.o.Spawn, project)
+	if err != nil {
+		return err
+	}
+	if len(crews) > 0 {
+		return observability.NewError(observability.CodeStateConflict,
+			fmt.Sprintf("unlanded-work: crew %s. Nothing was stopped; land the work or close the crew first", strings.Join(crews, ", crew ")))
+	}
+	return nil
 }

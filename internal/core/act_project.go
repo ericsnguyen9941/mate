@@ -75,6 +75,9 @@ func (e *Engine) removeProject(ctx context.Context, req coreapi.ActionRequest) (
 	if err != nil {
 		return "", err
 	}
+	if err := e.nothingUnlanded(ctx, fresh, req.Target); err != nil {
+		return "", err
+	}
 	deps := e.o.Spawn
 	var stderr strings.Builder
 	res, err := spawn.RemoveProject(ctx, fresh, deps, req.Target, spawn.RemoveProjectStow(fresh, deps, spawn.CallerUser, &stderr, nil))

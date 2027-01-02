@@ -7,7 +7,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useNavigate } from "@tanstack/react-router";
 
 import { ensureLocalApi } from "~/localApi";
-import { useProjects } from "~/state/entities";
+import { useProjects, useVisibleThreadShells } from "~/state/entities";
 
 import { sentence } from "./MateSetup";
 import { toastManager } from "./ui/toast";
@@ -29,14 +29,14 @@ async function ask<Answer>(path: string, body?: object): Promise<Answer> {
 }
 
 /** Has mate do it, with a word on the page while it takes its time. */
-async function run(doing: string, done: string, path: string, body: object) {
+async function run(doing: string, done: string, path: string, body: object, say = sentence) {
   const toast = toastManager.add({ type: "loading", title: doing, timeout: 0 });
   try {
     await ask(path, body);
     toastManager.add({ type: "success", title: done });
     return true;
   } catch (cause) {
-    toastManager.add({ type: "error", title: "Chưa xong", description: sentence(cause) });
+    toastManager.add({ type: "error", title: "Chưa xong", description: say(cause) });
     return false;
   } finally {
     toastManager.close(toast);
@@ -72,6 +72,7 @@ const DEEDS: Record<
 /** The menu of a Project: look at it alone, start it over, take it away. */
 export function useProjectMenu(onOpen: (thread: ScopedThreadRef) => void) {
   const projects = useProjects();
+  const threads = useVisibleThreadShells();
   const navigate = useNavigate();
   return async (
     project: EnvironmentProject,
@@ -107,10 +108,23 @@ export function useProjectMenu(onOpen: (thread: ScopedThreadRef) => void) {
       picked === "delete" ? { variant: "destructive" } : undefined,
     );
     if (!sure) return;
-    const went = await run(`${doing} ${project.title}…`, `${done}: ${project.title}`, "project", {
-      project: project.id,
-      action: picked,
-    });
+    const say = (cause: unknown) => {
+      const left = /unlanded-work: crew ([^.]+)\./.exec(cause instanceof Error ? cause.message : "")?.[1];
+      if (!left) return sentence(cause);
+      const crews = left.split(", crew ").map((crew) => {
+        const id = `crew.${project.id}.${crew}`;
+        const title = threads.find((thread) => thread.environmentId === project.environmentId && thread.id === id)?.title;
+        return `"${title ?? crew}"`;
+      });
+      return `Còn việc chưa merge ở Crew ${crews.join(", ")}. Merge hoặc đóng Crew đó trước. Chưa có gì bị dừng.`;
+    };
+    const went = await run(
+      `${doing} ${project.title}…`,
+      `${done}: ${project.title}`,
+      "project",
+      { project: project.id, action: picked },
+      say,
+    );
     if (!went || picked === "restart") return;
     // Or adding it again would hide all the others.
     if (look.alone) look.toggle();

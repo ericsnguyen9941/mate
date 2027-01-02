@@ -12,6 +12,7 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/harness/catalog"
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 	"github.com/nguyenngocanh94/mate/internal/matehost/matehosttest"
+	"github.com/nguyenngocanh94/mate/internal/query"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/spawn/crewtest"
 )
@@ -90,8 +91,14 @@ func TestADeletedProjectGoesToTheTrash(t *testing.T) {
 	if err := os.WriteFile(unlanded, []byte("work"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := act(); err == nil || w.LoadConfig() != nil || w.RequireProject("shop") != nil {
-		t.Fatalf("over unlanded work: %v", err)
+	for _, action := range []coreapi.Action{coreapi.ActionDeleteProject, coreapi.ActionRemoveProject} {
+		_, err := e.Act(context.Background(), coreapi.ActionRequest{Action: action, Target: "shop", TargetKind: "project"})
+		if err == nil || !strings.Contains(err.Error(), "unlanded-work: crew k3.") || w.LoadConfig() != nil || w.RequireProject("shop") != nil {
+			t.Fatalf("%s over unlanded work: %v", action, err)
+		}
+		if live := spawn.CrewHostLiveness(context.Background(), w); !live[query.CrewKey{Project: "shop", Crew: "k3"}] {
+			t.Errorf("%s stopped agents it had no leave to: %v", action, live)
+		}
 	}
 	if err := os.Remove(unlanded); err != nil {
 		t.Fatal(err)

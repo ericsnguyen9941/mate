@@ -146,7 +146,6 @@ func (h thisMachine) stop(ctx context.Context, project, crew string, meta map[st
 			fmt.Sprintf("crew stop %s/%s refused, nothing was stopped (meta %s)", project, crew, w.CrewMeta(project, crew)), err)
 	}
 	repo := w.RepoDir(repoCfg.Path)
-	git := deps.git()
 
 	branch := meta[MetaBranch]
 	worktree := ""
@@ -155,54 +154,13 @@ func (h thisMachine) stop(ctx context.Context, project, crew string, meta map[st
 	}
 	out.Branch, out.Worktree = branch, worktree
 
-	// A pull request merged on GitHub landed the work even when its branch
-	// is not an ancestor of the default branch - a squash or rebase merge
-	// writes new commits (docs/mvp.md M18) - so `mate pr watch`'s record of
-	// it stands in for the ancestry check.
-	prMerged := meta[crewstate.MetaPRState] == crewstate.PRStateMerged
-	branchExists := false
-	landed := true
-	ahead := 0
-	if branch != "" {
-		branchExists, err = git.BranchExists(ctx, repo, branch)
-		if err != nil {
-			return StopResult{}, err
-		}
-		if branchExists {
-			landed, err = git.IsAncestor(ctx, repo, branch, repoCfg.DefaultBranch)
-			if err != nil {
-				return StopResult{}, err
-			}
-			landed = landed || prMerged
-			if !landed {
-				ahead, err = git.AheadCount(ctx, repo, branch, repoCfg.DefaultBranch)
-				if err != nil {
-					return StopResult{}, err
-				}
-			}
-		}
+	holds, err := h.holds(ctx, project, crew, meta, repoCfg)
+	if err != nil {
+		return StopResult{}, err
 	}
-	dirty := 0
-	worktreeExists := false
-	if worktree != "" {
-		if _, statErr := os.Stat(worktree); statErr == nil {
-			worktreeExists = true
-			attached, err := git.WorktreeAttached(ctx, worktree)
-			if err != nil {
-				return StopResult{}, err
-			}
-			if attached {
-				dirty, err = git.IsDirty(ctx, worktree)
-			} else {
-				out.OrphanedWorktree = true
-				dirty, err = orphanedWorktreeChanges(ctx, git, repo, worktree, branch, branchExists, repoCfg.DefaultBranch)
-			}
-			if err != nil {
-				return StopResult{}, err
-			}
-		}
-	}
-	unlanded := !landed || dirty > 0
+	branchExists, landed, ahead, dirty, worktreeExists := holds.branch, holds.landed, holds.ahead, holds.dirty, holds.worktree
+	out.OrphanedWorktree = holds.orphaned
+	unlanded := holds.unlanded()
 	out.Unlanded, out.Ahead, out.DirtyFiles = unlanded, ahead, dirty
 
 	if unlanded && !discard {
@@ -317,6 +275,102 @@ func (h thisMachine) stop(ctx context.Context, project, crew string, meta map[st
 		// earlier: a teardown that fails leaves a crew to relaunch.
 		if err := crewhost.Forget(w.CrewDir(project, crew)); err != nil {
 			return out, fmt.Errorf("crew %s/%s is closed, but what its host kept is not cleared: %w", project, crew, err)
+		}
+	}
+	return out, nil
+}
+
+// crewHolds is what git says of a crew's branch and worktree on this machine:
+// what a stop may take away, and whether work would be lost with it.
+type crewHolds struct {
+	branch   bool // the branch exists
+	landed   bool // and holds nothing the default branch does not, or there is none
+	ahead    int  // by so many commits otherwise
+	worktree bool // the directory exists
+	orphaned bool // and git no longer knows it
+	dirty    int  // files in it that are in no commit
+}
+
+func (c crewHolds) unlanded() bool { return !c.landed || c.dirty > 0 }
+
+// holds reads a crew's crewHolds and changes nothing.
+func (h thisMachine) holds(ctx context.Context, project, crew string, meta map[string]string, repoCfg store.RepoConfig) (crewHolds, error) {
+	repo, git, branch := h.w.RepoDir(repoCfg.Path), h.deps.git(), meta[MetaBranch]
+	out := crewHolds{landed: true}
+	var err error
+	if branch != "" {
+		if out.branch, err = git.BranchExists(ctx, repo, branch); err != nil {
+			return out, err
+		}
+	}
+	if out.branch {
+		if out.landed, err = git.IsAncestor(ctx, repo, branch, repoCfg.DefaultBranch); err != nil {
+			return out, err
+		}
+		// A pull request merged on GitHub landed the work even when its branch
+		// is not an ancestor of the default branch - a squash or rebase merge
+		// writes new commits (docs/mvp.md M18) - so `mate pr watch`'s record of
+		// it stands in for the ancestry check.
+		out.landed = out.landed || meta[crewstate.MetaPRState] == crewstate.PRStateMerged
+		if !out.landed {
+			if out.ahead, err = git.AheadCount(ctx, repo, branch, repoCfg.DefaultBranch); err != nil {
+				return out, err
+			}
+		}
+	}
+	if meta[MetaWorktree] == "" {
+		return out, nil
+	}
+	worktree := filepath.Join(h.w.Root(), filepath.FromSlash(meta[MetaWorktree]))
+	if _, err := os.Stat(worktree); err != nil {
+		return out, nil
+	}
+	out.worktree = true
+	attached, err := git.WorktreeAttached(ctx, worktree)
+	if err != nil {
+		return out, err
+	}
+	if attached {
+		out.dirty, err = git.IsDirty(ctx, worktree)
+	} else {
+		out.orphaned = true
+		out.dirty, err = orphanedWorktreeChanges(ctx, git, repo, worktree, branch, out.branch, repoCfg.DefaultBranch)
+	}
+	return out, err
+}
+
+// UnlandedCrews names the open crews of project on this machine that a plain
+// StopCrew would refuse for work that is nowhere else. One on a node is its
+// node's to answer for.
+func UnlandedCrews(ctx context.Context, w *store.Workspace, deps Deps, project string) ([]string, error) {
+	cfg, err := w.LoadProject(project)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := w.CrewIDs(project)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, id := range ids {
+		meta, err := w.ReadCrewMeta(project, id)
+		if err != nil {
+			return nil, err
+		}
+		here, ok := placeOf(w, deps, meta[store.MetaNode]).(thisMachine)
+		if !ok || crewstate.State(meta[MetaState]).Closed() {
+			continue
+		}
+		repoCfg, err := cfg.CrewRepo(meta)
+		if err != nil {
+			return nil, err
+		}
+		holds, err := here.holds(ctx, project, id, meta, repoCfg)
+		if err != nil {
+			return nil, err
+		}
+		if holds.unlanded() {
+			out = append(out, id)
 		}
 	}
 	return out, nil
