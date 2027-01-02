@@ -75,14 +75,23 @@ func (e *Engine) removeProject(ctx context.Context, req coreapi.ActionRequest) (
 	if err != nil {
 		return "", err
 	}
+	if err := e.nothingUnlanded(ctx, fresh, req.Target); err != nil {
+		return "", err
+	}
 	deps := e.o.Spawn
 	var stderr strings.Builder
 	res, err := spawn.RemoveProject(ctx, fresh, deps, req.Target, spawn.RemoveProjectStow(fresh, deps, spawn.CallerUser, &stderr, nil))
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Project %s removed: %d agent(s) stopped; its files stay on disk, `mate project add %s` brings it back",
-		req.Target, len(res.Stopped), req.Target), nil
+	line := fmt.Sprintf("Project %s removed: %d agent(s) stopped; its files stay on disk, `mate project add %s` brings it back",
+		req.Target, len(res.Stopped), req.Target)
+	for _, s := range res.Stopped {
+		if note := s.Stop.UntakenNote(); note != "" {
+			line += "\n" + req.Target + "/" + s.Crew + strings.TrimPrefix(note, ";")
+		}
+	}
+	return line, nil
 }
 
 // openNews is Enter on a news in the box (CON-86): it asks the Project's
@@ -105,8 +114,8 @@ func (e *Engine) openNews(_ context.Context, req coreapi.ActionRequest) (string,
 }
 
 // openWork is `w` on a Mate or Project row (CON-198): the Mate's REPL
-// shows its work board as a page. A Mate that does not run headless has
-// no REPL to ask, and the console shows its own sheet.
+// shows its work board as a page. A Mate that does not run has no REPL to
+// ask, and the console shows its own sheet.
 func (e *Engine) openWork(_ context.Context, req coreapi.ActionRequest) (string, error) {
 	ws := e.o.Workspace
 	if req.Target == "" {

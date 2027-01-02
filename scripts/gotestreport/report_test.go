@@ -42,7 +42,7 @@ func TestSkipExpectedExactPrefixAndGOOS(t *testing.T) {
 		{"TestCreatedLayoutDirsKeepInheritedSetgid", "darwin", true},
 		{"TestCreatedLayoutDirsKeepInheritedSetgid", "linux", false},
 		{"TestTighteningPreservesSetgidOnEveryPath", "darwin", false},
-		{"TestHerdrLiveSessionWorkspaceTabStart", "linux", false},
+		{"TestClaudeLiveSessionStart", "linux", false},
 	}
 	for _, tc := range cases {
 		if got := skipExpected(tc.test, tc.goos, rules); got != tc.want {
@@ -54,8 +54,8 @@ func TestSkipExpectedExactPrefixAndGOOS(t *testing.T) {
 func TestEmbeddedAllowlistDeclaresKnownSkips(t *testing.T) {
 	t.Parallel()
 	rules := parseRules(expectedSkipsFile)
-	if !skipExpected("TestLiveHerdrSessionWorkspaceTabStart", "linux", rules) {
-		t.Fatal("live Herdr tests skip without MATE_LIVE=1")
+	if !skipExpected("TestLiveClaudeSessionStart", "linux", rules) {
+		t.Fatal("live tests skip without MATE_LIVE=1")
 	}
 	if !skipExpected("TestLiveSpawnCrewCodex", "darwin", rules) {
 		t.Fatal("live harness tests skip without MATE_LIVE=1")

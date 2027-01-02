@@ -13,10 +13,10 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
-// The three callers a `mate` command can have, as the pane environment
-// spells them. A Mate's pane carries CallerMate and a Crew's pane carries
-// CallerCrew because spawn injects them when the pane is made; the captain's
-// own shell carries nothing, which is CallerUser.
+// The three callers a `mate` command can have, as the environment spells
+// them. A Mate's turns carry CallerMate and a Crew carries CallerCrew because
+// spawn puts them there when the agent starts; the captain's own shell
+// carries nothing, which is CallerUser.
 //
 // The default is deliberately the captain: an environment mate did not
 // create is somebody typing, and the rule the variable exists for - a Mate
@@ -86,10 +86,10 @@ type MergeResult struct {
 func (r MergeResult) Line() string {
 	if r.PullRequest != "" {
 		return fmt.Sprintf("%s/%s: merged pull request %s as %s (%s); crew finished, worktree and branch removed%s",
-			r.Project, r.Crew, r.PullRequest, shortCommit(r.After), r.Sync, r.Stop.Cleanup.Note())
+			r.Project, r.Crew, r.PullRequest, shortCommit(r.After), r.Sync, r.Stop.Cleanup.Note()+r.Stop.UntakenNote())
 	}
 	return fmt.Sprintf("%s/%s: merged %d commit(s) into %s (%s..%s); crew finished, worktree and branch removed%s",
-		r.Project, r.Crew, r.Commits, r.DefaultBranch, shortCommit(r.Before), shortCommit(r.After), r.Stop.Cleanup.Note())
+		r.Project, r.Crew, r.Commits, r.DefaultBranch, shortCommit(r.Before), shortCommit(r.After), r.Stop.Cleanup.Note()+r.Stop.UntakenNote())
 }
 
 // shortCommit is the seven-character prefix git itself prints by default.
@@ -105,7 +105,7 @@ func shortCommit(sha string) string {
 }
 
 // mergeRefusal is every refusal of this command: a coded error whose message
-// starts with the same three words, because a reader scanning a Mate's pane
+// starts with the same three words, because a reader scanning a Mate's turn
 // needs to see at a glance that nothing happened.
 func mergeRefusal(code observability.Code, msg string) error {
 	return observability.NewError(code, "merge refused: "+msg)
@@ -215,7 +215,7 @@ func MergeCrew(ctx context.Context, w *store.Workspace, deps Deps, project, crew
 
 	// A crew that delivers through a pull request is landed by merging it
 	// on GitHub, under the same caller rules as above (docs/mvp.md M18, M19).
-	if meta[MetaDelivery] == crewstate.DeliveryPR || strings.TrimSpace(meta[crewstate.MetaPRURL]) != "" {
+	if crewstate.LandsByPR(meta) {
 		return mergePullRequest(ctx, w, deps, repoCfg, repo, out, meta, reviewed)
 	}
 

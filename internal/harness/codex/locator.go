@@ -14,11 +14,11 @@ import (
 // is the local proxy. When it exists, mate runs every Codex agent there, so
 // a plain `codex` (~/.codex) stays on the captain's subscription
 // (2026-12-16). Its provider reads the proxy key with its own auth command,
-// so a pane needs no key in its environment.
+// so an agent needs no key in its environment.
 const CodexProxyHomeDir = ".codex-cliproxy"
 
 // EffectiveCodexHome resolves the provider home once so the launch can pin
-// the value into the Herdr-owned pane environment: an explicit value, then
+// the value into the agent's environment: an explicit value, then
 // CODEX_HOME, then ~/.codex-cliproxy when it is a directory, then ~/.codex.
 func EffectiveCodexHome(codexHome string) (string, error) {
 	home := strings.TrimSpace(codexHome)

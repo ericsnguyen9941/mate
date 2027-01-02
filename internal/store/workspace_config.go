@@ -95,6 +95,9 @@ type CrewLaunch struct {
 	// hand-back rather than run a fix round in a bloated one. 0 or absent
 	// is DefaultCrewContextHigh; a negative number turns the check off.
 	ContextHigh int `yaml:"context_high,omitempty"`
+	// Runner chose where a Crew ran its agent, and chooses nothing any more
+	// (Workspace.CrewRunnerNote). Any value loads.
+	Runner string `yaml:"runner,omitempty"`
 }
 
 // DefaultCrewAutocompact is a Crew's compaction window when workspace.yaml
@@ -211,6 +214,23 @@ func (w *Workspace) CrewContextHigh() int {
 	default:
 		return n
 	}
+}
+
+// CrewRunner is the `crew.runner` of workspace.yaml, empty when the file says
+// none.
+func (w *Workspace) CrewRunner() string { return w.snapshot().Crew.Runner }
+
+// CrewRunnerNote is crewRunnerNote for the workspace's `crew.runner`.
+func (w *Workspace) CrewRunnerNote() string {
+	return crewRunnerNote("workspace.yaml's crew.runner", w.CrewRunner(), "mate crew runner direct")
+}
+
+// SetCrewRunner records value as the workspace's `crew.runner`.
+func (w *Workspace) SetCrewRunner(value string) error {
+	return w.updateConfig(func(next *WorkspaceConfig) error {
+		next.Crew.Runner = value
+		return nil
+	})
 }
 
 // LoadConfig re-reads workspace.yaml from disk. A file that is missing, does

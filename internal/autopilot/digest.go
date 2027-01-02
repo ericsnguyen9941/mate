@@ -13,8 +13,8 @@ import (
 
 // MateCrew is the crew field the daemon's own incidents carry. The Mate is
 // not a crew, but `incidents.log` has exactly one identity per line - a
-// (crew, kind) pair, mvp.md section 4b - and a wedged composer is a finding
-// about the Mate's pane, so this is the name it is filed under.
+// (crew, kind) pair, mvp.md section 4b - and a queue that does not move is a
+// finding about the Mate, so this is the name it is filed under.
 //
 // A crew could legally be called `mate` (store.ValidateCrewID allows it), so
 // the digest skips only the one combination the daemon itself writes: crew
@@ -97,8 +97,7 @@ func (item Item) Ref() string { return fmt.Sprintf("%s@%d", item.File, item.Offs
 
 // Limits on the one line. A status line is one line by protocol (mvp.md
 // section 4) but nothing bounds its length, and a composer handed a very long
-// line wraps and re-flows - which is exactly what send.Send's verification
-// then cannot read back. The files the line points at hold the whole of
+// line wraps over the whole chat. The files the line points at hold the whole of
 // everything it quotes.
 const (
 	// MaxItemRunes bounds each quoted crew line.
@@ -351,7 +350,7 @@ func Key(items []Item) string {
 }
 
 // Line is the one line a digest becomes, without the from-app marker
-// (send.Send prefixes that). It is spelled once, here, so the daemon, the
+// (the outbox prefixes deliver.Marker). It is spelled once, here, so the daemon, the
 // spec (mvp.md section 5) and the manual task 20 writes for the Mate all
 // agree on the shape the Mate is taught to read:
 //

@@ -7,102 +7,44 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/crewstate"
 	"github.com/nguyenngocanh94/mate/internal/db"
+	"github.com/nguyenngocanh94/mate/internal/matehost/matehosttest"
 	"github.com/nguyenngocanh94/mate/internal/observability"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
+	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/timeline"
 )
 
 // TestStateOfCrewGathersTheInputs exercises stateOfCrew - the CLI's
 // gathering half of docs/mvp.md task 13, in the vocabulary of section 4b -
-// end to end over a fake runtime. internal/crewstate/state_test.go covers
-// Declare and Observe in isolation; these check that the CLI hands them the
-// right inputs, and in particular that the two columns stay independent.
+// over a crew's files. internal/crewstate/state_test.go covers Declare and
+// Observe in isolation; these check that the CLI hands them the right inputs.
+// TestStateAndPeekOfADirectCrew has the health a host reports beside them.
 func TestStateOfCrewGathersTheInputs(t *testing.T) {
 	t.Parallel()
 	w := liveCrewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeSpawnDeps(t, rt)
-	res := spawnFakeCrew(t, w, deps, "shop", "k3")
-	handle := runtime.AgentHandle{Session: runtime.SessionHandle{Name: res.Session}, Name: res.Agent}
-
-	t.Run("a freshly spawned crew that has written nothing is spawned", func(t *testing.T) {
-		rt.SetReadOutput(handle, codexEmptyScreen)
-		got, err := stateOfCrew(context.Background(), w, deps, "shop", "k3")
+	recordCrew(t, w, "shop", "k3", nil)
+	recordCrew(t, w, "shop", "closed", map[string]string{spawn.MetaAgent: "", spawn.MetaState: string(crewstate.StateFinished), spawn.MetaStoppedAt: "2026-09-17T10:00:00Z"})
+	recordPaneCrew(t, w, "shop", "pane")
+	for _, tc := range []struct{ crew, status, want string }{
+		{"k3", "", "state: spawned · health: agent-gone (the crew's host is gone)"},
+		{"k3", "needs-decision: pick a db", "state: needs-decision · health: agent-gone (the crew's host is gone)"},
+		// The legacy done verb reads as wait-mate.
+		{"k3", "done: chose A", "state: wait-mate · health: agent-gone (the crew's host is gone)"},
+		{"closed", "", "state: finished · health: no-agent (no agent is recorded for this crew)"},
+		{"pane", "needs-decision: pick a db", "state: needs-decision · health: agent-gone (it ran in a Herdr pane, where it runs no more; `mate crew relaunch shop pane` goes on without a terminal) · via processes"},
+	} {
+		if tc.status != "" {
+			if err := w.AppendStatus("shop", tc.crew, tc.status); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := stateOfCrew(context.Background(), w, spawn.Deps{Processes: matehosttest.Machine()}, "shop", tc.crew)
 		if err != nil {
 			t.Fatalf("stateOfCrew: %v", err)
 		}
-		want := crewstate.Result{
-			State:  crewstate.StateSpawned,
-			Health: crewstate.Health{Kind: crewstate.HealthIdle, Detail: "composer empty", Source: "fixture"},
+		if got.Line() != tc.want {
+			t.Errorf("%s after %q: %q, want %q", tc.crew, tc.status, got.Line(), tc.want)
 		}
-		if got != want {
-			t.Fatalf("got = %+v, want %+v", got, want)
-		}
-	})
-
-	t.Run("a busy pane is health, never a state", func(t *testing.T) {
-		rt.SetReadOutput(handle, codexBusyScreen)
-		if err := w.AppendStatus("shop", "k3", "needs-decision: pick a db"); err != nil {
-			t.Fatal(err)
-		}
-		got, err := stateOfCrew(context.Background(), w, deps, "shop", "k3")
-		if err != nil {
-			t.Fatalf("stateOfCrew: %v", err)
-		}
-		// The crew asked and stopped its turn; that it is typing again does
-		// not answer the question, so the state stays needs-decision and
-		// the pane shows up in the other column (mvp.md section 4b).
-		if got.State != crewstate.StateNeedsDecision {
-			t.Fatalf("state = %q, want needs-decision: a pane reading never overrides the record", got.State)
-		}
-		if got.Health.Kind != crewstate.HealthBusy {
-			t.Fatalf("health = %+v, want busy", got.Health)
-		}
-	})
-
-	t.Run("an idle pane on an unanswered question", func(t *testing.T) {
-		rt.SetReadOutput(handle, codexEmptyScreen)
-		got, err := stateOfCrew(context.Background(), w, deps, "shop", "k3")
-		if err != nil {
-			t.Fatalf("stateOfCrew: %v", err)
-		}
-		if want := "state: needs-decision · health: idle (composer empty) · via fixture"; got.Line() != want {
-			t.Fatalf("Line() = %q, want %q", got.Line(), want)
-		}
-	})
-
-	t.Run("the legacy done verb reads as wait-mate", func(t *testing.T) {
-		rt.SetReadOutput(handle, codexEmptyScreen)
-		if err := w.AppendStatus("shop", "k3", "done: chose A"); err != nil {
-			t.Fatal(err)
-		}
-		got, err := stateOfCrew(context.Background(), w, deps, "shop", "k3")
-		if err != nil {
-			t.Fatalf("stateOfCrew: %v", err)
-		}
-		if got.State != crewstate.StateWaitMate {
-			t.Fatalf("state = %q, want wait-mate", got.State)
-		}
-	})
-
-	t.Run("a closed crew reports its terminal state and a no-agent health", func(t *testing.T) {
-		// stopFakeCrew passes --discard, but this crew has nothing unlanded
-		// to throw away, so the stop is an ordinary one: `finished` (mvp.md
-		// section 4b, 2026-10-13).
-		if _, err := stopFakeCrew(t, w, deps, "shop", "k3"); err != nil {
-			t.Fatalf("StopCrew: %v", err)
-		}
-		got, err := stateOfCrew(context.Background(), w, deps, "shop", "k3")
-		if err != nil {
-			t.Fatalf("stateOfCrew: %v", err)
-		}
-		if got.State != crewstate.StateFinished {
-			t.Fatalf("state = %q, want finished", got.State)
-		}
-		if got.Health.Kind != crewstate.HealthNoAgent {
-			t.Fatalf("health = %+v, want no-agent", got.Health)
-		}
-	})
+	}
 }
 
 // TestStateOfCrewWithNoMetaAtAll: "there is no such crew" is not a state.
@@ -111,10 +53,7 @@ func TestStateOfCrewGathersTheInputs(t *testing.T) {
 func TestStateOfCrewWithNoMetaAtAll(t *testing.T) {
 	t.Parallel()
 	w := liveCrewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeSpawnDeps(t, rt)
-
-	_, err := stateOfCrew(context.Background(), w, deps, "shop", "ghost")
+	_, err := stateOfCrew(context.Background(), w, spawn.Deps{}, "shop", "ghost")
 	if err == nil {
 		t.Fatal("stateOfCrew on a crew that was never recorded must fail")
 	}

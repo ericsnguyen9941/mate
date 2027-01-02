@@ -5,25 +5,30 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 )
 
-// CrewSendAttempt records ownership of text that may still be in a composer.
-// It is not an inbox or proof of delivery. Identity includes the crew launch
-// and the runtime session, so a replacement cannot inherit a draft receipt.
-type CrewSendAttempt struct {
-	Identity string `json:"identity"`
-	Text     string `json:"text"`
-	Source   string `json:"source"`
+// CrewSayAttempt is a line on its way to a direct crew's host, kept until the
+// caller knows whether the host has it.
+type CrewSayAttempt struct {
+	// ID is the message's own at the host, and SentFrom where sent.log ended
+	// before it: with them a retry is given and logged once.
+	ID       string    `json:"id"`
+	Text     string    `json:"text"`
+	Source   string    `json:"source"`
+	SentFrom int64     `json:"sent_from"`
+	At       time.Time `json:"at"`
 }
 
-// WithCrewSend serializes sends across CLI/console processes. Save is atomic
-// and must be called before typing; nil clears a confirmed attempt. A process
-// crash releases the lock and leaves the receipt for a conservative retry.
-func (w *Workspace) WithCrewSend(project, crew string, fn func(*CrewSendAttempt, func(*CrewSendAttempt) error) error) error {
+// WithCrewSay runs fn alone among all processes with the crew's open lines,
+// oldest first. Save is atomic and comes before the line is given; saving none
+// clears the record. A process that dies releases the lock and leaves the
+// record, so a retry can tell what the host was given.
+func (w *Workspace) WithCrewSay(project, crew string, fn func(open []CrewSayAttempt, save func([]CrewSayAttempt) error) error) error {
 	if err := validatePair(project, crew); err != nil {
 		return err
 	}
-	path := filepath.Join(w.CrewsDir(project), crew+".send.json")
+	path := filepath.Join(w.CrewsDir(project), crew+".say.json")
 	if _, err := w.resolve(path); err != nil {
 		return err
 	}
@@ -44,17 +49,17 @@ func (w *Workspace) WithCrewSend(project, crew string, fn func(*CrewSendAttempt,
 		return fmt.Errorf("a send to crew %s is already in progress", crew)
 	}
 	defer unlockFile(f)
-	var attempt *CrewSendAttempt
+	var open []CrewSayAttempt
 	data, err := os.ReadFile(path)
 	if err == nil {
-		if err = json.Unmarshal(data, &attempt); err != nil {
+		if err = json.Unmarshal(data, &open); err != nil {
 			return fmt.Errorf("read send attempt: %w", err)
 		}
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	save := func(next *CrewSendAttempt) error {
-		if next == nil {
+	save := func(next []CrewSayAttempt) error {
+		if len(next) == 0 {
 			err := os.Remove(path)
 			if os.IsNotExist(err) {
 				return nil
@@ -70,5 +75,5 @@ func (w *Workspace) WithCrewSend(project, crew string, fn func(*CrewSendAttempt,
 		}
 		return w.writeFile(path, data, 0600)
 	}
-	return fn(attempt, save)
+	return fn(open, save)
 }

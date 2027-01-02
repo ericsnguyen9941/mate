@@ -36,15 +36,15 @@ func (c cli) cmdMate(args []string, stdout, stderr io.Writer) error {
 	}
 }
 
-// cmdMateStart implements `mate mate-agent start <project> [--harness claude|codex] [--fresh] [--mode pane|headless]`.
+// cmdMateStart implements `mate mate-agent start <project> [--harness claude] [--fresh]`.
 func cmdMateStart(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("mate-agent start", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: mate mate-agent start <project> [--workspace <dir>] [--harness "+harnessChoices(harness.RoleMate, "|")+"] [--fresh] [--mode pane|headless]")
+		fmt.Fprintln(stderr, "usage: mate mate-agent start <project> [--workspace <dir>] [--harness "+harnessChoices(harness.RoleMate, "|")+"] [--fresh]")
 	}
 	workspaceFlag := fs.String("workspace", "", "workspace directory")
-	modeFlag := fs.String("mode", "", "pane (the harness's own TUI) or headless (mate's REPL, one harness run per message); default: project.yaml's mate.mode, else the mode the Mate last ran in, else headless when the harness can run one")
+	modeFlag := fs.String("mode", "", "headless, the only way a Mate runs; changes nothing")
 	harnessFlag := fs.String("harness", "", "harness to launch ("+harnessChoices(harness.RoleMate, " or ")+"; default: the workspace default)")
 	freshFlag := fs.Bool("fresh", false, "start a brand new harness session instead of resuming mate.meta's session_id")
 	if err := fs.Parse(reorderArgs(fs, args)); err != nil {
@@ -54,7 +54,14 @@ func cmdMateStart(args []string, stdout, stderr io.Writer) error {
 		fs.Usage()
 		return newUsageError("mate mate-agent start: want exactly 1 argument: <project>")
 	}
-	req := spawn.StartRequest{Project: fs.Arg(0), Resume: true, Fresh: *freshFlag, Mode: *modeFlag}
+	switch *modeFlag {
+	case "", spawn.ModeHeadless:
+	case spawn.ModePane:
+		return newUsageError("mate mate-agent start: a Mate no longer runs in a pane, only headless; `mate mate-agent tui <project>` opens its session in the harness's own TUI")
+	default:
+		return newUsageErrorf("mate mate-agent start: --mode %q is not a Mate mode (want %s)", *modeFlag, spawn.ModeHeadless)
+	}
+	req := spawn.StartRequest{Project: fs.Arg(0), Resume: true, Fresh: *freshFlag}
 	if *harnessFlag != "" {
 		kind, err := harnesses.Parse(*harnessFlag)
 		if err != nil {
@@ -72,18 +79,15 @@ func cmdMateStart(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	res, err := spawn.StartMate(context.Background(), w, liveDeps(w, stderr), req)
+	res, err := spawn.StartMate(context.Background(), w, baseDeps(), req)
 	if err != nil {
 		return err
 	}
 	if res.StaleMeta {
 		fmt.Fprintf(stderr, "note: %s recorded a Mate that no longer ran; the stale record was replaced\n", res.Project)
 	}
-	if res.UpdateDialog {
-		fmt.Fprintf(stderr, "note: skipped the %s release-update prompt; it returns at the next release\n", res.Harness)
-	}
-	if res.TrustDialog {
-		fmt.Fprintf(stderr, "note: answered the %s directory-trust dialog for %s\n", res.Harness, res.MateDir)
+	if res.ModeNote != "" {
+		fmt.Fprintf(stderr, "note: the Mate of %s %s\n", res.Project, res.ModeNote)
 	}
 	if res.ResumeNote != "" {
 		fmt.Fprintf(stderr, "note: %s\n", res.ResumeNote)
@@ -92,13 +96,13 @@ func cmdMateStart(args []string, stdout, stderr io.Writer) error {
 	if res.Resumed {
 		resumed = fmt.Sprintf("resumed session %s", res.ResumedFrom)
 	}
-	if res.ShellNote != "" {
-		fmt.Fprintf(stderr, "note: %s\n", res.ShellNote)
+	if res.TUINote != "" {
+		fmt.Fprintf(stderr, "note: %s\n", res.TUINote)
 	}
 	fmt.Fprintf(stdout, "started %s: agent %s %s (session %s, harness %s, %s)\n",
 		res.Project, res.Agent, res.Place(), res.Session, res.Harness, resumed)
-	if res.ShellPane != "" {
-		fmt.Fprintf(stdout, "shell pane %s (Herdr session %s): ./tui there opens the Mate's TUI\n", spawn.ShellPaneLabel(res.Project), res.Session)
+	if res.TUIScript != "" {
+		fmt.Fprintf(stdout, "to open its session in the %s TUI, run %s in any terminal\n", res.Harness, res.TUIScript)
 	}
 	return nil
 }
@@ -131,7 +135,7 @@ func (c cli) cmdMateStop(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return mateStop(context.Background(), w, liveDeps(w, stderr), fs.Arg(0), c.caller(), *noStowFlag, stdout, stderr)
+	return mateStop(context.Background(), w, baseDeps(), fs.Arg(0), c.caller(), *noStowFlag, stdout, stderr)
 }
 
 // mateStop is cmdMateStop's core, over any deps, for tests.
@@ -156,7 +160,7 @@ func mateStop(ctx context.Context, w *store.Workspace, deps spawn.Deps, project,
 }
 
 // cmdMateStatus implements `mate mate-agent status <project>`. It prints one
-// line: running, stopped or stale, with what Herdr was observed to say.
+// line: running, stopped or stale, with what its host was observed to say.
 func cmdMateStatus(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("mate-agent status", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -175,7 +179,7 @@ func cmdMateStatus(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	status, err := spawn.MateStatus(context.Background(), w, liveDeps(w, stderr), fs.Arg(0))
+	status, err := spawn.MateStatus(context.Background(), w, baseDeps(), fs.Arg(0))
 	if err != nil {
 		return err
 	}
@@ -198,7 +202,7 @@ func cmdMateRefresh(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	changed, err := mateRefresher(w, liveDeps(w, stderr)).Run(context.Background(), fs.Arg(0), false)
+	changed, err := mateRefresher(w, baseDeps()).Run(context.Background(), fs.Arg(0), false)
 	if err != nil {
 		return err
 	}

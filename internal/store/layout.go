@@ -14,7 +14,6 @@ const (
 	workspaceDocName  = "WORKSPACE.md"
 	pricingFileName   = "pricing.yaml"
 	envFileName       = ".env"
-	jevLogName        = "jev.log"
 	projectsDirName   = "projects"
 	projectFileName   = "project.yaml"
 	projectDocName    = "PROJECT.md"
@@ -61,6 +60,10 @@ func (p Paths) StateDir() string { return filepath.Join(p.root, StateDirName) }
 // what it removed and what it could not (CON-114).
 func (p Paths) GCLog() string { return filepath.Join(p.StateDir(), "gc.log") }
 
+// UploadsDir is `.mate/uploads`, the files the captain sent an agent with a
+// message on the app page.
+func (p Paths) UploadsDir() string { return filepath.Join(p.StateDir(), "uploads") }
+
 // WorkspaceFile is `<root>/.mate/workspace.yaml`.
 func (p Paths) WorkspaceFile() string { return filepath.Join(p.StateDir(), workspaceFileName) }
 
@@ -79,17 +82,6 @@ func (p Paths) PricingFile() string { return filepath.Join(p.StateDir(), pricing
 // (docs/mvp.md section 3): `KEY=VALUE` lines that LoadEnv reads. Optional;
 // it holds switches and paths, never a secret itself.
 func (p Paths) EnvFile() string { return filepath.Join(p.StateDir(), envFileName) }
-
-// jevLog is `<root>/.mate/jev.log`: one line per request the Jev observer
-// chain sent (internal/screen/chain), only while `.mate/.env` turns the
-// chain on (a readable key, MATE_JEV not off or fixture). It never holds
-// screen text or a key.
-func (p Paths) jevLog() string { return filepath.Join(p.StateDir(), jevLogName) }
-
-// ScreensDir is `<root>/.mate/screens`: the text of every screen the Jev
-// observer chain was asked to name a pane state for, one file per screen
-// (docs/plans/pane-state-jev-2026-10-13.md section 6).
-func (p Paths) ScreensDir() string { return filepath.Join(p.StateDir(), "screens") }
 
 // WorktreesDir is `<root>/.worktrees`.
 func (p Paths) WorktreesDir() string { return filepath.Join(p.root, WorktreesDirName) }

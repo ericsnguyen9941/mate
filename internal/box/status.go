@@ -104,7 +104,7 @@ func ParseStatus(line string) Status {
 //
 // `wait-mate` is deliberately not attention (decision 2026-09-18, mvp.md
 // section 4b): it is a report, the crews table's STATE column already
-// carries it, and the user can always type into the crew's pane. `blocked`
+// carries it, and the user can always write to the crew. `blocked`
 // is not a crew verb at all - it is the observer's incident, and the inbox
 // picks those up on their own.
 func Attention(state State) bool { return state == StateNeedsDecision }

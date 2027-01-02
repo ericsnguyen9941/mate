@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -11,20 +10,18 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/node"
 	"github.com/nguyenngocanh94/mate/internal/observability"
 	"github.com/nguyenngocanh94/mate/internal/outbox"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
 // The message box's three actions (mvp.md task 15, section 5), bridged from
-// a UI's box keys to internal/send, internal/spawn and internal/store. They
+// a UI's box keys to internal/spawn and internal/store. They
 // ran in cmd/mate's console_box.go until CON-215's B5 (CON-232). No UI
 // imports those packages for a box key: the console's own boundary is
 // enforced by internal/ui/console/boundary_test.go.
 
-// peekLines is how much of a crew's pane `p` reads, matching mvp.md section
-// 4's "mate peek <crew> đọc 40 dòng cuối pane" and send.DefaultLines, which
-// is the window the composer classifier already judges a screen from.
+// peekLines is how much of what a crew did `p` shows, as `mate peek` does
+// (mvp.md section 4).
 const peekLines = 40
 
 // resolve is Enter and the `[resolve]` button: hand one inbox item to the
@@ -85,8 +82,7 @@ func (e *Engine) resolve(ctx context.Context, req coreapi.ActionRequest) (string
 				return fmt.Sprintf("sent to %s; the Mate answers the crew with mate send", attempt.Agent), nil
 			}
 			if attempt.Refusal != nil && !queued.Duplicate {
-				return fmt.Sprintf("queued for the Mate (%s); it goes in when the composer is empty",
-					refusalReason(attempt.Refusal)), nil
+				return fmt.Sprintf("queued for the Mate (%v); it goes in when the composer is empty", attempt.Refusal), nil
 			}
 		} else if !queued.Duplicate {
 			return "queued for the Mate, behind a line it has not taken yet", nil
@@ -102,32 +98,11 @@ func (e *Engine) resolve(ctx context.Context, req coreapi.ActionRequest) (string
 	}
 }
 
-// refusalReason is a refusal in the few words an outcome line has room for.
-// The full observation is in the outbox item's last_refusal, and the inbox
-// row keeps saying the line is queued until it is not.
-func refusalReason(err error) string {
-	switch {
-	case errors.Is(err, send.ErrAgentBusy):
-		return "the Mate is mid-turn"
-	case errors.Is(err, send.ErrComposerPending):
-		return "its composer holds unsubmitted text"
-	case errors.Is(err, send.ErrComposerUnknown):
-		return "its pane shows no composer"
-	case errors.Is(err, send.ErrEnterSwallowed):
-		return "enter did not submit it"
-	case errors.Is(err, send.ErrDialogOpen):
-		return "a dialog is open over its pane"
-	case errors.Is(err, send.ErrPaneChanged):
-		return "its pane changed while it was read"
-	}
-	return err.Error()
-}
-
-// reply is `r`: one line into the crew's own composer.
+// reply is `r`: one line for the crew, through its host.
 //
-// No marker byte: this line is the user's, not the app's (mvp.md section 4 -
-// "Ai đó gõ một dòng trả lời vào pane crew"), and to the crew it is simply a
-// new prompt. It is recorded with Source: user for the same reason.
+// No marker byte: this line is the user's, not the app's (mvp.md section 4),
+// and to the crew it is simply a new prompt. It is recorded with Source: user
+// for the same reason.
 func (e *Engine) reply(ctx context.Context, req coreapi.ActionRequest) (string, error) {
 	ws, deps := e.o.Workspace, e.o.Spawn
 	text := strings.TrimSpace(req.Input)
@@ -145,28 +120,17 @@ func (e *Engine) reply(ctx context.Context, req coreapi.ActionRequest) (string, 
 		}
 		return fmt.Sprintf("replied to %s on node %s", req.Crew, on), nil
 	}
-	handle, kind, err := spawn.CrewHandle(ctx, ws, deps, req.Target, req.Crew)
+	said, err := spawn.TellCrew(ctx, ws, req.Target, req.Crew, spawn.CrewLine{Text: text, Source: store.SourceUser})
 	if err != nil {
 		return "", err
 	}
-	report, err := send.Send(ctx, send.Deps{Runtime: deps.Runtime, Harnesses: deps.Harnesses, Observer: deps.Observer}, handle, kind, text, send.Options{})
-	if err != nil {
-		return "", err
-	}
-	if err := ws.AppendSent(req.Target, store.SentEntry{
-		Source: store.SourceUser,
-		Target: store.CrewTarget(req.Crew),
-		Text:   text,
-	}); err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("replied to %s in %d enter(s)", report.Agent, report.Presses), nil
+	return fmt.Sprintf("replied to %s (%s)", said.Agent, said.How()), nil
 }
 
-// peek is `p`: the crew's last peekLines of pane, returned as text for the
-// overlay. It writes nothing - not to the pane, not to sent.log - because
-// looking at a screen is not communication, and a peek in the box would be
-// a record of the reader rather than of the crew.
+// peek is `p`: the last peekLines of what the crew's agent was told, said and
+// ran, returned as text for the overlay. It writes nothing - not to the crew,
+// not to sent.log - because looking is not communication, and a peek in the
+// box would be a record of the reader rather than of the crew.
 func (e *Engine) peek(ctx context.Context, req coreapi.ActionRequest) (string, error) {
 	ws, deps := e.o.Workspace, e.o.Spawn
 	if req.Crew == "" {
@@ -177,17 +141,25 @@ func (e *Engine) peek(ctx context.Context, req coreapi.ActionRequest) (string, e
 	}); on != "" || err != nil {
 		return reply.Stdout, err
 	}
-	handle, kind, err := spawn.CrewHandle(ctx, ws, deps, req.Target, req.Crew)
+	meta, err := ws.ReadCrewMeta(req.Target, req.Crew)
 	if err != nil {
 		return "", err
 	}
-	screens, err := deps.Harnesses.Screen(kind)
-	if err != nil {
-		return "", err
+	switch {
+	case store.CrewInPane(meta):
+		return spawn.PeekPaneCrew(ctx, ws, deps, req.Target, req.Crew, meta, peekLines)
+	case !store.CrewDirect(meta):
+		return "", crewNotRunning(ws, req.Target, req.Crew)
 	}
-	screen, err := deps.Runtime.ReadAgent(ctx, handle, screens.ReadSource(), peekLines)
-	if err != nil {
-		return "", err
+	text, running, err := spawn.PeekDirectCrew(ctx, ws, req.Target, req.Crew, peekLines)
+	if err == nil && !running {
+		text = "agent absent; its last lines:\n" + text
 	}
-	return screen, nil
+	return text, err
+}
+
+// crewNotRunning is the refusal for a crew whose meta names no agent.
+func crewNotRunning(ws *store.Workspace, project, crew string) error {
+	return observability.NewError(observability.CodeStateConflict,
+		fmt.Sprintf("crew %s of %s is not running; %s names no agent", crew, project, ws.CrewMeta(project, crew)))
 }

@@ -300,7 +300,7 @@ function boardDayBody(date) {
     tasks: [
       task({ project: "shop", crew: "login-flow", text: "Fix the checkout total", role: "ship", close_state: "finished",
         spawned_at: "2026-10-03T02:00:00.000000000Z", closed_at: "2026-10-03T05:30:00.000000000Z" }),
-      task({ project: "docs-site", crew: "seo", text: "Why is the build slow", role: "scout", close_state: "failed", failed_reason: "herdr refused",
+      task({ project: "docs-site", crew: "seo", text: "Why is the build slow", role: "scout", close_state: "failed", failed_reason: "the host did not start",
         spawned_at: "2026-10-03T06:00:00.000000000Z", closed_at: "2026-10-03T06:01:00.000000000Z", turns: 1,
         tokens: toks(499000, 0), day_turns: 1, day_tokens: toks(499000, 0) })
     ],
@@ -464,7 +464,7 @@ test("the cabinet says what a review concluded and tells a start that never came
   Object.assign(closed[0], { review: "pass", merged_at: "" });
   Object.assign(closed[1], { review: "changes-requested" });
   Object.assign(closed[2], { review: "pending", merged_at: "", close_state: "finished" });
-  Object.assign(closed[3], { review: "pending", close_state: "failed", merged_at: "", failed_reason: "herdr refused the launch" });
+  Object.assign(closed[3], { review: "pending", close_state: "failed", merged_at: "", failed_reason: "the host did not start" });
   const app = await boot({ fixture: fx, hash: "#cabinet/shop" });
   const rows = Object.fromEntries(app.drawer().querySelectorAll(".tr").map(r => [r.querySelector(".tn").text, r]));
   // The column is too narrow for "changes requested", so a row shows the
@@ -476,7 +476,7 @@ test("the cabinet says what a review concluded and tells a start that never came
   assert.deepEqual([word("search-facets"), tone("search-facets")], ["changes requested", "t-wait"]);
   assert.deepEqual([word("order-email"), tone("order-email")], ["no verdict", "t-gone"]);
   assert.deepEqual([word("healthcheck"), tone("healthcheck")], ["didn't start", "t-bad"]);
-  assert.equal(chipOf("healthcheck").getAttribute("data-tip"), "didn't start: herdr refused the launch");
+  assert.equal(chipOf("healthcheck").getAttribute("data-tip"), "didn't start: the host did not start");
   for (const crew of Object.keys(rows)) {
     assert.ok(chipOf(crew).classes.includes("ico"), crew + "'s final state is a glyph");
     assert.equal(chipOf(crew).text, "", crew + "'s final state has no text to overflow the column");
@@ -601,7 +601,7 @@ test("the Mate drawer lists the project's apps: status, an Open link only when c
     "/ws/.mate/plugins.yaml: instance notes: package path /ws/<img src=x onerror=alert(1)> is not a directory");
   assert.equal(app.root.querySelectorAll("img").length, 0, "the message is text");
 
-  assert.match(block.text, /Login and tool status: check \/mcp in the Mate's Claude pane/);
+  assert.match(block.text, /Login and tool status: check \/mcp in the Mate's TUI/);
   assert.doesNotMatch(block.text, /connected|logged in|ready/i, "Office does not know whether an app is connected");
   assert.equal(app.drawer().querySelectorAll("form, button[type=\"submit\"]").length, 0);
 });
@@ -1099,11 +1099,11 @@ test("the Talk composer sends to a headless Mate, ⌘↵ too, and Interrupt stop
 
 test("a Mate that cannot be talked to says why under a dimmed composer", async () => {
   const acts = JSON.parse(JSON.stringify(SHOP_ACTIONS));
-  acts.shop.mate_more[0] = { action: "say", label: "Send", available: false, reason: "this Mate is not headless · type in its pane" };
+  acts.shop.mate_more[0] = { action: "say", label: "Send", available: false, reason: "the Mate is not running · start it first" };
   const app = await boot({ hash: "#mate/shop", actions: acts });
   await app.click(app.drawer().querySelector('[data-focus="tab:talk"]'));
   assert.ok("disabled" in app.drawer().querySelector(".dfoot textarea").attrs);
-  assert.equal(app.drawer().querySelector("#send-why").textContent, "this Mate is not headless · type in its pane");
+  assert.equal(app.drawer().querySelector("#send-why").textContent, "the Mate is not running · start it first");
 });
 
 test("Peek shows the crew's screen under its actions, and a second press folds it", async () => {

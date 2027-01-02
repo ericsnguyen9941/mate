@@ -1,0 +1,2 @@
+{"type": "system", "subtype": "background_tasks_changed", "session_id": "08a1a805-c4c9-428a-917b-4a6f675619fc", "tasks": [{"task_id": "barrddr7v", "run_id": "0mya0tjpw-a0e9eae3", "task_type": "local_bash", "description": "Sleep 8 seconds then create bg.txt", "start_time": 1798628249876}]}
+{"type": "system", "subtype": "background_tasks_changed", "session_id": "08a1a805-c4c9-428a-917b-4a6f675619fc", "tasks": []}

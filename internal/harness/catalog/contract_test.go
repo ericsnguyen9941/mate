@@ -6,23 +6,20 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
 	"github.com/nguyenngocanh94/mate/internal/capability"
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/harness/catalog"
-	"github.com/nguyenngocanh94/mate/internal/send"
 )
 
 // The contract suite (docs/plans/harness-registry-2026-09-30.md, section 4)
 // runs over every harness catalog.Default() registers. A harness is
 // onboarded when this suite passes for it; nothing here names one.
 //
-// Items 1 to 4 are here: every capability declared, a launch built for each
-// role, the profile's screen captures classified, and a verified transcript
-// read against its fixture. The live conformance run (item 5) is not
+// Items 1, 2 and 4 are here: every capability declared, a launch built for each
+// role, and a verified transcript read against its fixture. The live conformance run (item 5) is not
 // written yet.
 
 func eachProfile(t *testing.T, run func(t *testing.T, p harness.Profile)) {
@@ -64,8 +61,8 @@ func TestContractCapabilitiesDeclared(t *testing.T) {
 	})
 }
 
-// The required part of the contract is there, and the kind a profile and
-// its screen profile report is the kind it is registered under.
+// The required part of the contract is there, and the kind a profile reports
+// is the kind it is registered under.
 func TestContractRequiredParts(t *testing.T) {
 	eachProfile(t, func(t *testing.T, p harness.Profile) {
 		reg := catalog.Default()
@@ -73,52 +70,11 @@ func TestContractRequiredParts(t *testing.T) {
 			t.Errorf("Parse(%q) = %q, %v; want the profile's own kind", p.Kind(), k, err)
 		}
 		info := p.Info()
-		if info.RuntimeKind == "" {
-			t.Error("Info().RuntimeKind is empty: Herdr would get no --kind")
+		if info.Program == "" {
+			t.Error("Info().Program is empty: nothing could run it")
 		}
 		if p.Launcher() == nil {
 			t.Error("Launcher() is nil")
-		}
-		if p.Screen() == nil {
-			t.Fatal("Screen() is nil")
-		}
-		if k := p.Screen().Kind(); k != p.Kind() {
-			t.Errorf("Screen().Kind() = %q, want the profile's own kind %q", k, p.Kind())
-		}
-	})
-}
-
-// The screen profile reads its pane through a source the runtime knows, and
-// its own ready screen - what the fake runtime shows for a clean start -
-// classifies as ready at startup and as an idle, empty composer afterwards.
-func TestContractScreenReadsItsOwnReadyScreen(t *testing.T) {
-	eachProfile(t, func(t *testing.T, p harness.Profile) {
-		s := p.Screen()
-		switch src := s.ReadSource(); src {
-		case harness.ReadRecentUnwrapped, harness.ReadVisible:
-		default:
-			t.Errorf("ReadSource() = %q, not a source the runtime reads", src)
-		}
-		ready := s.ReadyScreen()
-		if got := s.ClassifyStartup(ready); got != harness.StartupScreenReady {
-			t.Errorf("ClassifyStartup(ReadyScreen()) = %s, want %s", got, harness.StartupScreenReady)
-		}
-		if got := s.ClassifyStartup(""); got != harness.StartupScreenUnrecognized {
-			t.Errorf("ClassifyStartup on an empty pane = %s, want %s", got, harness.StartupScreenUnrecognized)
-		}
-		lines := strings.Split(ready, "\n")
-		if evidence, busy := s.Busy(lines); busy {
-			t.Errorf("Busy(ReadyScreen()) found a turn in flight: %q", evidence)
-		}
-		content, ok := s.Composer(lines)
-		if !ok {
-			t.Fatal("Composer(ReadyScreen()) found no composer")
-		}
-		if c := strings.TrimSpace(content); c != "" && !slices.Contains(s.ComposerPlaceholders(), c) {
-			t.Errorf("ReadyScreen()'s composer holds %q, neither empty nor a placeholder", c)
-		}
-		if s.ComposerGlyph() == "" {
-			t.Error("ComposerGlyph() is empty")
 		}
 	})
 }
@@ -184,9 +140,9 @@ func TestContractLauncherBuildsEachRole(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Crew launch: %v", err)
 		}
-		if !crew.Startable() || crew.Kind() != info.RuntimeKind || crew.Cwd() != cwd {
+		if !crew.Startable() || crew.Kind() != info.Program || crew.Cwd() != cwd {
 			t.Errorf("Crew launch: startable %v, kind %q (want %q), cwd %q (want %q)",
-				crew.Startable(), crew.Kind(), info.RuntimeKind, crew.Cwd(), cwd)
+				crew.Startable(), crew.Kind(), info.Program, crew.Cwd(), cwd)
 		}
 		if err := crew.ValidateRequiredContext(); err != nil {
 			t.Errorf("Crew launch fails the runtime's own context check: %v", err)
@@ -205,8 +161,8 @@ func TestContractLauncherBuildsEachRole(t *testing.T) {
 			}
 			return
 		}
-		if !mate.Startable() || mate.Kind() != info.RuntimeKind {
-			t.Errorf("Mate launch: startable %v, kind %q (want %q)", mate.Startable(), mate.Kind(), info.RuntimeKind)
+		if !mate.Startable() || mate.Kind() != info.Program {
+			t.Errorf("Mate launch: startable %v, kind %q (want %q)", mate.Startable(), mate.Kind(), info.Program)
 		}
 		if err := mate.ValidateRequiredContext(); err != nil {
 			t.Errorf("Mate launch fails the runtime's own context check: %v", err)
@@ -270,85 +226,6 @@ func TestContractTranscriptReadsItsFixture(t *testing.T) {
 		want := harness.TokenUsage{Input: m.Usage.Input, CacheRead: m.Usage.CacheRead, CacheWrite: m.Usage.CacheWrite, Output: m.Usage.Output, Reasoning: m.Usage.Reasoning}
 		if len(b.UsageTurns) != m.Turns || sum != want {
 			t.Errorf("%d usage turns summing to %+v, want %d summing to %+v", len(b.UsageTurns), sum, m.Turns, want)
-		}
-	})
-}
-
-type screenManifest struct {
-	Captures []struct {
-		File    string `json:"file"`
-		Version string `json:"version"`
-		Pane    string `json:"pane"`
-		Source  string `json:"source"`
-		Want    string `json:"want"`
-	} `json:"captures"`
-}
-
-// composerStates are what a capture of a running harness's composer can be
-// expected to classify as, through the policy mate sends with.
-var composerStates = map[string]send.ComposerState{
-	"empty": send.StateEmpty,
-	"busy":  send.StateBusy,
-	"draft": send.StatePending,
-}
-
-// startupDialogs are the startup screens a profile may declare by answering
-// them; each one it answers must be in its captures.
-var startupDialogs = []harness.StartupScreen{
-	harness.StartupScreenTrustDialog,
-	harness.StartupScreenUpdateDialog,
-	harness.StartupScreenHooksReview,
-}
-
-// Item 3: every profile ships captures of its own screens, each recorded
-// with the harness version, the pane size and the read source it was taken
-// through, and the suite classifies them. A profile needs at least an
-// empty composer, a busy pane, a draft, a ready startup screen and every
-// startup dialog it answers, each read through its own ReadSource.
-func TestContractScreensClassifyTheirCaptures(t *testing.T) {
-	eachProfile(t, func(t *testing.T, p harness.Profile) {
-		dir := filepath.Join("testdata", "screens")
-		raw, err := os.ReadFile(filepath.Join(dir, string(p.Kind())+".json"))
-		if err != nil {
-			t.Fatalf("a profile needs a screen capture manifest: %v", err)
-		}
-		var m screenManifest
-		if err := json.Unmarshal(raw, &m); err != nil {
-			t.Fatalf("manifest: %v", err)
-		}
-		screen := p.Screen()
-		need := map[string]bool{"empty": true, "busy": true, "draft": true, string(harness.StartupScreenReady): true}
-		for _, d := range startupDialogs {
-			if _, err := screen.StartupAnswer(d); err == nil {
-				need[string(d)] = true
-			}
-		}
-		for _, c := range m.Captures {
-			if c.Version == "" || c.Pane == "" {
-				t.Errorf("%s: a capture records the harness version and the pane size", c.File)
-			}
-			source := harness.ReadSource(c.Source)
-			if source != harness.ReadRecentUnwrapped && source != harness.ReadVisible {
-				t.Errorf("%s: unknown read source %q", c.File, c.Source)
-			}
-			data, err := os.ReadFile(filepath.Join(dir, c.File))
-			if err != nil {
-				t.Errorf("%s: %v", c.File, err)
-				continue
-			}
-			if state, ok := composerStates[c.Want]; ok {
-				if got := send.ClassifyComposer(screen, string(data)); got.State != state {
-					t.Errorf("%s classifies as %s (%s), want %s", c.File, got.State, got.Evidence, state)
-				}
-			} else if got := screen.ClassifyStartup(string(data)); string(got) != c.Want {
-				t.Errorf("%s classifies at startup as %s, want %s", c.File, got, c.Want)
-			}
-			if source == screen.ReadSource() {
-				delete(need, c.Want)
-			}
-		}
-		for want := range need {
-			t.Errorf("no capture read through %s shows %s", screen.ReadSource(), want)
 		}
 	})
 }

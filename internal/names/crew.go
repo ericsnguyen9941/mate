@@ -9,9 +9,8 @@ import "regexp"
 // backlog's `- <id>` entries) uses the same rule the store checks.
 const CrewPattern = `[a-z][a-z0-9]*(?:-[a-z0-9]+)*`
 
-// MaxCrew is the longest crew id. The crew's Herdr agent is `crew-<id>`,
-// and a Herdr agent name holds 32 characters; 24 keeps the name readable
-// with room for a collision suffix instead of falling back to a hash.
+// MaxCrew is the longest crew id. The crew's agent is `crew-<id>`, and an
+// agent name holds 32 characters (spawn's agentName).
 const MaxCrew = 24
 
 // CrewRule is the crew-id rule in words.

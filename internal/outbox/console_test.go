@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/outbox"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
@@ -39,8 +39,8 @@ func TestWithNoConsoleTheLoopStillDeliversToAnAutoProject(t *testing.T) {
 	s := f.senderWithConsole(false)
 	f.assign(s, "crews/k3.status@0", resolveLine)
 	f.drain(s)
-	if typed := f.typed(); len(typed) != 1 || typed[0] != send.Marker+resolveLine {
-		t.Fatalf("typed %#v, want the line delivered to the Auto project's Mate", typed)
+	if lines := f.delivered(); len(lines) != 1 || lines[0] != deliver.Marker+resolveLine {
+		t.Fatalf("delivered %#v, want the line delivered to the Auto project's Mate", lines)
 	}
 }
 
@@ -51,8 +51,8 @@ func TestWithNoConsoleTheLoopLeavesAManualProjectsLineQueued(t *testing.T) {
 	f.assign(s, "crews/k3.status@0", resolveLine)
 	f.drain(s)
 	f.drain(s)
-	if typed := f.typed(); len(typed) != 0 {
-		t.Fatalf("typed %#v into a Manual project's Mate with no console open", typed)
+	if lines := f.delivered(); len(lines) != 0 {
+		t.Fatalf("delivered %#v into a Manual project's Mate with no console open", lines)
 	}
 	if items := f.items(); len(items) != 1 || !items[0].Queued() || items[0].Attempts != 0 {
 		t.Fatalf("items = %+v, want the line still queued and untried", items)
@@ -63,8 +63,8 @@ func TestWithNoConsoleTheLoopLeavesAManualProjectsLineQueued(t *testing.T) {
 	if err != nil || !got.Delivered {
 		t.Fatalf("Attempt = %+v, %v; want it delivered", got, err)
 	}
-	if typed := f.typed(); len(typed) != 1 {
-		t.Fatalf("typed %#v, want the line once", typed)
+	if lines := f.delivered(); len(lines) != 1 {
+		t.Fatalf("delivered %#v, want the line once", lines)
 	}
 }
 
@@ -78,8 +78,8 @@ func TestWithNoConsoleAManualProjectsDigestIsStillWithdrawn(t *testing.T) {
 	}
 	f.setAuto(false)
 	f.drain(s)
-	if typed := f.typed(); len(typed) != 0 {
-		t.Fatalf("typed %#v, want nothing", typed)
+	if lines := f.delivered(); len(lines) != 0 {
+		t.Fatalf("delivered %#v, want nothing", lines)
 	}
 	if items := f.items(); len(items) != 1 || items[0].State != store.OutboxDropped {
 		t.Fatalf("items = %+v, want the digest dropped", items)
@@ -93,8 +93,8 @@ func TestWithAConsoleTheLoopDeliversToBothModes(t *testing.T) {
 		s := f.senderWithConsole(true)
 		f.assign(s, "crews/k3.status@0", resolveLine)
 		f.drain(s)
-		if typed := f.typed(); len(typed) != 1 {
-			t.Fatalf("auto=%v: typed %#v, want the line delivered with a console open", auto, typed)
+		if lines := f.delivered(); len(lines) != 1 {
+			t.Fatalf("auto=%v: delivered %#v, want the line delivered with a console open", auto, lines)
 		}
 	}
 }

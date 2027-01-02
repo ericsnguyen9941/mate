@@ -19,15 +19,15 @@ import (
 // session has read: on hellovietnam that was 250-434k of context per call
 // and two to three times the tokens the first round cost. So `mate send`
 // and `mate brief append` open a fresh session for a resting crew instead
-// of typing into its pane: spawn.RelaunchCrew with a spawn.FreshSession,
+// of going on in the old one: spawn.RelaunchCrew with a spawn.FreshSession,
 // whose opening input is the brief, the last hand-back, the message and
 // the diff since the last review. `--same-session` is the captain's way
-// to type into the old pane anyway.
+// to go on in the old one anyway.
 
 // restingCrew reports whether the crew is resting: a ship whose latest
 // status line hands the work back and was written in its current session
 // (at or past the status offset the last fresh relaunch recorded, so a
-// message right after a relaunch reaches the new pane rather than opening
+// message right after a relaunch reaches the new session rather than opening
 // a third session). It returns the verb that line was written with. A
 // scout never rests: its hand-back is its report, and a message to it is a
 // follow-up question, not a fix round.
@@ -110,10 +110,18 @@ func alreadyTried(text string) string {
 }
 
 // freshSession opens a fresh session for a resting crew with the message as
-// its third part, and records the message in sent.log the way a typed line
-// is, so the inbox and the digest see the crew answered. The relaunch's
+// its third part, and records the message in sent.log the way a sent line
+// is, so the inbox and the digest see the crew answered. A crew an older mate
+// left in a Herdr pane is refused before anything is touched. The relaunch's
 // own refusals (a closed crew, a lost worktree) are the caller's error.
 func freshSession(ctx context.Context, w *store.Workspace, deps spawn.Deps, project, crew, message, source string) (spawn.RelaunchResult, error) {
+	meta, err := w.ReadCrewMeta(project, crew)
+	if err != nil {
+		return spawn.RelaunchResult{}, err
+	}
+	if store.CrewInPane(meta) {
+		return spawn.RelaunchResult{}, spawn.PaneCrewRefusal(project, crew)
+	}
 	reviewed, _ := latestReviewedCommit(w, project, crew)
 	res, err := spawn.RelaunchCrew(ctx, w, deps, project, crew, alreadyTried(message),
 		spawn.RelaunchOptions{Fresh: &spawn.FreshSession{Message: message, Reviewed: reviewed}})
@@ -133,7 +141,7 @@ func freshSession(ctx context.Context, w *store.Workspace, deps spawn.Deps, proj
 // freshSessionLine is the one line that says a fresh session was opened
 // and why, printed before the relaunch report.
 func freshSessionLine(project, crew, verb string, res spawn.RelaunchResult) string {
-	return fmt.Sprintf("fresh session %d for %s/%s: it had handed back (%s), so the message opens a new session instead of typing into the old one",
+	return fmt.Sprintf("fresh session %d for %s/%s: it had handed back (%s), so the message opens a new session instead of going on in the old one",
 		res.Ordinal, project, crew, verb)
 }
 
@@ -147,11 +155,12 @@ func writeFreshSessionReport(stdout io.Writer, project, crew, verb, source strin
 	if !res.Stopped {
 		old = "no live agent was recorded"
 	}
-	fmt.Fprintf(stdout, "relaunched %s/%s: agent %s in pane %s (harness %s%s, repo %s, branch %s, worktree %s; %s)\n",
-		res.Project, res.Crew, res.Agent, res.Pane, res.Harness, relaunchProfileNote(res), res.Repo, res.Branch, res.Worktree, old)
+	fmt.Fprintf(stdout, "relaunched %s/%s: agent %s %s (harness %s%s, repo %s, branch %s, worktree %s; %s)\n",
+		res.Project, res.Crew, res.Agent, res.Place(), res.Harness, relaunchProfileNote(res), res.Repo, res.Branch, res.Worktree, old)
 	if res.DeliveryWarning != "" {
-		fmt.Fprintf(stdout, "warning: %s\nlast pane lines:\n%s\n", res.DeliveryWarning, res.PaneTail)
+		writeDeliveryWarning(stdout, res.DeliveryWarning, res.PaneTail)
 	}
+	writeOmitted(stdout, res.Omitted)
 	fmt.Fprintf(stdout, "input %s\n", res.InputPath)
 	if source == store.SourceMate {
 		printTurnEnd(stdout, turnSendLine(crew))

@@ -281,13 +281,13 @@ func cmdReindex(args []string, stdout, stderr io.Writer) error {
 	defer handle.Close()
 
 	ctx := context.Background()
-	// Ask Herdr for each live crew's session ref the way the console does:
+	// Ask each live crew's host for its session ref the way the console does:
 	// a Codex crew spawned before its rollout could be adopted by cwd and
-	// launch time is otherwise "rollout_not_adopted" forever, even while
-	// its agent is still listed (measured 2026-09-20 on a real workspace).
-	// A Herdr that is not running just leaves the fallback in charge.
+	// launch time is otherwise "rollout_not_adopted" forever, even while its
+	// agent still runs (measured 2026-09-20 on a real workspace). A host
+	// that does not answer just leaves the fallback in charge.
 	if err := timeline.New(w, handle, timeline.Deps{
-		SessionRef: consoleSessionRef(w, baseDeps()),
+		SessionRef: consoleSessionRef(w),
 		Harnesses:  harnesses,
 	}).Reindex(ctx); err != nil {
 		return err

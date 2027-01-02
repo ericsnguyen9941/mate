@@ -112,9 +112,9 @@ func TestTableKeepsEveryCommandAndItsHandler(t *testing.T) {
 		"work": cmdWork, "peek": cmdPeek, "state": cmdState, "review": cmdReview,
 		"report": cmdReport, "diff": cmdDiff, "gc": cmdGC, "merge": cl.cmdMerge,
 		"land": cl.cmdLand, "backlog": cmdBacklog, "pr": cl.cmdPR, "events": cmdEvents,
-		"reindex": cmdReindex, "usage": cmdUsage, "dashboard": cmdDashboard,
+		"reindex": cmdReindex, "usage": cmdUsage, "dashboard": cmdDashboard, "app": nil,
 		"console": cmdConsoleLaunch, "core": cmdCore, "pane": cmdPane, "migrate": cl.cmdMigrate,
-		"plugin": cl.cmdPlugin,
+		"plugin": cl.cmdPlugin, "__print-env": cmdPrintEnv,
 	}
 	var names []string
 	for _, c := range cl.commands() {
@@ -180,7 +180,7 @@ func TestUsageListsEveryCommand(t *testing.T) {
 	if len(lines) < 2 || !strings.HasPrefix(lines[0], prefix) || !strings.HasSuffix(lines[0], suffix) {
 		t.Fatalf("usage = %q", usage)
 	}
-	if want := "internal, run by mate itself: mate <hook|pane> ..."; lines[1] != want {
+	if want := "internal, run by mate itself: mate <hook|pane|__print-env> ..."; lines[1] != want {
 		t.Fatalf("internal line = %q, want %q", lines[1], want)
 	}
 	listed := strings.Split(strings.TrimSuffix(strings.TrimPrefix(lines[0], prefix), suffix), "|")
@@ -198,8 +198,8 @@ func TestUsageListsEveryCommand(t *testing.T) {
 			t.Errorf("%v: summary %q missing from usage", c.names, c.summary)
 		}
 	}
-	if !slices.Equal(internal, []string{"hook", "pane"}) {
-		t.Fatalf("internal commands = %v, want [hook pane]", internal)
+	if !slices.Equal(internal, []string{"hook", "pane", "__print-env"}) {
+		t.Fatalf("internal commands = %v, want [hook pane __print-env]", internal)
 	}
 }
 

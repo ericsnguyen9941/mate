@@ -62,7 +62,7 @@ func TestConsoleReadsAFreshSnapshotAfterAnAction(t *testing.T) {
 	engine := testEngine(t, core.Options{Workspace: w, Spawn: deps, Harnesses: consoleHarnesses()})
 	defer engine.Stop()
 	load := consoleLoad(engine.Snapshot, nil, func(context.Context) []string { return nil })
-	tui := tuiAction(engine.Act, nil)
+	tui := engine.Act
 	ctx := context.Background()
 	mode := func() query.Mode {
 		t.Helper()

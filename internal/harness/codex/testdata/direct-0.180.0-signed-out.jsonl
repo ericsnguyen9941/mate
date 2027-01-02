@@ -1,0 +1,8 @@
+{"read":{"id":1,"result":{}}}
+{"read":{"id":2,"result":{"thread":{"id":"01a2c6c4-8882-7801-b8bc-319752b8e1c3","sessionId":"01a2c6c4-8882-7801-b8bc-319752b8e1c3"},"model":"gpt-6.3-astra","approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}}}}
+{"read":{"id":3,"result":{"turn":{"id":"01a2c6c4-8a70-7473-8b33-842ef8743c1d","status":"inProgress"}}}}
+{"read":{"method":"turn/started","params":{"threadId":"01a2c6c4-8882-7801-b8bc-319752b8e1c3","turn":{"id":"01a2c6c4-8a70-7473-8b33-842ef8743c1d","status":"inProgress"}}}}
+{"read":{"method":"item/started","params":{"item":{"type":"userMessage","id":"01a2c6c4-931a-71a0-b3a3-9772c878ac83","clientId":"dead-1","content":[{"type":"text","text":"hello"}]},"threadId":"01a2c6c4-8882-7801-b8bc-319752b8e1c3","turnId":"01a2c6c4-8a70-7473-8b33-842ef8743c1d"}}}
+{"read":{"method":"item/completed","params":{"item":{"type":"userMessage","id":"01a2c6c4-931a-71a0-b3a3-9772c878ac83","clientId":"dead-1","content":[{"type":"text","text":"hello"}]},"threadId":"01a2c6c4-8882-7801-b8bc-319752b8e1c3","turnId":"01a2c6c4-8a70-7473-8b33-842ef8743c1d"}}}
+{"read":{"method":"error","params":{"error":{"message":"Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again.","codexErrorInfo":"unauthorized"},"willRetry":false,"threadId":"01a2c6c4-8882-7801-b8bc-319752b8e1c3","turnId":"01a2c6c4-8a70-7473-8b33-842ef8743c1d"}}}
+{"read":{"method":"turn/completed","params":{"threadId":"01a2c6c4-8882-7801-b8bc-319752b8e1c3","turn":{"id":"01a2c6c4-8a70-7473-8b33-842ef8743c1d","status":"failed","error":{"message":"Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again.","codexErrorInfo":"unauthorized"}}}}}

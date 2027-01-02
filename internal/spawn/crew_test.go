@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/nguyenngocanh94/mate/internal/brief/brieftest"
 	"github.com/nguyenngocanh94/mate/internal/config"
@@ -17,17 +16,24 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/github"
 	"github.com/nguyenngocanh94/mate/internal/gitx"
 	"github.com/nguyenngocanh94/mate/internal/harness/codex"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
+	"github.com/nguyenngocanh94/mate/internal/spawn/crewtest"
 	"github.com/nguyenngocanh94/mate/internal/store"
+	"github.com/nguyenngocanh94/mate/internal/teardown"
 )
 
-// crewWorkspace is newWorkspace plus the one thing a crew needs that a Mate
-// does not: a commit to branch from.
+// crewWorkspace is newWorkspace plus what a crew needs: a commit to branch
+// from, and a path short enough for its host's socket.
 func crewWorkspace(t *testing.T, project string) *store.Workspace {
 	t.Helper()
-	w := newWorkspace(t, project)
-	repo := w.RepoDir(project + "/" + project)
+	w := newWorkspaceIn(t, crewtest.ShortDir(t), project)
+	commitRepo(t, w.RepoDir(project+"/"+project))
+	return w
+}
+
+// commitRepo gives the empty repo at repo its first commit, on main.
+func commitRepo(t *testing.T, repo string) {
+	t.Helper()
 	git(t, repo, "config", "user.email", "crew-test@example.com")
 	git(t, repo, "config", "user.name", "crew test")
 	git(t, repo, "symbolic-ref", "HEAD", "refs/heads/main")
@@ -36,7 +42,6 @@ func crewWorkspace(t *testing.T, project string) *store.Workspace {
 	}
 	git(t, repo, "add", "README.md")
 	git(t, repo, "commit", "-m", "init")
-	return w
 }
 
 func git(t *testing.T, dir string, args ...string) string {
@@ -62,9 +67,9 @@ func briefFile(t *testing.T, w *store.Workspace, text string) string {
 }
 
 func TestSpawnCrewCreatesWorktreeBriefAndMeta(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	deps, _ := crewDeps(t)
 
 	res, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project:   "shop",
@@ -135,21 +140,20 @@ func TestSpawnCrewCreatesWorktreeBriefAndMeta(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]string{
-		spawn.MetaTask:      "Add a healthcheck endpoint.",
-		spawn.MetaHarness:   "codex",
-		spawn.MetaAgent:     "crew-k3",
-		spawn.MetaPane:      res.Pane,
-		spawn.MetaTab:       res.Tab,
-		spawn.MetaWorkspace: res.Workspace,
-		spawn.MetaSession:   w.Session(),
-		spawn.MetaWorktree:  ".worktrees/shop-k3",
-		spawn.MetaBranch:    "mate/k3",
-		spawn.MetaKind:      "ship",
-		spawn.MetaDelivery:  "local",
-		spawn.MetaSize:      "medium",
-		spawn.MetaLane:      "",
-		store.MetaRepo:      "shop",
-		spawn.MetaSessionID: "",
+		spawn.MetaTask:       "Add a healthcheck endpoint.",
+		spawn.MetaHarness:    "codex",
+		spawn.MetaAgent:      "crew-k3",
+		store.MetaCrewRunner: store.CrewRunnerDirect,
+		store.MetaCrewPID:    res.PID,
+		store.MetaCrewSocket: filepath.Join(w.CrewDir("shop", "k3"), "host.sock"),
+		spawn.MetaWorktree:   ".worktrees/shop-k3",
+		spawn.MetaBranch:     "mate/k3",
+		spawn.MetaKind:       "ship",
+		spawn.MetaDelivery:   "local",
+		spawn.MetaSize:       "medium",
+		spawn.MetaLane:       "",
+		store.MetaRepo:       "shop",
+		spawn.MetaSessionID:  res.SessionID,
 		// The first session (CON-73); a relaunch counts the next.
 		spawn.MetaSessions:   "1",
 		spawn.MetaTranscript: "",
@@ -172,36 +176,30 @@ func TestSpawnCrewCreatesWorktreeBriefAndMeta(t *testing.T) {
 		t.Errorf("meta has %d keys (%v), want exactly %d", len(meta), meta, len(want))
 	}
 
-	// The pane: labelled crew-<id>, cwd the worktree, and carrying the
-	// status file the brief tells the crew to echo into.
-	tab, ok := rt.Tabs[res.Pane]
-	if !ok {
-		t.Fatalf("pane %s is not a live tab", res.Pane)
+	// Codex names its own session, which the start waited for.
+	if res.SessionID == "" {
+		t.Error("no session is recorded")
 	}
-	if tab.Label != "crew-k3" {
-		t.Fatalf("tab label = %q, want crew-k3", tab.Label)
+	// What its host was given: the worktree to run in and the status file the
+	// brief tells the crew to echo into.
+	launch := lastLaunch(t, w, "shop", "k3")
+	if launch.Dir != res.Worktree || launch.Program != "codex" {
+		t.Errorf("launch = %+v", launch)
 	}
-	if tab.Cwd != res.Worktree {
-		t.Fatalf("tab cwd = %q, want the worktree %q", tab.Cwd, res.Worktree)
-	}
-	env := map[string]string{}
-	for _, v := range tab.Env {
-		env[v.Key] = v.Value
-	}
-	if env[config.EnvStatusFile] != w.CrewStatus("shop", "k3") {
-		t.Fatalf("%s = %q, want %q", config.EnvStatusFile, env[config.EnvStatusFile], w.CrewStatus("shop", "k3"))
-	}
-	if env[config.EnvCrewID] != "k3" || env[config.EnvAgentRole] != "crew" {
-		t.Fatalf("pane env does not identify the crew: %v", env)
+	for _, want := range []string{config.EnvStatusFile + "=" + w.CrewStatus("shop", "k3"), config.EnvCrewID + "=k3", config.EnvAgentRole + "=crew"} {
+		if !slices.Contains(launch.Env, want) {
+			t.Errorf("the agent's environment lacks %s: %q", want, launch.Env)
+		}
 	}
 }
 
 // The Codex discovery file is mate's, not the crew's work: a crew that
 // runs `git add -A` must not put it on the branch the Mate reviews.
 func TestSpawnCrewKeepsTheCodexDiscoveryFileOutOfTheBranch(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	res, err := spawn.SpawnCrew(context.Background(), w, fakeDeps(t, rt), spawn.SpawnCrewRequest{
+	deps, _ := crewDeps(t)
+	res, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", BriefText: brieftest.Ship("work"),
 	})
 	if err != nil {
@@ -218,11 +216,9 @@ func TestSpawnCrewKeepsTheCodexDiscoveryFileOutOfTheBranch(t *testing.T) {
 }
 
 func TestSpawnCrewDeliversThePointerNotThePastedBrief(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	rt := &promptRecorder{Fake: runtime.NewFake()}
-	deps := fakeDeps(t, rt.Fake)
-	deps.Runtime = rt
-
+	deps, hosts := crewDeps(t)
 	res, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3",
 		BriefText: brieftest.Ship("Line one.\n\nLine two.\n"),
@@ -230,22 +226,15 @@ func TestSpawnCrewDeliversThePointerNotThePastedBrief(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SpawnCrew: %v", err)
 	}
-	if len(rt.prompts) != 1 {
-		t.Fatalf("prompts = %v, want exactly one", rt.prompts)
-	}
-	got := rt.prompts[0]
-	if strings.Contains(got, "\n") {
-		t.Fatalf("the first prompt is multi-line, which a TUI composer submits early:\n%q", got)
-	}
-	if got != spawn.BriefPrompt(res.BriefPath) {
-		t.Fatalf("prompt = %q, want %q", got, spawn.BriefPrompt(res.BriefPath))
+	if got, want := hosts.Told(), []string{spawn.BriefPrompt(res.BriefPath)}; !slices.Equal(got, want) {
+		t.Fatalf("the agent was told %q, want the one line %q", got, want)
 	}
 }
 
 func TestSpawnCrewRefusesADuplicateIDWhileTheAgentIsLive(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	deps, _ := crewDeps(t)
 	req := spawn.SpawnCrewRequest{Project: "shop", Crew: "k3", BriefText: brieftest.Ship("first")}
 	if _, err := spawn.SpawnCrew(context.Background(), w, deps, req); err != nil {
 		t.Fatalf("first SpawnCrew: %v", err)
@@ -259,7 +248,7 @@ func TestSpawnCrewRefusesADuplicateIDWhileTheAgentIsLive(t *testing.T) {
 	if !strings.Contains(err.Error(), "already running") {
 		t.Fatalf("error = %v, want it to say the crew is already running", err)
 	}
-	// Nothing of the second attempt reached git or Herdr.
+	// Nothing of the second attempt reached git.
 	if got := strings.TrimSpace(git(t, w.RepoDir("shop/shop"), "worktree", "list")); strings.Count(got, "\n") != 1 {
 		t.Fatalf("worktree list changed:\n%s", got)
 	}
@@ -273,9 +262,9 @@ func TestSpawnCrewRefusesADuplicateIDWhileTheAgentIsLive(t *testing.T) {
 }
 
 func TestSpawnCrewRefusesAnExistingBranchBeforeCreatingAnything(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	deps, hosts := crewDeps(t)
 	git(t, w.RepoDir("shop/shop"), "branch", "mate/k3")
 
 	_, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
@@ -287,8 +276,8 @@ func TestSpawnCrewRefusesAnExistingBranchBeforeCreatingAnything(t *testing.T) {
 	if !strings.Contains(err.Error(), "mate/k3 already exists") {
 		t.Fatalf("error = %v, want it to name the branch", err)
 	}
-	if len(rt.Calls) != 0 {
-		t.Fatalf("calls %v, want nothing to have reached Herdr", rt.Calls)
+	if n := len(hosts.Starts()); n != 0 {
+		t.Fatalf("%d hosts were started", n)
 	}
 	if _, statErr := os.Stat(w.WorktreeDir("shop", "k3")); !os.IsNotExist(statErr) {
 		t.Fatalf("a refused spawn created a worktree: %v", statErr)
@@ -299,9 +288,9 @@ func TestSpawnCrewRefusesAnExistingBranchBeforeCreatingAnything(t *testing.T) {
 }
 
 func TestSpawnCrewRefusesAnExistingWorktreePath(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	deps, _ := crewDeps(t)
 	if err := os.MkdirAll(w.WorktreeDir("shop", "k3"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -318,14 +307,14 @@ func TestSpawnCrewRefusesAnExistingWorktreePath(t *testing.T) {
 }
 
 func TestSpawnCrewRefusesABriefOutsideTheWorkspace(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	rt := runtime.NewFake()
 	outside := filepath.Join(t.TempDir(), "brief.md")
 	if err := os.WriteFile(outside, []byte("do a thing"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	_, err := spawn.SpawnCrew(context.Background(), w, fakeDeps(t, rt), spawn.SpawnCrewRequest{
+	_, err := spawn.SpawnCrew(context.Background(), w, fakeDeps(t), spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", BriefFile: outside,
 	})
 	if err == nil {
@@ -336,16 +325,16 @@ func TestSpawnCrewRefusesABriefOutsideTheWorkspace(t *testing.T) {
 	}
 }
 
-// TestSpawnCrewCompensatesAfterTheTabExists is the saga proof: a failure
-// once the tab is live must leave no worktree, no branch and no tab - and
-// must leave the brief, which is the evidence of what was asked for, plus a
+// TestSpawnCrewCompensatesAfterTheHostRan is the saga proof: a failure once
+// the host ran must leave no worktree, no branch and no host - and must leave
+// the brief, which is the evidence of what was asked for, plus a
 // meta recording `state=failed` and why (mvp.md section 4b: the directory
 // survives, so no orphan is left reading as `spawned`).
-func TestSpawnCrewCompensatesAfterTheTabExists(t *testing.T) {
+func TestSpawnCrewCompensatesAfterTheHostRan(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
-	rt.StartErr = errors.New("herdr refused the launch")
+	deps, hosts := crewDeps(t)
+	hosts.Set(crewtest.NoStart)
 
 	_, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", BriefText: brieftest.Ship("Add a healthcheck endpoint."),
@@ -374,11 +363,11 @@ func TestSpawnCrewCompensatesAfterTheTabExists(t *testing.T) {
 	if meta[spawn.MetaState] != spawn.CrewStateFailed {
 		t.Fatalf("meta state = %q, want %q", meta[spawn.MetaState], spawn.CrewStateFailed)
 	}
-	if !strings.Contains(meta[spawn.MetaFailedReason], "herdr refused the launch") {
+	if !strings.Contains(meta[spawn.MetaFailedReason], "ended before its agent took the brief") {
 		t.Fatalf("failed_reason = %q, want the cause of the failure", meta[spawn.MetaFailedReason])
 	}
-	if meta[spawn.MetaAgent] != "" || meta[spawn.MetaPane] != "" {
-		t.Fatalf("meta = %+v, want no agent or pane: compensation removed them", meta)
+	if store.CrewRecorded(meta) || meta[store.MetaCrewPID] != "" {
+		t.Fatalf("meta = %+v, want no agent or host: compensation ended them", meta)
 	}
 	if meta[spawn.MetaTask] != "Add a healthcheck endpoint." {
 		t.Fatalf("meta task = %q, want what the crew was asked for", meta[spawn.MetaTask])
@@ -391,15 +380,8 @@ func TestSpawnCrewCompensatesAfterTheTabExists(t *testing.T) {
 	if !strings.Contains(string(brief), "Add a healthcheck endpoint.") {
 		t.Fatal("the surviving brief does not carry the task")
 	}
-	// The crew's tab is gone; the workspace's own root tab is not this
-	// spawn's to remove.
-	for pane, tab := range rt.Tabs {
-		if tab.Label == "crew-k3" {
-			t.Fatalf("crew tab %s survived compensation", pane)
-		}
-	}
-	if !slices.Contains(rt.Calls, "RemoveTab") {
-		t.Fatalf("calls %v: compensation did not close the tab", rt.Calls)
+	if len(hosts.Starts()) != 1 || crewAlive(t, w, "shop", "k3") {
+		t.Fatalf("%d hosts were started; want one, and it gone", len(hosts.Starts()))
 	}
 }
 
@@ -408,9 +390,9 @@ func TestSpawnCrewCompensatesAfterTheTabExists(t *testing.T) {
 // primary checkout, a crew would commit on the user's own branch. git is
 // faked here because a real git cannot be made to produce that answer.
 func TestSpawnCrewRefusesATangledWorktree(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	deps, hosts := crewDeps(t)
 	repo := w.RepoDir("shop/shop")
 	deps.Git = gitx.Git{Runner: &tangledGit{repo: repo, worktree: w.WorktreeDir("shop", "k3")}}
 
@@ -426,8 +408,8 @@ func TestSpawnCrewRefusesATangledWorktree(t *testing.T) {
 	if _, statErr := os.Stat(w.CrewMeta("shop", "k3")); !os.IsNotExist(statErr) {
 		t.Fatal("a tangled spawn wrote a meta")
 	}
-	if len(rt.Calls) != 0 {
-		t.Fatalf("calls %v: the guard must run before anything reaches Herdr", rt.Calls)
+	if n := len(hosts.Starts()); n != 0 {
+		t.Fatalf("%d hosts were started: the guard must run before any", n)
 	}
 }
 
@@ -452,45 +434,13 @@ func (g *tangledGit) Run(_ context.Context, cmd gitx.Command) (gitx.Result, erro
 	}
 }
 
-func TestSpawnCrewWarnsWhenThePaneStaysIdle(t *testing.T) {
-	w := crewWorkspace(t, "shop")
-	fake := runtime.NewFake()
-	rt := &silentPrompt{Fake: fake}
-	deps := readingVisible(t, fake)
-	deps.Runtime = rt
-	deps.BriefDeliveryTimeout = 20 * time.Millisecond
-
-	res, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
-		Project: "shop", Crew: "k3", BriefText: brieftest.Ship("work"),
-	})
-	if err != nil {
-		t.Fatalf("an undelivered brief must not fail the spawn: %v", err)
-	}
-	if res.BriefDelivered {
-		t.Fatal("the pane never left idle; delivery must not be claimed")
-	}
-	if !strings.Contains(res.DeliveryWarning, "brief may not have been delivered") {
-		t.Fatalf("warning = %q", res.DeliveryWarning)
-	}
-	if res.PaneTail == "" {
-		t.Fatal("the warning must carry the pane tail")
-	}
-	// The settle and the tail both read through the profile's source.
-	assertReadVisible(t, fake)
-	// The crew itself is real: the meta is written and the worktree exists.
-	if _, statErr := os.Stat(w.CrewMeta("shop", "k3")); statErr != nil {
-		t.Fatalf("an undelivered brief must still leave a recorded crew: %v", statErr)
-	}
-}
-
 func TestListCrewsReportsTheRecordedCrews(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
-	res, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
+	deps, _ := crewDeps(t)
+	if _, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", BriefText: brieftest.Ship("Add a healthcheck endpoint."),
-	})
-	if err != nil {
+	}); err != nil {
 		t.Fatalf("SpawnCrew: %v", err)
 	}
 	if err := w.AppendStatus("shop", "k3", "working: reading the repo"); err != nil {
@@ -508,7 +458,7 @@ func TestListCrewsReportsTheRecordedCrews(t *testing.T) {
 		t.Fatalf("crews = %v, want one", crews)
 	}
 	got := crews[0]
-	if got.Crew != "k3" || got.Harness != "codex" || got.Branch != "mate/k3" || got.Pane != res.Pane {
+	if got.Crew != "k3" || got.Harness != "codex" || got.Branch != "mate/k3" || !got.Direct || got.Pane != "" {
 		t.Fatalf("row = %+v", got)
 	}
 	if got.State != "wait-mate" {
@@ -527,9 +477,9 @@ func TestListCrewsReportsTheRecordedCrews(t *testing.T) {
 // a refused stop changes nothing at all, so it stays there; and once the
 // stop actually runs the meta's terminal state is what the column shows.
 func TestListCrewsStateReflectsTheMeta(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	deps, _ := crewDeps(t)
 	if _, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", BriefText: brieftest.Ship("work"),
 	}); err != nil {
@@ -602,9 +552,9 @@ func TestListCrewsStateReflectsTheMeta(t *testing.T) {
 // default, its worktree is clean) is fully torn down without --discard, and
 // the brief survives.
 func TestStopCrewTearsDownCleanlyWhenLanded(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	deps, _ := crewDeps(t)
 	res, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", BriefText: brieftest.Ship("work"),
 	})
@@ -616,7 +566,7 @@ func TestStopCrewTearsDownCleanlyWhenLanded(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StopCrew: %v", err)
 	}
-	if stopped.Agent != res.Agent || !stopped.TabClosed {
+	if stopped.Agent != res.Agent || !stopped.Confirmed || stopped.FromPane {
 		t.Fatalf("stop = %+v", stopped)
 	}
 	if stopped.Teardown != spawn.TeardownClean || !stopped.WorktreeRemoved || !stopped.BranchRemoved {
@@ -625,8 +575,8 @@ func TestStopCrewTearsDownCleanlyWhenLanded(t *testing.T) {
 	if stopped.Unlanded {
 		t.Fatal("a crew with no commits and no dirty files must not be unlanded")
 	}
-	if _, ok := rt.Tabs[res.Pane]; ok {
-		t.Fatal("the crew pane survived the stop")
+	if crewAlive(t, w, "shop", "k3") {
+		t.Fatal("the crew's host survived the stop")
 	}
 	if _, statErr := os.Stat(res.Worktree); !os.IsNotExist(statErr) {
 		t.Fatalf("the worktree survived a clean teardown: %v", statErr)
@@ -639,8 +589,8 @@ func TestStopCrewTearsDownCleanlyWhenLanded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if meta[spawn.MetaAgent] != "" || meta[spawn.MetaPane] != "" {
-		t.Fatalf("a stopped crew must not keep naming a pane: %v", meta)
+	if store.CrewRecorded(meta) || meta[store.MetaCrewPID] != "" {
+		t.Fatalf("a stopped crew must not keep naming a host: %v", meta)
 	}
 	if meta[spawn.MetaBranch] != "mate/k3" || meta[spawn.MetaWorktree] != ".worktrees/shop-k3" {
 		t.Fatalf("a torn-down crew must still record which branch and worktree it had: %v", meta)
@@ -662,9 +612,9 @@ func TestStopCrewTearsDownCleanlyWhenLanded(t *testing.T) {
 // and nothing was lost, so it is `finished`, not `failed` (hellovietnam
 // ds-c-rev, 2026-10-13).
 func TestStopCrewDiscardWithNothingToDiscardFinishes(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	deps, _ := crewDeps(t)
 	if _, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", BriefText: brieftest.Ship("work"),
 	}); err != nil {
@@ -687,48 +637,39 @@ func TestStopCrewDiscardWithNothingToDiscardFinishes(t *testing.T) {
 	}
 }
 
-// stoppingRuntime records, at the moment StopCrew stops the agent, whether
-// the crew's stop lock is held.
-type stoppingRuntime struct {
-	runtime.Adapter
+// lockWatch records, at the moment a stop tears the worktree down, whether the
+// crew's stop lock is held.
+type lockWatch struct {
 	w        *store.Workspace
 	stopping []bool
 }
 
-func (r *stoppingRuntime) StopAgent(ctx context.Context, handle runtime.AgentHandle, stop runtime.Stop) error {
-	stopping, err := r.w.CrewStopping("shop", "k3")
-	if err != nil {
-		return err
-	}
-	r.stopping = append(r.stopping, stopping)
-	return r.Adapter.StopAgent(ctx, handle, stop)
+func (l *lockWatch) Clean(context.Context, teardown.Target) teardown.Report {
+	stopping, err := l.w.CrewStopping("shop", "k3")
+	l.stopping = append(l.stopping, err == nil && stopping)
+	return teardown.Report{}
 }
 
-// StopCrew holds the crew's stop lock from before the agent is stopped until
-// the meta is written, so the observer reads the window between the two as a
-// stop rather than as a lost agent.
-func TestStopCrewHoldsTheStopLockWhileItStopsTheAgent(t *testing.T) {
+// StopCrew holds the crew's stop lock until the meta is written, so the
+// observer reads the window between the agent's end and that write as a stop
+// rather than as a lost agent.
+func TestStopCrewHoldsTheStopLockUntilTheMetaIsWritten(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	deps, _ := crewDeps(t)
 	if _, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", BriefText: brieftest.Ship("work"),
 	}); err != nil {
 		t.Fatalf("SpawnCrew: %v", err)
 	}
 
-	spy := &stoppingRuntime{Adapter: rt, w: w}
-	deps.Runtime = spy
+	spy := &lockWatch{w: w}
+	deps.Cleaner = spy
 	if _, err := spawn.StopCrew(context.Background(), w, deps, "shop", "k3", false); err != nil {
 		t.Fatalf("StopCrew: %v", err)
 	}
-	if len(spy.stopping) == 0 {
-		t.Fatal("StopCrew never stopped the agent")
-	}
-	for i, held := range spy.stopping {
-		if !held {
-			t.Fatalf("stop call %d ran without the crew's stop lock held", i)
-		}
+	if !slices.Equal(spy.stopping, []bool{true}) {
+		t.Fatalf("the stop lock was held at each teardown: %v, want one, with it", spy.stopping)
 	}
 	if stopping, err := w.CrewStopping("shop", "k3"); err != nil || stopping {
 		t.Fatalf("CrewStopping after the stop = %v, %v; want the lock released", stopping, err)
@@ -747,9 +688,9 @@ func commitInWorktree(t *testing.T, worktree, file, contents string) {
 }
 
 func TestStopCrewRefusesWhenTheBranchIsAhead(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	deps, _ := crewDeps(t)
 	res, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", BriefText: brieftest.Ship("work"),
 	})
@@ -770,12 +711,11 @@ func TestStopCrewRefusesWhenTheBranchIsAhead(t *testing.T) {
 		t.Fatalf("a refused stop must keep the branch: %v, %v", exists, existsErr)
 	}
 	// The refusal happens before anything is touched (mvp.md section 4b):
-	// the agent is still alive, its tab still open, and the meta unchanged.
-	// The old shape - kill the agent, close the tab, then refuse the
-	// cleanup - left a crew that was dead but not closed, which is a third
-	// outcome nobody could name or act on.
-	if _, ok := rt.Tabs[res.Pane]; !ok {
-		t.Fatal("a refused stop must leave the crew's tab open; nothing was decided")
+	// the agent is still alive and the meta unchanged. The old shape - kill
+	// the agent, then refuse the cleanup - left a crew that was dead but not
+	// closed, which is a third outcome nobody could name or act on.
+	if !crewAlive(t, w, "shop", "k3") {
+		t.Fatal("a refused stop must leave the crew's agent running; nothing was decided")
 	}
 	meta, err := w.ReadCrewMeta("shop", "k3")
 	if err != nil {
@@ -817,9 +757,9 @@ func TestStopCrewRefusesWhenTheBranchIsAhead(t *testing.T) {
 }
 
 func TestStopCrewRefusesWhenOnlyTheWorktreeIsDirty(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	deps, _ := crewDeps(t)
 	res, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", BriefText: brieftest.Ship("work"),
 	})
@@ -860,9 +800,9 @@ func TestStopCrewRefusesWhenOnlyTheWorktreeIsDirty(t *testing.T) {
 // rewrite a merged crew as `failed`. Found 2026-09-24 (task 34): every live
 // acceptance run's merged crew ended its record `state=failed`.
 func TestStopCrewOnAClosedCrewChangesNothing(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	deps, _ := crewDeps(t)
 	if _, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", BriefText: brieftest.Ship("work"),
 	}); err != nil {
@@ -896,29 +836,27 @@ func TestStopCrewOnAClosedCrewChangesNothing(t *testing.T) {
 	}
 }
 
-// TestStopCrewTearsDownAfterTheAgentIsAlreadyGone covers a crew whose Herdr
-// record did not survive a crash: the meta names an agent Herdr has never
-// heard of, and the tab is gone too. Neither is an error; the teardown
-// still runs.
+// TestStopCrewTearsDownAfterTheAgentIsAlreadyGone covers a crew whose host did
+// not survive a crash: the meta names one that is gone. That is not an error;
+// the teardown still runs.
 func TestStopCrewTearsDownAfterTheAgentIsAlreadyGone(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	deps, hosts := crewDeps(t)
 	res, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", BriefText: brieftest.Ship("work"),
 	})
 	if err != nil {
 		t.Fatalf("SpawnCrew: %v", err)
 	}
-	// tab_not_found (ADR 0028): Herdr no longer has the pane either.
-	rt.ClosePane(res.Pane)
+	hosts.Kill(w.CrewDir("shop", "k3"))
 
 	stopped, err := spawn.StopCrew(context.Background(), w, deps, "shop", "k3", false)
 	if err != nil {
 		t.Fatalf("StopCrew: %v", err)
 	}
-	if !stopped.AlreadyGone || !stopped.TabClosed {
-		t.Fatalf("stop = %+v, want AlreadyGone and TabClosed", stopped)
+	if !stopped.AlreadyGone || !stopped.Confirmed {
+		t.Fatalf("stop = %+v, want AlreadyGone and Confirmed", stopped)
 	}
 	if stopped.Teardown != spawn.TeardownClean {
 		t.Fatalf("teardown = %q, want clean", stopped.Teardown)
@@ -929,42 +867,21 @@ func TestStopCrewTearsDownAfterTheAgentIsAlreadyGone(t *testing.T) {
 }
 
 func TestStopCrewWithoutARecordedCrewIsAnError(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	_, err := spawn.StopCrew(context.Background(), w, fakeDeps(t, rt), "shop", "nope", false)
+	_, err := spawn.StopCrew(context.Background(), w, fakeDeps(t), "shop", "nope", false)
 	if err == nil {
 		t.Fatal("stopping an unrecorded crew must be an error")
 	}
 }
 
-// promptRecorder records what reached the pane as a prompt.
-type promptRecorder struct {
-	*runtime.Fake
-	prompts []string
-}
-
-func (p *promptRecorder) PromptAgent(ctx context.Context, handle runtime.AgentHandle, text string) error {
-	p.prompts = append(p.prompts, text)
-	return p.Fake.PromptAgent(ctx, handle, text)
-}
-
-// silentPrompt is the pane that accepted the line and did nothing with it:
-// Herdr reports success, the agent stays idle.
-type silentPrompt struct {
-	*runtime.Fake
-}
-
-func (s *silentPrompt) PromptAgent(_ context.Context, _ runtime.AgentHandle, _ string) error {
-	return nil
-}
-
 // A ship the Mate spawns with `--deliver pr` (docs/mvp.md M19) is told to
 // push its branch, open a pull request and watch it, and records the choice.
 func TestSpawnCrewDeliverPRRendersThePullRequestBrief(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
 	git(t, w.RepoDir("shop/shop"), "remote", "add", "origin", "git@github.com:acme/shop.git")
-	rt := runtime.NewFake()
-	deps := fakeDeps(t, rt)
+	deps, _ := crewDeps(t)
 	deps.GitHub = github.Client{Runner: &ghScript{}}
 	res, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project:   "shop",
@@ -998,8 +915,9 @@ func TestSpawnCrewDeliverPRRendersThePullRequestBrief(t *testing.T) {
 // The default delivery is local, recorded as such, and its brief forbids
 // pushing.
 func TestSpawnCrewDeliversLocallyByDefault(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	deps := fakeDeps(t, runtime.NewFake())
+	deps, _ := crewDeps(t)
 	if _, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", BriefText: brieftest.Ship("work"),
 	}); err != nil {
@@ -1018,6 +936,7 @@ func TestSpawnCrewDeliversLocallyByDefault(t *testing.T) {
 // recorded in the meta, the result and the harness profile; an unknown size
 // is refused before anything exists.
 func TestSpawnCrewSizeShapesTheHandback(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		size, wantMeta, wantBrief string
 	}{
@@ -1027,8 +946,10 @@ func TestSpawnCrewSizeShapesTheHandback(t *testing.T) {
 		{"large", "large", "Required, and written in full, never `none`"},
 	} {
 		t.Run("size "+tc.wantMeta, func(t *testing.T) {
+			t.Parallel()
 			w := crewWorkspace(t, "shop")
-			res, err := spawn.SpawnCrew(context.Background(), w, fakeDeps(t, runtime.NewFake()), spawn.SpawnCrewRequest{
+			deps, _ := crewDeps(t)
+			res, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 				Project: "shop", Crew: "k3", BriefText: brieftest.Ship("work"), Size: tc.size,
 			})
 			if err != nil {
@@ -1050,8 +971,9 @@ func TestSpawnCrewSizeShapesTheHandback(t *testing.T) {
 		})
 	}
 	t.Run("unknown size", func(t *testing.T) {
+		t.Parallel()
 		w := crewWorkspace(t, "shop")
-		_, err := spawn.SpawnCrew(context.Background(), w, fakeDeps(t, runtime.NewFake()), spawn.SpawnCrewRequest{
+		_, err := spawn.SpawnCrew(context.Background(), w, fakeDeps(t), spawn.SpawnCrewRequest{
 			Project: "shop", Crew: "k3", BriefText: brieftest.Ship("work"), Size: "huge",
 		})
 		if err == nil || !strings.Contains(err.Error(), "--size wants small, medium or large") {
@@ -1066,6 +988,7 @@ func TestSpawnCrewSizeShapesTheHandback(t *testing.T) {
 // `--deliver pr` is refused before anything exists when the repo cannot
 // carry a pull request, a scout asks for one, or the value is unknown.
 func TestSpawnCrewDeliverPRRefusals(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		origin   string
 		scout    bool
@@ -1078,11 +1001,12 @@ func TestSpawnCrewDeliverPRRefusals(t *testing.T) {
 		"unknown value":     {delivery: "email", want: "--deliver wants local or pr"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			w := crewWorkspace(t, "shop")
 			if tc.origin != "" {
 				git(t, w.RepoDir("shop/shop"), "remote", "add", "origin", tc.origin)
 			}
-			deps := fakeDeps(t, runtime.NewFake())
+			deps, _ := crewDeps(t)
 			deps.GitHub = github.Client{Runner: &ghScript{}}
 			text := brieftest.Ship("work")
 			if tc.scout {
@@ -1106,6 +1030,7 @@ func TestSpawnCrewDeliverPRRefusals(t *testing.T) {
 // (docs/mvp.md M18): `crew stop` takes pr_state=merged as landed and removes
 // the branch with -D. Open and closed pull requests prove nothing.
 func TestStopCrewTakesAMergedPullRequestAsLanded(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		prState    string
 		wantLanded bool
@@ -1116,9 +1041,9 @@ func TestStopCrewTakesAMergedPullRequestAsLanded(t *testing.T) {
 		{"", false},
 	} {
 		t.Run("pr_state="+tc.prState, func(t *testing.T) {
+			t.Parallel()
 			w := crewWorkspace(t, "shop")
-			rt := runtime.NewFake()
-			deps := fakeDeps(t, rt)
+			deps, _ := crewDeps(t)
 			res, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 				Project: "shop", Crew: "k3", BriefText: brieftest.Ship("work"),
 			})
@@ -1167,8 +1092,9 @@ func TestStopCrewTakesAMergedPullRequestAsLanded(t *testing.T) {
 // and `crew stop` keeps it: the rotation goes on counting after a crew is
 // closed. A spawn given no slot records none.
 func TestSpawnCrewRecordsTheRotationSlotAndStopKeepsIt(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
-	deps := fakeDeps(t, runtime.NewFake())
+	deps, _ := crewDeps(t)
 	if _, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "k3", BriefText: brieftest.Ship("work"), RotationSlot: 4,
 	}); err != nil {
@@ -1200,6 +1126,7 @@ func TestSpawnCrewRecordsTheRotationSlotAndStopKeepsIt(t *testing.T) {
 // `reviewed` with the verdict in the meta, not as `failed` (CON-75). The
 // same reviewer stopped before it wrote a Verdict is still a discard.
 func TestStopCrewDiscardOfADeliveredReviewerIsReviewed(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, report, wantState, wantVerdict string
 	}{
@@ -1207,9 +1134,9 @@ func TestStopCrewDiscardOfADeliveredReviewerIsReviewed(t *testing.T) {
 		{"no verdict yet", "## Summary\nstill reading\n", spawn.CrewStateFailed, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			w := crewWorkspace(t, "shop")
-			rt := runtime.NewFake()
-			deps := fakeDeps(t, rt)
+			deps, _ := crewDeps(t)
 			res, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 				Project: "shop", Crew: "rev1", BriefText: brieftest.Scout("review k3", "does it pass?"), Scout: true,
 			})

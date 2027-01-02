@@ -58,7 +58,7 @@ const ease = (x) => x * x * x * (x * (x * 6 - 15) + 10);
 const clamp01 = (x) => Math.min(1, Math.max(0, x));
 const backOut = (x) => 1 + 2.2 * (x - 1) ** 3 + 1.2 * (x - 1) ** 2;
 
-// A harness the mascot has no preset for (grok, a new one) is a plain grey
+// A harness the mascot has no preset for (agy, a new one) is a plain grey
 // mascot with a ring for a logo.
 const GENERIC = {
   color: '#ECE8E1',

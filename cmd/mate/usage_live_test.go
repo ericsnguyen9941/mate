@@ -15,10 +15,7 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
 	"github.com/nguyenngocanh94/mate/internal/db"
 	"github.com/nguyenngocanh94/mate/internal/harness/codex"
-	"github.com/nguyenngocanh94/mate/internal/process"
 	"github.com/nguyenngocanh94/mate/internal/query"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/runtime/herdr"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/timeline"
@@ -36,18 +33,18 @@ import (
 // Crew, and a standalone Mate turn plus a standalone Crew turn is the
 // smallest real exercise of both locator paths docs/timeline.md names -
 // `meta.transcript` for the Mate (the Stop hook's own path) and
-// `herdr.agent_session` for the Crew (Herdr's rollout uuid).
-// Not parallel: a live test drives this machine's Herdr and harness CLIs.
+// the session its host names for the Crew (Codex's rollout uuid).
+// Not parallel: a live test drives this machine's harness CLIs.
 func TestLiveUsageMatchesTheHarness(t *testing.T) {
 	requireConsoleLive(t)
-	session, configHome := consoleLiveLab(t)
+	consoleLiveLab(t)
 
-	root := t.TempDir()
+	root := liveWorkspaceRoot(t)
 	w, err := store.Init(root, workspaceDefaults())
 	if err != nil {
 		t.Fatalf("store.Init: %v", err)
 	}
-	consoleUseLabSession(t, w, session)
+	crewsInHosts(t, w)
 	if w, err = store.Open(root); err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -61,26 +58,7 @@ func TestLiveUsageMatchesTheHarness(t *testing.T) {
 		t.Fatalf("AddProject: %v", err)
 	}
 
-	names := runtime.NewMemoryNameRegistry()
-	rt := herdr.NewHerdr(process.ExecRunner{})
-	rt.Names = names
-	rt.StartServer = func(context.Context, string) error {
-		t.Fatal("the lab session is provisioned by the runner; this test must not start a Herdr server")
-		return nil
-	}
-	deps := spawn.Deps{
-		Harnesses:            harnesses,
-		Runtime:              rt,
-		Names:                names,
-		ConfigHome:           configHome,
-		Binary:               consoleBinaryPath(t),
-		ReadinessTimeout:     90 * time.Second,
-		StartupPromptTimeout: 60 * time.Second,
-		StartTimeout:         60 * time.Second,
-	}
-	marker := filepath.Join(configHome, "mate", "session-owners", session)
-	_ = os.Remove(marker)
-	t.Cleanup(func() { _ = os.Remove(marker) })
+	deps := labDeps(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
@@ -106,15 +84,12 @@ func TestLiveUsageMatchesTheHarness(t *testing.T) {
 		t.Fatalf("start the Mate: %v", err)
 	}
 	t.Logf("start action: %s", startOut)
-	mateHandle, mateKind := mateHandleOrFatal(t, ctx, w, deps, "shop")
-	matePane := paneReader(rt, mateHandle)
-	t.Cleanup(func() { t.Logf("final Mate pane:\n%s", matePane()) })
+	mate := mateOf(t, w, "shop")
+	t.Cleanup(func() { t.Logf("final Mate turns:\n%s", mate.turns()) })
 
-	typeCaptainLine(t, ctx, deps, action, "shop", mateHandle, mateKind,
-		"Reply with exactly the single word ok and do nothing else.", 3*time.Minute, matePane)
+	mate.say(t, ctx, "Reply with exactly the single word ok and do nothing else.")
 	waitForMateTranscript(t, w, 3*time.Minute)
-	typeCaptainLine(t, ctx, deps, action, "shop", mateHandle, mateKind,
-		"Reply with exactly the single word ok again and do nothing else.", 3*time.Minute, matePane)
+	mate.say(t, ctx, "Reply with exactly the single word ok again and do nothing else.")
 	mateTranscript := waitForMateTranscript(t, w, 3*time.Minute)
 	t.Logf("mate transcript: %s", mateTranscript)
 
@@ -127,8 +102,8 @@ func TestLiveUsageMatchesTheHarness(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SpawnCrew: %v", err)
 	}
-	t.Logf("spawned crew %s in pane %s", crewRes.Agent, crewRes.Pane)
-	crewTail := crewPaneTail(ctx, rt, session, configHome, crewRes.Agent, "k3")
+	t.Logf("spawned crew %s", crewRes.Agent)
+	crewTail := crewTail(ctx, w, "shop", "k3")
 	waitForCrewStatus(t, ctx, w, "shop", "k3", "wait-mate:", 4*time.Minute, crewTail)
 
 	// --- Reindex, then read the ledger. ---

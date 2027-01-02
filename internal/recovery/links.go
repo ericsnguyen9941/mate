@@ -2,10 +2,10 @@
 // restarted, or the workspace itself was copied or moved (docs/mvp.md M17).
 //
 // Nothing on disk is damaged by either: meta, briefs, worktrees and `.status`
-// files are all still there. What is lost is processes (the Herdr server and
-// its panes) and the links that name the machine: absolute paths git wrote
-// into worktrees, the mate binary in Claude's hook file, the Herdr session's
-// owner marker, the old root inside a brief. Every step finds its own work, so
+// files are all still there. What is lost is processes (the agents' hosts)
+// and the links that name the machine: absolute paths git wrote into
+// worktrees, the mate binary in Claude's hook file, the old root inside a
+// brief. Every step finds its own work, so
 // a pass over a healthy workspace changes nothing and running one twice is
 // safe, and a step that fails is reported without stopping the others.
 package recovery
@@ -20,14 +20,13 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/gitx"
 	"github.com/nguyenngocanh94/mate/internal/harness"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
 // Fix is one thing a pass repaired, or failed to repair.
 type Fix struct {
-	// Step names the kind of link: worktree, hook, owner or root.
+	// Step names the kind of link: worktree, hook or root.
 	Step string
 	// What says what was repaired, or what could not be.
 	What string
@@ -42,9 +41,6 @@ type Env struct {
 	Harnesses harness.Registry
 	// Binary is the mate binary hooks should call.
 	Binary string
-	// ConfigHome is the Herdr config home that holds the session owner
-	// markers.
-	ConfigHome string
 }
 
 // RepairLinks runs the link repairs in the one order that works: the old root
@@ -56,7 +52,6 @@ func RepairLinks(ctx context.Context, env Env) []Fix {
 	oldRoot := formerRoot(env)
 	fixes = append(fixes, RepairWorktrees(ctx, env)...)
 	fixes = append(fixes, RepairHooks(env)...)
-	fixes = append(fixes, RepairOwner(env, oldRoot)...)
 	fixes = append(fixes, RepairRoot(env, oldRoot)...)
 	return fixes
 }
@@ -179,47 +174,6 @@ func RepairHooks(env Env) []Fix {
 func fileExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
-}
-
-// RepairOwner settles the Herdr session's owner marker, which names the
-// workspace id of the path the workspace had when the session was first
-// claimed. A marker for another id is one of two things: the old workspace is
-// gone (moved, or its disk copied elsewhere), and this one takes the session
-// over; or it is still on disk (copied beside it), and this one gets a session
-// name of its own, because two workspaces must never share a session.
-func RepairOwner(env Env, oldRoot string) []Fix {
-	w := env.WS
-	session := w.Session()
-	owner, found, err := runtime.SessionOwner(env.ConfigHome, session)
-	if err != nil {
-		return []Fix{{Step: "owner", What: "the owner marker of session " + session + " could not be read", Err: err}}
-	}
-	current := store.SessionName(w.Root())
-	if !found || owner == current {
-		return nil
-	}
-	if oldRoot != "" && oldRoot != w.Root() && store.SessionName(oldRoot) == owner && !workspaceHolds(oldRoot, session) {
-		if err := runtime.ReclaimSessionOwner(env.ConfigHome, session, current); err != nil {
-			return []Fix{{Step: "owner", What: "session " + session + " could not be taken over from the workspace that left", Err: err}}
-		}
-		return []Fix{{Step: "owner", What: "session " + session + " taken over from " + oldRoot + ", which is gone"}}
-	}
-	next := current
-	if next == session {
-		next = store.SessionName(w.Root() + "#copy")
-	}
-	if err := w.SetSession(next); err != nil {
-		return []Fix{{Step: "owner", What: "session " + session + " belongs to another workspace and a new name could not be saved", Err: err}}
-	}
-	return []Fix{{Step: "owner", What: "session " + session + " belongs to another workspace; this one now uses " + next}}
-}
-
-// workspaceHolds reports whether the workspace at root is still on disk and
-// still names session. It only reads that workspace, on either layout, so
-// one not yet migrated holds its session too.
-func workspaceHolds(root, session string) bool {
-	old, err := store.OpenForMigrate(root)
-	return err == nil && old.Session() == session
 }
 
 // RepairRoot rewrites the old root into the briefs that carry it and records

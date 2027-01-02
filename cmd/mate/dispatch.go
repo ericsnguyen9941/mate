@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nguyenngocanh94/mate/internal/crewhost"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
@@ -56,7 +57,7 @@ func (c cli) commands() []command {
 		{names: []string{"init"}, summary: "create a workspace, or open the one there", run: cmdInit},
 		{names: []string{"project"}, summary: "add, list, remove and configure projects", run: c.cmdProject},
 		{names: []string{"mate-agent"}, aliases: []string{"mate"}, summary: "start, stop, refresh or check a project's Mate, or open a headless one's TUI", run: c.cmdMate},
-		{names: []string{"crew"}, summary: "spawn, list, stop, relaunch and budget crews", run: withStdin(c.cmdCrew)},
+		{names: []string{"crew"}, summary: "spawn, list, stop, relaunch and budget crews, and say where they run", run: withStdin(c.cmdCrew)},
 		{names: []string{"node"}, summary: "add, list, check and remove the other machines crews run on", run: withStdin(cmdNode)},
 		{names: []string{"brief"}, summary: "check, append to or revise a crew's brief", run: withStdin(cmdBrief)},
 		{names: []string{"remember"}, summary: "add one entry to a project's memory", run: cmdRemember},
@@ -83,13 +84,15 @@ func (c cli) commands() []command {
 		{names: []string{"usage"}, summary: "the token ledger per task or per crew", run: cmdUsage},
 		{names: []string{"gc"}, summary: "list processes left in closed tasks' worktrees, or end them", run: cmdGC},
 		{names: []string{"dashboard"}, summary: "the workspace timeline in a browser", run: cmdDashboard},
+		{names: []string{"app"}, summary: "the app's page, over the running core", run: withStdin(cmdApp)},
 		{names: []string{"console"}, summary: "open the console and lay out its columns", run: cmdConsoleLaunch},
 		{names: []string{"core"}, summary: "the workspace's engine: run, start, stop, restart, status, stats", run: cmdCore},
 		{names: []string{"migrate"}, summary: "move a workspace onto layout 2", run: c.cmdMigrate},
 		{names: []string{"plugin"}, summary: "add, check and list plugins", run: c.cmdPlugin},
 		{names: []string{"--version", "-V"}, summary: "print the version", run: cmdVersion},
-		{names: []string{"hook"}, summary: "the Claude Code hooks of a Mate's pane", run: withStdin(c.cmdHook), internal: true},
+		{names: []string{"hook"}, summary: "the Claude Code hooks of a Mate", run: withStdin(c.cmdHook), internal: true},
 		{names: []string{"pane"}, summary: "the program the console's columns run", run: cmdPane, internal: true},
+		{names: []string{crewhost.PrintEnvArg}, summary: "a login shell's environment, for a crew's host", run: cmdPrintEnv, internal: true},
 	}
 }
 
@@ -197,10 +200,10 @@ func isDir(path string) bool {
 	return err == nil && fi.IsDir()
 }
 
-// cmdProject dispatches `mate project <add|list|remove|repo|facts|review|next-work|autoroute>`.
+// cmdProject dispatches `mate project <add|list|remove|repo|facts|review|next-work|autoroute|crew-runner>`.
 func (c cli) cmdProject(args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return newUsageError("usage: mate project <add|list|remove|repo|facts|review|next-work|autoroute> ...")
+		return newUsageError("usage: mate project <add|list|remove|repo|facts|review|next-work|autoroute|crew-runner> ...")
 	}
 	switch args[0] {
 	case "facts":
@@ -219,6 +222,8 @@ func (c cli) cmdProject(args []string, stdout, stderr io.Writer) error {
 		return cmdProjectNextWork(args[1:], stdout, stderr)
 	case "autoroute":
 		return cmdProjectAutoroute(args[1:], stdout, stderr)
+	case "crew-runner":
+		return cmdProjectCrewRunner(args[1:], stdout, stderr)
 	case "yolo", "mode":
 		// Removed by docs/mvp.md M19; a Mate still quoting an old manual is
 		// told what replaced them rather than "unknown subcommand".

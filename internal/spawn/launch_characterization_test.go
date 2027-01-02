@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -15,24 +16,25 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/brief/brieftest"
 	"github.com/nguyenngocanh94/mate/internal/config"
+	"github.com/nguyenngocanh94/mate/internal/crewhost"
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/harness/catalog"
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 	"github.com/nguyenngocanh94/mate/internal/harness/codex"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
+	"github.com/nguyenngocanh94/mate/internal/spawn/crewtest"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
-// The launch characterization pins, byte for byte, what a Mate start and a
-// Crew spawn hand to Herdr and write to disk, for both harnesses: the Herdr
-// argv, every field of the harness LaunchSpec (env set, env unset, delivery,
-// profile), the pane environment, the first prompt, and every file the
-// launch leaves anywhere the test can see. It is the safety net for the
-// harness registry plan (docs/plans/harness-registry-2026-09-30.md, section
-// 6, PRs 1-6: "argv và file sinh ra giống từng byte"). A diff here is a
-// behaviour change; rerun with -update only when that change is intended,
-// and read the golden diff before committing it.
+// The launch characterization pins, byte for byte, what a Mate start and a Crew
+// spawn hand their host, and what each writes to disk (the launch among it, as
+// launch.json or host.launch.json), for every harness that runs one: the argv,
+// the environment, the first prompt, and every file the launch leaves anywhere
+// the test can see. It is the safety net for the harness registry plan
+// (docs/plans/harness-registry-2026-09-30.md, section 6, PRs 1-6: "argv và file
+// sinh ra giống từng byte"). A diff here is a behaviour change; rerun with
+// -update only when that change is intended, and read the golden diff before
+// committing it.
 var updateLaunch = flag.Bool("update", false, "rewrite testdata/launch/*.golden")
 
 // launchFixture is one isolated machine: every directory the launch could
@@ -40,11 +42,9 @@ var updateLaunch = flag.Bool("update", false, "rewrite testdata/launch/*.golden"
 // never a temp path or the operator's home.
 type launchFixture struct {
 	w    *store.Workspace
-	rt   *runtime.Fake
-	rec  *promptRecorder
 	deps spawn.Deps
-	// codexSessions is where the registered Codex reads its rollouts.
-	codexSessions string
+	// hosts plays the Crews' hosts; nil for a Mate.
+	hosts *crewtest.Hosts
 	// roots are the directories a launch could write to.
 	roots []string
 	// places are replaced by their names wherever they appear; sizes are
@@ -73,26 +73,24 @@ func newLaunchFixture(t *testing.T, crew bool, env map[string]string) *launchFix
 	if crew {
 		w = crewWorkspace(t, "shop")
 	} else {
-		w = newWorkspace(t, "shop")
+		w = shortWorkspace(t, "shop")
 	}
-	rt := runtime.NewFake()
-	rec := &promptRecorder{Fake: rt}
-	deps := fakeDeps(t, rt)
-	deps.Runtime = rec
+	f := &launchFixture{w: w, deps: fakeDeps(t)}
 	codexSessions := t.TempDir()
-	deps.Harnesses = codexSessionsIn(t, codexSessions)
-	f := &launchFixture{w: w, rt: rt, rec: rec, deps: deps, codexSessions: codexSessions}
+	f.deps.Harnesses = codexSessionsIn(t, codexSessions)
+	if crew {
+		f.hosts = playCrews(t, &f.deps)
+	}
 	f.places = []placeholder{
 		{w.Root(), "{{WORKSPACE}}"},
 		{home, "{{HOME}}"},
 		{codexHome, "{{CODEX_HOME}}"},
-		{deps.ConfigHome, "{{CONFIG_HOME}}"},
-		{filepath.Dir(deps.Binary), "{{BIN_DIR}}"},
+		{filepath.Dir(f.deps.Binary), "{{BIN_DIR}}"},
 		{codexSessions, "{{CODEX_SESSIONS}}"},
-		// The Herdr session name is a hash of the workspace root.
+		// The workspace's session name is a hash of its root.
 		{w.Session(), "{{HERDR_SESSION}}"},
 	}
-	f.roots = []string{w.Root(), home, codexHome, deps.ConfigHome, filepath.Dir(deps.Binary)}
+	f.roots = []string{w.Root(), home, codexHome, filepath.Dir(f.deps.Binary)}
 	for k, v := range env {
 		if filepath.IsAbs(v) {
 			f.places = append(f.places, placeholder{v, "{{" + k + "}}"})
@@ -165,82 +163,50 @@ func (f *launchFixture) pinHead(t *testing.T) {
 	f.places = append(f.places, placeholder{head, "{{HEAD}}"})
 }
 
-// snapshot renders the last launch and every file the launches since
-// f.before created, changed or removed under the fixture's directories.
-func (f *launchFixture) snapshot(t *testing.T, pane string) string {
+// crewSnapshot renders the last host start of a Crew and every file the starts
+// since f.before created, changed or removed. Its launch is one of the files.
+func (f *launchFixture) crewSnapshot(t *testing.T) string {
+	t.Helper()
+	launch := lastLaunch(t, f.w, "shop", "k3")
+	meta := readCrewMeta(t, f.w, "k3")
+	f.places = append(f.places, placeholder{launch.ID, "{{LAUNCH}}"}, placeholder{"pid=" + meta[store.MetaCrewPID] + "\n", "pid={{PID}}\n"})
+	if launch.Harness == string(codex.KindCodex) { // which names its session itself
+		f.places = append(f.places, placeholder{meta[spawn.MetaSessionID], "{{SESSION}}"})
+	}
+	return f.hostSnapshot(t, f.hosts.Starts())
+}
+
+// hostSnapshot renders the last of a Mate's or a Crew's host starts and every
+// file the starts since f.before created, changed or removed.
+func (f *launchFixture) hostSnapshot(t *testing.T, starts []spawn.HostSpec) string {
 	t.Helper()
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
+	spec := starts[len(starts)-1]
+	line("starts: %d", len(starts))
+	line("")
+	line("== host ==")
+	line("dir: %s", spec.Dir)
+	line("log: %s", spec.Log)
+	for _, a := range spec.Argv {
+		line("%q", a)
+	}
+	line("")
+	line("== host env (mate's and the harness's own) ==")
+	for _, kv := range spec.Env {
+		if key, _, _ := strings.Cut(kv, "="); strings.HasPrefix(key, "MATE_") || slices.Contains(catalog.Default().EnvKeys(), key) {
+			line("%s", kv)
+		}
+	}
+	f.writeFiles(t, &b)
+	return f.normalize(b.String())
+}
 
-	if len(f.rt.StartArgv) == 0 || len(f.rt.StartLaunches) != len(f.rt.StartArgv) {
-		t.Fatalf("starts recorded: argv %d, launches %d", len(f.rt.StartArgv), len(f.rt.StartLaunches))
-	}
-	line("starts: %d", len(f.rt.StartArgv))
-	line("")
-	line("== herdr argv (last start) ==")
-	for _, a := range f.rt.StartArgv[len(f.rt.StartArgv)-1] {
-		line("%q", a)
-	}
-	launch := f.rt.StartLaunches[len(f.rt.StartLaunches)-1]
-	line("")
-	line("== launch spec ==")
-	line("kind: %s", launch.Kind())
-	line("cwd: %s", launch.Cwd())
-	line("delivery: %s", launch.Delivery())
-	line("context_path: %s", launch.ContextPath())
-	line("context_required: %v", launch.ContextRequired())
-	for _, cf := range launch.ContextFiles() {
-		line("context_file: %s role=%s", cf.Path, cf.Role)
-	}
-	line("max_inline_bytes: %d", launch.MaxInlineBytes())
-	line("max_file_bytes: %d", launch.MaxFileBytes())
-	line("model: %s", launch.Model())
-	line("effort: %s", launch.Effort())
-	line("effort_omitted: %v", launch.EffortOmitted())
-	line("codex_home: %s", launch.CodexHome())
-	line("claude_config_dir: %s", launch.ClaudeConfigDir())
-	line("task_prompt: %q", launch.TaskPrompt())
-	line("")
-	line("== launch args ==")
-	for _, a := range launch.Args() {
-		line("%q", a)
-	}
-	line("")
-	line("== launch env (set) ==")
-	for _, v := range launch.Env() {
-		line("%s=%s", v.Key, v.Value)
-	}
-	line("")
-	line("== launch env (exported into the pane before start) ==")
-	for _, v := range f.rt.StartEnv[pane] {
-		line("%s=%s", v.Key, v.Value)
-	}
-	line("")
-	line("== launch env (unset) ==")
-	for _, k := range launch.UnsetEnv() {
-		line("%s", k)
-	}
-	line("")
-	line("== pane env (tab create) ==")
-	tab, ok := f.rt.Tabs[pane]
-	if !ok {
-		t.Fatalf("no live pane %s", pane)
-	}
-	line("label: %s", tab.Label)
-	line("cwd: %s", tab.Cwd)
-	for _, v := range tab.Env {
-		line("%s=%s", v.Key, v.Value)
-	}
-	line("")
-	line("== prompts ==")
-	for _, p := range f.rec.prompts {
-		line("%q", p)
-	}
-	line("")
-	line("== notes ==")
-	for _, n := range launch.Notes() {
-		line("- %s", n)
-	}
+// writeFiles renders every file the launches since f.before created, changed
+// or removed under the fixture's directories.
+func (f *launchFixture) writeFiles(t *testing.T, b *strings.Builder) {
+	t.Helper()
+	line := func(format string, args ...any) { fmt.Fprintf(b, format+"\n", args...) }
 	line("")
 	line("== files the launch created or changed ==")
 	after := f.collect(t)
@@ -265,10 +231,9 @@ func (f *launchFixture) snapshot(t *testing.T, pane string) string {
 		case existed && was == now:
 			continue
 		default:
-			f.writeFile(&b, path, now, was, existed)
+			f.writeFile(b, path, now, was, existed)
 		}
 	}
-	return f.normalize(b.String())
 }
 
 // fileState is one file as the snapshot sees it.
@@ -277,10 +242,13 @@ type fileState struct {
 	data string
 }
 
-// collect reads every regular file under the fixture's directories. Git's
-// own directories are skipped except the one file mate writes into them,
-// info/exclude. The Codex sessions directory holds only what the test
-// itself wrote to model a rollout, so it is not a launch output.
+// hostFiles are what a Crew's running host and its agent write in the Crew's
+// directory: no part of a launch.
+var hostFiles = []string{crewhost.LogName, crewhost.MessagesName, crewhost.LockName, crewhost.OutputName, "agent.json"}
+
+// collect reads every regular file under the fixture's directories, but for
+// hostFiles. Git's own directories are skipped except the one file mate writes
+// into them, info/exclude.
 func (f *launchFixture) collect(t *testing.T) map[string]fileState {
 	t.Helper()
 	out := map[string]fileState{}
@@ -299,7 +267,7 @@ func (f *launchFixture) collect(t *testing.T) map[string]fileState {
 				}
 				return nil
 			}
-			if !d.Type().IsRegular() {
+			if !d.Type().IsRegular() || slices.Contains(hostFiles, d.Name()) {
 				return nil
 			}
 			info, err := d.Info()
@@ -425,11 +393,6 @@ func TestLaunchCharacterizationMate(t *testing.T) {
 		// CLAUDE_CONFIG_DIR set: the launch assigns it instead of unsetting it.
 		{name: "mate-claude-fresh-config-dir", kind: claude.KindClaude, env: map[string]string{claude.ClaudeConfigDirEnv: "dir"}},
 		{name: "mate-claude-resume", kind: claude.KindClaude, resume: true},
-		{name: "mate-codex-fresh-default", kind: codex.KindCodex},
-		{name: "mate-codex-fresh-model-effort", kind: codex.KindCodex, mate: store.MateConfig{Model: "gpt-5.5", Effort: "high"}},
-		// Codex does not take max: recorded, left out of the argv.
-		{name: "mate-codex-fresh-effort-omitted", kind: codex.KindCodex, mate: store.MateConfig{Effort: "max"}},
-		{name: "mate-codex-resume", kind: codex.KindCodex, resume: true},
 		// Plugins add their skills to the Mate's directory and their MCP
 		// servers as mcp-plugins.json; the argv is mate-claude-fresh-default's
 		// plus --mcp-config last, fresh and resumed.
@@ -471,20 +434,16 @@ func TestLaunchCharacterizationMate(t *testing.T) {
 			}
 			f.before = f.collect(t)
 			ctx := context.Background()
+			play := playHost(t, f.w, &f.deps, "shop")
 			req := spawn.StartRequest{Project: "shop", Harness: tc.kind, Resume: true}
 			res, err := spawn.StartMate(ctx, f.w, f.deps, req)
 			if err != nil {
 				t.Fatalf("StartMate: %v", err)
 			}
 			if tc.resume {
-				if tc.kind == codex.KindCodex {
-					setSessionRef(t, f.rt, f.w, res.Agent, codexSessionA)
-					writeCodexRollout(t, f.codexSessions, codexSessionA, f.w.MateDir("shop"), f.deps.Now())
-				}
 				if _, err := spawn.StopMate(ctx, f.w, f.deps, "shop"); err != nil {
 					t.Fatalf("StopMate: %v", err)
 				}
-				f.rec.prompts = nil
 				res, err = spawn.StartMate(ctx, f.w, f.deps, req)
 				if err != nil {
 					t.Fatalf("resumed StartMate: %v", err)
@@ -495,7 +454,7 @@ func TestLaunchCharacterizationMate(t *testing.T) {
 			} else if res.Resumed {
 				t.Fatalf("a first start resumed: %+v", res)
 			}
-			checkLaunchGolden(t, tc.name, f.snapshot(t, res.Pane))
+			checkLaunchGolden(t, tc.name, f.hostSnapshot(t, play.starts))
 		})
 	}
 }
@@ -551,31 +510,26 @@ func TestLaunchCharacterizationCrew(t *testing.T) {
 			f.pinHead(t)
 			f.before = f.collect(t)
 			ctx := context.Background()
-			res, err := spawn.SpawnCrew(ctx, f.w, f.deps, spawn.SpawnCrewRequest{
+			_, err := spawn.SpawnCrew(ctx, f.w, f.deps, spawn.SpawnCrewRequest{
 				Project: "shop", Crew: "k3", Harness: tc.kind, Model: tc.model, Effort: tc.effort,
 				BriefText: brieftest.Ship("Add a healthcheck endpoint.\nKeep it small.\n"),
 			})
 			if err != nil {
 				t.Fatalf("SpawnCrew: %v", err)
 			}
-			pane := res.Pane
 			if tc.relaunch {
-				f.rt.ClosePane(res.Pane)
-				f.rec.prompts = nil
-				again, err := spawn.RelaunchCrew(ctx, f.w, f.deps, "shop", "k3", "pushed two commits")
-				if err != nil {
+				if _, err := spawn.RelaunchCrew(ctx, f.w, f.deps, "shop", "k3", "pushed two commits"); err != nil {
 					t.Fatalf("RelaunchCrew: %v", err)
 				}
-				pane = again.Pane
 			}
-			checkLaunchGolden(t, tc.name, f.snapshot(t, pane))
+			checkLaunchGolden(t, tc.name, f.crewSnapshot(t))
 		})
 	}
 }
 
 // TestLaunchCharacterizationEnvSets pins the two env lists every launch is
 // filtered through: the keys a launch may assign, and the Claude Code
-// session variables stripped from every pane before an agent starts.
+// session variables stripped before an agent starts.
 func TestLaunchCharacterizationEnvSets(t *testing.T) {
 	var b strings.Builder
 	b.WriteString("== config.IdentityEnvKeys + Registry.EnvKeys (allowlist) ==\n")

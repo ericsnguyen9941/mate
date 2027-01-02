@@ -138,9 +138,9 @@ type Host struct {
 	queue    []message
 	newsPath string
 	news     []News
-	newsSeen time.Time
+	newsSeen logStamp
 	work     []Work
-	workSeen time.Time
+	workSeen logStamp
 	draft    string
 	stopping bool
 	idle     chan struct{}
@@ -579,9 +579,7 @@ func (h *Host) stateLocked() State {
 
 // Reload makes every turn from now on run l: a fresh session for the same
 // Mate, in the host already running (context refresh, CON-133), so every
-// REPL connected to it stays connected; stopping and starting it once
-// closed the Mate's pane and every `herdr agent attach` on it. It is
-// refused while a turn runs or
+// REPL connected to it stays connected. It is refused while a turn runs or
 // waits, a captain message held for its undo included, so no turn is
 // split across two sessions and nothing writes the old transcript once it
 // returns.
@@ -614,6 +612,9 @@ func (h *Host) Reload(l Launch) error {
 	h.runner.Launch, h.runner.turns = l, 0
 	ev := h.eventLocked(nil)
 	ev.Note = "context refreshed; new session " + l.SessionID
+	if l.SessionID == cur.SessionID {
+		ev.Note = "Mate đã nhận cấu hình của bản mate mới, vẫn trong cuộc trò chuyện này"
+	}
 	h.mu.Unlock()
 	h.emit(ev)
 	return nil
@@ -784,6 +785,16 @@ func (h *Host) eventLocked(item *Item) Event {
 	return ev
 }
 
+// logStamp is what a look at the news log or the board compares. Both only
+// grow, so the size tells a write the time does not: a new log is read empty
+// when the look falls between its making and its first line, and Linux gives
+// both one modification time when they land in one clock tick.
+type logStamp struct{ size, mtime int64 }
+
+func stampOf(fi os.FileInfo) logStamp {
+	return logStamp{size: fi.Size(), mtime: fi.ModTime().UnixNano()}
+}
+
 // RefreshNews reads the news log again and tells the REPL when it changed.
 func (h *Host) RefreshNews() {
 	if h.newsPath == "" {
@@ -798,7 +809,7 @@ func (h *Host) RefreshNews() {
 		return
 	}
 	h.mu.Lock()
-	h.news, h.newsSeen = list, fi.ModTime()
+	h.news, h.newsSeen = list, stampOf(fi)
 	ev := h.eventLocked(nil)
 	h.mu.Unlock()
 	h.emit(ev)
@@ -820,10 +831,26 @@ func (h *Host) RefreshWork() {
 		return
 	}
 	h.mu.Lock()
-	h.work, h.workSeen = list, fi.ModTime()
+	h.work, h.workSeen = list, stampOf(fi)
 	ev := h.eventLocked(nil)
 	h.mu.Unlock()
 	h.emit(ev)
+}
+
+// refreshChanged reads again the log that changed since its last read.
+func (h *Host) refreshChanged() {
+	if h.newsPath == "" {
+		return
+	}
+	h.mu.Lock()
+	news, work := h.newsSeen, h.workSeen
+	h.mu.Unlock()
+	if fi, err := os.Stat(h.newsPath); err == nil && stampOf(fi) != news {
+		h.RefreshNews()
+	}
+	if fi, err := os.Stat(WorkPath(filepath.Dir(h.newsPath))); err == nil && stampOf(fi) != work {
+		h.RefreshWork()
+	}
 }
 
 // OkayWork is the captain's tick on a done row of the board, from the
@@ -847,7 +874,6 @@ func (h *Host) WatchNews(ctx context.Context, every time.Duration) {
 	dir := filepath.Dir(h.newsPath)
 	focusPath := filepath.Join(dir, NewsFocusName)
 	workFocusPath := filepath.Join(dir, WorkFocusName)
-	workPath := WorkPath(dir)
 	// A request made before this REPL started is not the captain's now.
 	asked, _ := readNewsFocus(focusPath)
 	askedWork, _ := readFocusAt(workFocusPath)
@@ -860,21 +886,7 @@ func (h *Host) WatchNews(ctx context.Context, every time.Duration) {
 		case <-t.C:
 		}
 		h.reapSessions()
-		fi, err := os.Stat(h.newsPath)
-		h.mu.Lock()
-		seen := h.newsSeen
-		h.mu.Unlock()
-		if err == nil && !fi.ModTime().Equal(seen) {
-			h.RefreshNews()
-		}
-		if fi, err := os.Stat(workPath); err == nil && h.newsPath != "" {
-			h.mu.Lock()
-			seen := h.workSeen
-			h.mu.Unlock()
-			if !fi.ModTime().Equal(seen) {
-				h.RefreshWork()
-			}
-		}
+		h.refreshChanged()
 		if at, ok := readFocusAt(workFocusPath); ok && h.newsPath != "" && at.After(askedWork) {
 			askedWork = at
 			h.mu.Lock()

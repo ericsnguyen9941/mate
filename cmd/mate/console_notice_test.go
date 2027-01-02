@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
+	"github.com/nguyenngocanh94/mate/internal/crewhost"
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 	"github.com/nguyenngocanh94/mate/internal/matehost"
 	"github.com/nguyenngocanh94/mate/internal/notice"
@@ -29,10 +30,12 @@ func TestConsoleNoticeReadsOnlySelectedAgent(t *testing.T) {
 	for _, target := range []string{"mate", "crew"} {
 		t.Run(target, func(t *testing.T) {
 			f := newBoxFixture(t)
-			f.rt.SetReadOutput(f.mate, "Only 10% remains\n❯")
-			f.rt.SetReadOutput(f.crew, "New update available\n›")
+			f.host().SetHistory(matehost.Item{Text: "wake", Error: "Only 10% remains", Done: true})
+			said := `{"at":"2026-11-05T10:00:00Z","kind":"said","text":"New update available"}` + "\n"
+			if err := os.WriteFile(filepath.Join(f.ws.CrewDir("shop", "k3"), crewhost.LogName), []byte(said), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			before, _ := query.Load(context.Background(), f.ws, consoleHarnesses(), nil)
-			callsBefore := len(f.rt.Calls)
 			count := 0
 			classifier := noticeFunc(func(ctx context.Context, screen string) (notice.Result, error) {
 				count++
@@ -53,10 +56,8 @@ func TestConsoleNoticeReadsOnlySelectedAgent(t *testing.T) {
 			if err != nil || count != 1 || !strings.Contains(text, "Advisory only") || !strings.Contains(text, "quota warning") {
 				t.Fatalf("result %q, %v; calls=%d", text, err, count)
 			}
-			for _, call := range f.rt.Calls[callsBefore:] {
-				if strings.Contains(call, "Send") || strings.Contains(call, "Prompt") || strings.Contains(call, "Stop") {
-					t.Fatalf("mutating runtime call: %s", call)
-				}
+			if lines := f.host().Lines(); len(lines) != 0 {
+				t.Fatalf("the Mate was told %q", lines)
 			}
 			after, _ := query.Load(context.Background(), f.ws, consoleHarnesses(), nil)
 			before.AsOf = after.AsOf
@@ -70,6 +71,7 @@ func TestConsoleNoticeReadsOnlySelectedAgent(t *testing.T) {
 func TestConsoleNoticeFailureAndInvalidTarget(t *testing.T) {
 	t.Parallel()
 	f := newBoxFixture(t)
+	f.host().SetHistory(matehost.Item{Text: "wake", Error: "Only 10% remains", Done: true})
 	count := 0
 	c := noticeFunc(func(context.Context, string) (notice.Result, error) {
 		count++
@@ -170,11 +172,10 @@ func writeEnv(t *testing.T, ws *store.Workspace, text string) {
 	}
 }
 
-// A headless Mate has no screen: the notice explanation reads its host's
-// last turns instead, and asks Herdr nothing (CON-225).
-// Not parallel: it sets HOME, CLAUDE_CONFIG_DIR in the process environment through headlessFixture.
-func TestConsoleNoticeReadsAHeadlessMatesHost(t *testing.T) {
-	w, deps, rt := headlessFixture(t)
+// The notice explanation of a Mate reads its host's last turns (CON-225).
+func TestConsoleNoticeReadsTheMatesHost(t *testing.T) {
+	t.Parallel()
+	w, deps := consoleFixture(t, "shop")
 	history := matehost.HistoryPath(w.MateDir("shop"))
 	if err := os.MkdirAll(filepath.Dir(history), 0o755); err != nil {
 		t.Fatal(err)
@@ -186,10 +187,9 @@ func TestConsoleNoticeReadsAHeadlessMatesHost(t *testing.T) {
 	playHosts(t, w, &deps, "shop", func(l matehost.Launch, pid int) *matehost.Host {
 		return matehost.New(&matehost.Runner{Launch: l, Turns: claude.Claude{}}, matehost.Options{PID: pid, History: history})
 	})
-	if _, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop", Mode: spawn.ModeHeadless}); err != nil {
+	if _, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"}); err != nil {
 		t.Fatal(err)
 	}
-	reads := len(rt.ReadCalls)
 	classifier := noticeFunc(func(ctx context.Context, screen string) (notice.Result, error) {
 		if !strings.Contains(screen, "429 rate limit") || !strings.Contains(screen, "> wake") {
 			t.Errorf("screen = %q, want the host's last turn and its error", screen)
@@ -199,8 +199,5 @@ func TestConsoleNoticeReadsAHeadlessMatesHost(t *testing.T) {
 	text, err := engineNoticeAction(t, w, deps, classifier)(context.Background(), coreapi.ActionRequest{Action: coreapi.ActionNotice, Target: "shop", TargetKind: "mate"})
 	if err != nil || !strings.Contains(text, "quota exhausted") {
 		t.Fatalf("result %q, %v", text, err)
-	}
-	if len(rt.ReadCalls) != reads {
-		t.Fatalf("Herdr was read: %q", rt.ReadCalls[reads:])
 	}
 }

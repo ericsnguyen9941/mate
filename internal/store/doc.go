@@ -35,8 +35,7 @@
 //   - Crew records: meta.go, harness_profile.go, crewdoc.go, review.go,
 //     scout.go.
 //   - Mate records: mate_meta.go, mate_sessions.go, backlog.go, memory.go.
-//   - Append-only logs (`.status`, `sent.log`, `incidents.log`, `jev.log`):
-//     log.go.
+//   - Append-only logs (`.status`, `sent.log`, `incidents.log`): log.go.
 //   - Outbox and cursors: outbox.go, auto.go.
 //   - Locks between processes: console_lock.go, core_lock.go, tui_lock.go,
 //     crew_stop_lock.go, recover_lock.go, maintenance.go, crew_send.go,

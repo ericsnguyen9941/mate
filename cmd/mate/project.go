@@ -154,7 +154,7 @@ func (c cli) cmdProjectRemove(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return projectRemove(context.Background(), w, liveDeps(w, stderr), name, c.caller(), stdout, stderr)
+	return projectRemove(context.Background(), w, baseDeps(), name, c.caller(), stdout, stderr)
 }
 
 // projectRemove is cmdProjectRemove's core, over any deps, for tests.
@@ -173,8 +173,10 @@ func projectRemove(ctx context.Context, w *store.Workspace, deps spawn.Deps, nam
 // stoppedAgentLine is the one line a removal prints per agent it stopped.
 func stoppedAgentLine(project string, s spawn.StoppedAgent) string {
 	switch {
+	case s.Cleared && s.Stop.FromPane:
+		return fmt.Sprintf("%s/%s: no agent ran; run meta cleared; %s", project, s.Crew, spawn.PaneTabNote)
 	case s.Cleared && s.Crew != "":
-		return fmt.Sprintf("%s/%s: not listed by Herdr; run meta cleared", project, s.Crew)
+		return fmt.Sprintf("%s/%s: no agent ran; run meta cleared%s", project, s.Crew, s.Stop.UntakenNote())
 	case s.Crew != "":
 		return s.Stop.CrewLine(project, s.Crew)
 	case s.Stop.AlreadyGone:

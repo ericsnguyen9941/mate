@@ -120,7 +120,7 @@ func TestDesignBoards(t *testing.T) {
 			return newFixture(t, tree, 36, 24, unicodeGlyphs)
 		}},
 		{"design-h2-unreachable-36x24", func(t *testing.T) Model {
-			return newFailedFixture(t, errors.New("herdr agent list: exit 127 · not found"), 36, 24, unicodeGlyphs)
+			return newFailedFixture(t, errors.New("open .mate/workspace.yaml: permission denied"), 36, 24, unicodeGlyphs)
 		}},
 		{"design-h3-loading-36x24", func(t *testing.T) Model {
 			m := New(func(context.Context) (query.Snapshot, error) { return designTree(), nil })

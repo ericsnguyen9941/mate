@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nguyenngocanh94/mate/internal/crewstate"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/watch"
 )
@@ -202,9 +203,10 @@ func TestOpenCrewKeepsAProjectExaminedEveryRound(t *testing.T) {
 	s.poll()
 	wantRound(t, s.next(), false, "shop")
 
-	if err := s.ws.WriteCrewMeta("quiet", "new1", map[string]string{"harness": "codex", "agent": "crew-new1", "state": "spawned"}); err != nil {
+	if err := s.ws.WriteCrewMeta("quiet", "new1", directMeta("new1", nil)); err != nil {
 		t.Fatal(err)
 	}
+	s.crewIs("new1", crewstate.HealthIdle, "its last turn ended")
 	s.feed.note("quiet")
 	for i := 0; i < 3; i++ {
 		wantRound(t, s.next(), false, "shop", "quiet")
@@ -285,12 +287,12 @@ func TestRoundsSeeWhatOthersWriteBetweenThem(t *testing.T) {
 		t.Fatal("a crew reopened after a round found it closed is not observed")
 	}
 
-	// Another process opened an incident on k3; the pane moving clears it,
+	// Another process opened an incident on k3; its agent moving clears it,
 	// which the round does only if it read the line.
 	if err := s.ws.AppendIncident("shop", store.IncidentEntry{Time: s.clock.Now(), Crew: "k3", Kind: "stale", State: store.IncidentOpen, Text: "by hand"}); err != nil {
 		t.Fatal(err)
 	}
-	s.setScreen(codexBusyScreen)
+	s.crewIs("k3", crewstate.HealthBusy, "a turn runs")
 	wantRound(t, s.next(), false, "shop")
 	var k3 []string
 	for _, e := range s.incidents() {

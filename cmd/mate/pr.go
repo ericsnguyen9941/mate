@@ -132,7 +132,7 @@ func (c cli) runPRWatch(w *store.Workspace, project, crew, url string, stdout, s
 		WS:     w,
 		GH:     c.gh,
 		Git:    gitx.New(),
-		Outbox: spawn.MateOutbox(w, liveDeps(w, stderr)),
+		Outbox: spawn.MateOutbox(w, baseDeps()),
 		Log:    stdout,
 		// A pull request merged on GitHub is landed here, so the Mate
 		// need not take a turn for it (CON-194).

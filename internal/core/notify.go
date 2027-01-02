@@ -36,8 +36,8 @@ func NativeNotifier() notifications.Sender {
 // It reads the engine's shared snapshot rather than loading the workspace
 // itself: a second query.Load every five seconds cost as much again as the
 // snapshot, which the console, Office and City already keep fresh
-// (CON-256). The snapshot's Herdr questions are bounded (livenessBound), so
-// a Herdr that hangs delays no notification past them. It never waits on
+// (CON-256). The snapshot's questions to hosts are bounded (livenessBound), so
+// a host that hangs delays no notification past them. It never waits on
 // the Mate to deliver a notification.
 //
 // It ticks on a change rather than every five seconds (CON-270): once as it

@@ -3,31 +3,26 @@ package main
 import (
 	"context"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nguyenngocanh94/mate/internal/db"
-	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
-	"github.com/nguyenngocanh94/mate/internal/process"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/runtime/herdr"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/timeline"
 )
 
-// Not parallel: a live test drives this machine's Herdr and harness CLIs.
+// Not parallel: a live test drives this machine's harness CLIs.
 func TestLiveMateContextRefreshPreservesHeldQuestion(t *testing.T) {
 	requireConsoleLive(t)
-	session, home := consoleLiveLab(t)
+	consoleLiveLab(t)
 	w, err := store.Init(liveWorkspaceRoot(t), workspaceDefaults())
 	if err != nil {
 		t.Fatal(err)
 	}
-	consoleUseLabSession(t, w, session)
+	crewsInHosts(t, w)
 	w, err = store.Open(w.Root())
 	if err != nil {
 		t.Fatal(err)
@@ -38,12 +33,7 @@ func TestLiveMateContextRefreshPreservesHeldQuestion(t *testing.T) {
 	if err := os.WriteFile(w.ProjectDoc("shop"), []byte("# Shop\nA planning project; no repository yet.\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	rt := herdr.NewHerdr(process.ExecRunner{})
-	rt.Names = runtime.NewMemoryNameRegistry()
-	deps := spawn.Deps{Harnesses: harnesses, Runtime: rt, Names: rt.Names, ConfigHome: home, Binary: consoleBinaryPath(t)}
-	marker := filepath.Join(home, "mate", "session-owners", session)
-	_ = os.Remove(marker)
-	t.Cleanup(func() { _ = os.Remove(marker) })
+	deps := labDeps(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	t.Cleanup(func() {
@@ -55,19 +45,14 @@ func TestLiveMateContextRefreshPreservesHeldQuestion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	mate := mateOf(t, w, "shop")
 	ask := func(prompt string) string {
 		t.Helper()
 		_, offset, err := w.ReadSent("shop", 0)
 		if err != nil {
 			t.Fatal(err)
 		}
-		h, _, err := spawn.MateHandle(ctx, w, deps, "shop")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := rt.PromptAgent(ctx, h, prompt); err != nil {
-			t.Fatal(err)
-		}
+		mate.say(t, ctx, prompt)
 		deadline := time.Now().Add(3 * time.Minute)
 		for time.Now().Before(deadline) {
 			entries, next, err := w.ReadSent("shop", offset)
@@ -86,8 +71,7 @@ func TestLiveMateContextRefreshPreservesHeldQuestion(t *testing.T) {
 			case <-time.After(time.Second):
 			}
 		}
-		screen, _ := rt.ReadAgent(ctx, h, harness.ReadRecentUnwrapped, 60)
-		t.Fatalf("no Stop hook after prompt; pane: %v", screen)
+		t.Fatalf("no Stop hook after prompt; mate turns:\n%s", mate.turns())
 		return ""
 	}
 	answer := ask(`We need to choose a color before any work. Ask me exactly "Ship blue or green?" and keep that question pending until I answer. Do not create a repository or spawn a crew.`)
@@ -95,9 +79,9 @@ func TestLiveMateContextRefreshPreservesHeldQuestion(t *testing.T) {
 	if !strings.Contains(answer, "Ship blue or green?") {
 		t.Fatal("question was not asked verbatim")
 	}
-	// Give the pane time to draw the idle composer after Stop. The refresh
-	// itself still refuses busy/unknown/pending states and never infers a turn end.
-	time.Sleep(2 * time.Second)
+	// The Stop hook runs inside the turn: give the host time to see it end.
+	// The refresh itself still refuses a busy Mate and never infers a turn end.
+	mate.waitBusy(t, ctx, false, time.Minute)
 	changed, err := contextRefresh(ctx, w, deps, "shop", false)
 	if err != nil || !changed {
 		t.Fatalf("refresh: %v %v", changed, err)
@@ -106,8 +90,8 @@ func TestLiveMateContextRefreshPreservesHeldQuestion(t *testing.T) {
 	if meta[spawn.MetaSessionID] == started.SessionID || meta[spawn.MetaResumed] == "true" {
 		t.Fatal("old transcript resumed")
 	}
-	// A real Herdr stop of a live Mate is a confirmed one, so the old
-	// session is frozen and finalized.
+	// The host changed session between turns, so the old session is frozen
+	// and finalized.
 	archives, err := w.MateSessionArchives("shop")
 	if err != nil {
 		t.Fatal(err)
@@ -119,7 +103,7 @@ func TestLiveMateContextRefreshPreservesHeldQuestion(t *testing.T) {
 		}
 	}
 	if !finalized {
-		t.Fatalf("old session %s not finalized after a confirmed stop: %v", started.SessionID, archives)
+		t.Fatalf("old session %s not finalized after the refresh: %v", started.SessionID, archives)
 	}
 	after := ask("What exact question are you waiting for me to answer?")
 	t.Logf("after refresh: %s", after)

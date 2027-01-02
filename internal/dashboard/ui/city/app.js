@@ -966,7 +966,7 @@ function chatView(p) {
           h('span', { class: 'at' }, clock(endOf(x)))))
           : x.interrupted ? h('div', { class: 'msg mate' }, h('div', { class: 'meta' }, h('span', {}, '⊘ interrupted'))) : null,
     ]),
-    !items.length ? h('p', { class: 'note' }, c ? (c.headless ? 'No messages yet.' : 'This Mate is not headless: its chat is in its own pane.') : 'loading…') : null,
+    !items.length ? h('p', { class: 'note' }, c ? (c.headless ? 'No messages yet.' : 'This Mate is not running.') : 'loading…') : null,
     ...held.map((x) => h('div', { class: 'msg pending' }, x.text, heldLine(x, 'Sending', () => undoHeld(p.name, x, `${p.name}#chat`, (text) => {
       const id = `chat-${p.name}`;
       if (!(S.drafts.get(id) ?? '').trim()) S.drafts.set(id, text);
@@ -1276,7 +1276,7 @@ function crewStatus(p, t, f) {
       resultEl(`${p.name}#assign`)) : null,
   ];
 }
-// Peek is the console's: the crew's screen read through Herdr, read-only.
+// Peek is the console's: what the crew's agent was told, said and ran, read-only.
 async function loadPeek(project, crew, force = false) {
   const key = rowKey(project, crew);
   const have = S.peeks.get(key);
@@ -1297,10 +1297,10 @@ function crewPeek(p, t) {
   const b = S.acts.get(p.name)?.crew_more?.[t.crew]?.find((x) => x.action === 'peek');
   const why = S.readOnly ? 'read-only dashboard' : b && !b.available ? b.reason : '';
   return [
-    h('div', { class: 'peekmeta' }, h('span', {}, pk?.loading ? '◐ reading the screen…' : pk?.at ? `◉ read-only · captured ${ago(new Date(pk.at).toISOString())} ago` : why ? `⊘ ${why}` : '◉ read-only'),
+    h('div', { class: 'peekmeta' }, h('span', {}, pk?.loading ? '◐ reading…' : pk?.at ? `◉ read-only · captured ${ago(new Date(pk.at).toISOString())} ago` : why ? `⊘ ${why}` : '◉ read-only'),
       h('button', { type: 'button', class: 'btn', style: 'min-height:32px', disabled: Boolean(why) || pk?.loading, onclick: () => loadPeek(p.name, t.crew, true) }, 'Refresh')),
     pk?.err ? h('div', { class: 'result', dataset: { kind: pk.kind } }, h('span', { class: 'g' }, '✕'), h('span', {}, pk.err)) : null,
-    pk?.text ? h('pre', { class: 'peek', 'aria-label': `Screen of ${t.crew}` }, pk.text) : null,
+    pk?.text ? h('pre', { class: 'peek', 'aria-label': `What ${t.crew} did last` }, pk.text) : null,
     h('p', { class: 'note' }, 'No terminal in the browser. To type into this agent, use mate console or ask the Mate.'),
   ];
 }

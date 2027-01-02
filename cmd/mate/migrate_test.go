@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/nguyenngocanh94/mate/internal/migrate"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
@@ -62,8 +62,7 @@ func TestMigrateCommandMovesAnOldWorkspace(t *testing.T) {
 	if code := testCLI().mainRun([]string{"recall", "shop", "--workspace", root}, &stdout, &stderr); code != 1 || stderr.String() != "mate: this workspace has the old layout (repos beside .mate); run mate migrate first\n" {
 		t.Fatalf("another command on the old layout: exit %d, stderr %q", code, stderr.String())
 	}
-	// mate migrate opens it. No herdr on PATH: the dry run asks no
-	// session.
+	// mate migrate opens it, and its dry run needs no program at all.
 	t.Run("migrate opens it", func(t *testing.T) {
 		t.Setenv("PATH", t.TempDir())
 		var stdout, stderr bytes.Buffer
@@ -95,11 +94,11 @@ func TestMigrateCommandMovesAnOldWorkspace(t *testing.T) {
 }
 
 // TestMigrateRepairsAMovedWorkspaceFirst: an old-layout workspace moved to
-// another root, its workspace.yaml, owner marker and a closed crew's brief
-// still naming the old one, cannot reach the console's link repair, so
-// mate migrate makes it. The dry run says so and changes nothing; the run
-// repairs root and owner, rewrites the brief, then moves the repo.
-// Not parallel: it sets HERDR_CONFIG_PATH, PATH in the process environment.
+// another root, its workspace.yaml and a closed crew's brief still naming the
+// old one, cannot reach the console's link repair, so mate migrate makes it.
+// The dry run says so and changes nothing; the run repairs the root, rewrites
+// the brief, then moves the repo.
+// Not parallel: it sets PATH in the process environment through gitOnlyPath.
 func TestMigrateRepairsAMovedWorkspaceFirst(t *testing.T) {
 	w, err := store.Init(filepath.Join(t.TempDir(), "old"), store.Defaults{})
 	if err != nil {
@@ -125,10 +124,6 @@ func TestMigrateRepairsAMovedWorkspaceFirst(t *testing.T) {
 	if err := os.WriteFile(w.WorkspaceFile(), []byte("version: 1\nsession: mate-old\nroot: "+oldRoot+"\nprojects:\n    - name: shop\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	configHome := t.TempDir()
-	if err := runtime.ReclaimSessionOwner(configHome, "mate-old", store.SessionName(oldRoot)); err != nil {
-		t.Fatal(err)
-	}
 	root := filepath.Join(filepath.Dir(oldRoot), "moved")
 	if err := os.Rename(oldRoot, root); err != nil {
 		t.Fatal(err)
@@ -139,17 +134,7 @@ func TestMigrateRepairsAMovedWorkspaceFirst(t *testing.T) {
 	}
 	brief := moved.CrewBrief("shop", "k1")
 
-	// Only git on PATH: no herdr is asked.
-	bin := t.TempDir()
-	git, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(git, filepath.Join(bin, "git")); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin)
-	t.Setenv("HERDR_CONFIG_PATH", configHome)
+	gitOnlyPath(t)
 
 	before, err := os.ReadFile(moved.WorkspaceFile())
 	if err != nil {
@@ -168,16 +153,13 @@ func TestMigrateRepairsAMovedWorkspaceFirst(t *testing.T) {
 	if data, _ := os.ReadFile(brief); string(data) != "Work in "+oldRoot+"/web.\n" {
 		t.Fatalf("the dry run changed the brief: %q", data)
 	}
-	if owner, _, _ := runtime.SessionOwner(configHome, "mate-old"); owner != store.SessionName(oldRoot) {
-		t.Fatalf("the dry run changed the owner marker to %q", owner)
-	}
 
 	stdout.Reset()
 	stderr.Reset()
 	if code := testCLI().mainRun([]string{"migrate", root}, &stdout, &stderr); code != 0 {
 		t.Fatalf("run: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
-	for _, want := range []string{"repaired owner: ", "repaired root: brief of crew shop/k1 moved from " + oldRoot + " to " + root, "moved " + root + "/web -> " + root + "/shop/web\n", "rewrote 1 brief(s)\n", "workspace layout 2\n"} {
+	for _, want := range []string{"repaired root: brief of crew shop/k1 moved from " + oldRoot + " to " + root, "moved " + root + "/web -> " + root + "/shop/web\n", "rewrote 1 brief(s)\n", "workspace layout 2\n"} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Fatalf("run printed %q, want %q in it", stdout.String(), want)
 		}
@@ -188,9 +170,6 @@ func TestMigrateRepairsAMovedWorkspaceFirst(t *testing.T) {
 	}
 	if after.RecordedRoot() != root || after.Session() != "mate-old" {
 		t.Fatalf("root %q session %q, want %s and mate-old", after.RecordedRoot(), after.Session(), root)
-	}
-	if owner, _, _ := runtime.SessionOwner(configHome, "mate-old"); owner != store.SessionName(root) {
-		t.Fatalf("owner marker = %q, want this workspace", owner)
 	}
 	if data, _ := os.ReadFile(brief); string(data) != "Work in "+root+"/shop/web.\n" {
 		t.Fatalf("brief = %q", data)
@@ -222,7 +201,7 @@ func oldShopWorkspace(t *testing.T) (*store.Workspace, string) {
 	return w, root
 }
 
-// gitOnlyPath puts only git on PATH: no herdr can be asked.
+// gitOnlyPath puts only git on PATH.
 func gitOnlyPath(t *testing.T) string {
 	t.Helper()
 	bin := t.TempDir()
@@ -234,14 +213,13 @@ func gitOnlyPath(t *testing.T) string {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin)
-	t.Setenv("HERDR_CONFIG_PATH", t.TempDir())
 	return bin
 }
 
 // TestCrewStopOpensTheOldLayout: migrate refuses an open crew and names
 // mate crew stop; that command opens the old layout, closes the crew, and
 // the migrate that follows moves the repo. No herdr is on PATH.
-// Not parallel: it sets HERDR_CONFIG_PATH, PATH in the process environment through gitOnlyPath.
+// Not parallel: it sets PATH in the process environment through gitOnlyPath.
 func TestCrewStopOpensTheOldLayout(t *testing.T) {
 	w, root := oldShopWorkspace(t)
 	if err := os.MkdirAll(w.CrewDir("shop", "k1"), 0o755); err != nil {
@@ -268,11 +246,11 @@ func TestCrewStopOpensTheOldLayout(t *testing.T) {
 	}
 }
 
-// TestMateStopOpensTheOldLayout: with no herdr on PATH, a mate.meta that
-// records a pane makes migrate refuse; mate mate-agent stop opens the old layout
-// (it fails asking Herdr, not on the layout), and the refusal names the way
-// out: with herdr on PATH, mate mate-agent stop stops it and migrate moves.
-// Not parallel: it sets HERDR_CONFIG_PATH, PATH in the process environment through gitOnlyPath.
+// TestMateStopOpensTheOldLayout: a mate.meta that records a Mate in a pane
+// makes migrate refuse and name mate mate-agent stop; that command opens the
+// old layout, clears the record only once the process list says that no agent
+// works for the Mate, and the migrate that follows moves the repo.
+// Not parallel: it sets PATH in the process environment through gitOnlyPath.
 func TestMateStopOpensTheOldLayout(t *testing.T) {
 	w, root := oldShopWorkspace(t)
 	if err := w.WriteMateMeta("shop", map[string]string{"harness": "claude", "pane": "w1:p1", "tab": "w1:t1", "agent": "mate-shop"}); err != nil {
@@ -282,24 +260,24 @@ func TestMateStopOpensTheOldLayout(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 	if code := testCLI().mainRun([]string{"migrate", root, "--dry-run"}, &stdout, &stderr); code != 1 ||
-		!strings.Contains(stderr.String(), "Herdr could not be asked; with herdr on PATH, run mate migrate again, or stop it with mate mate-agent stop shop") {
-		t.Fatalf("migrate with no herdr: exit %d, stderr %q", code, stderr.String())
+		!strings.Contains(stderr.String(), "stop it with mate mate-agent stop shop before migrating") {
+		t.Fatalf("migrate over a Mate of a pane: exit %d, stderr %q", code, stderr.String())
 	}
+	stop := []string{"mate-agent", "stop", "shop", "--no-stow", "--workspace", root}
 	stderr.Reset()
-	if code := testCLI().mainRun([]string{"mate-agent", "stop", "shop", "--no-stow", "--workspace", root}, &stdout, &stderr); code == 0 ||
-		strings.Contains(stderr.String(), store.ErrLayoutOld.Error()) || !strings.Contains(stderr.String(), "herdr") {
-		t.Fatalf("mate stop with no herdr: exit %d, stderr %q; want a Herdr failure, not the layout", code, stderr.String())
+	if code := testCLI().mainRun(stop, &stdout, &stderr); code == 0 ||
+		strings.Contains(stderr.String(), store.ErrLayoutOld.Error()) || !strings.Contains(stderr.String(), "nobody can tell whether it still runs there") {
+		t.Fatalf("mate stop with no lsof: exit %d, stderr %q; want it unconfirmed, not the layout", code, stderr.String())
 	}
 
-	// herdr on PATH, its server not running: the stop the refusal names
-	// works, and so does the migrate.
-	if err := os.WriteFile(filepath.Join(bin, "herdr"), []byte("#!/bin/sh\necho '{\"sessions\":[]}'\n"), 0o755); err != nil {
+	// An lsof that lists this very process and no agent.
+	if err := os.WriteFile(filepath.Join(bin, "lsof"), []byte(fmt.Sprintf("#!/bin/sh\nprintf 'p%d\\ncmate.test\\nfcwd\\nn/\\n'\n", os.Getpid())), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := testCLI().mainRun([]string{"mate-agent", "stop", "shop", "--no-stow", "--workspace", root}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "shop: already gone") {
-		t.Fatalf("mate stop with herdr: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	if code := testCLI().mainRun(stop, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "shop: already gone") {
+		t.Fatalf("mate stop: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
 	stdout.Reset()
 	stderr.Reset()

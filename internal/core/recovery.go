@@ -170,6 +170,11 @@ func recoverySummary(res recovery.Result) query.RecoveryStatus {
 	if n := len(res.Watchers) - failedWatchers(res); n > 0 {
 		parts = append(parts, fmt.Sprintf("restarted %d pull request %s", n, plural(n, "watcher", "watchers")))
 	}
+	for _, it := range res.Items {
+		if it.Err == nil && it.Warning != "" {
+			parts = append(parts, it.Name()+" "+it.Warning)
+		}
+	}
 	failures := res.Failures()
 	if len(failures) > 0 {
 		failed := fmt.Sprintf("%d failed: %s", len(failures), failures[0])

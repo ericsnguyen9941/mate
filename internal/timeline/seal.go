@@ -174,7 +174,7 @@ func (p *pass) closedLongAgo(crew crewRecord) bool {
 //     line waits for the transcript's clock;
 //   - git has nothing left to tell (gitDone).
 //
-// A pass that was past its deadline for git and Herdr by the end of its git
+// A pass that was past its deadline for git and hosts by the end of its git
 // phase seals nothing: a call that ran out of time said nothing, which is
 // not an answer, and a sealed crew is never asked again. The next pass
 // decides instead.

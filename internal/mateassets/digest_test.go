@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/nguyenngocanh94/mate/internal/autopilot"
-	"github.com/nguyenngocanh94/mate/internal/send"
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 )
 
 // TestWakeSkillTeachesTheOrderAndTheSentinel holds the skill the Mate loads
@@ -20,7 +20,7 @@ import (
 func TestWakeSkillTeachesTheOrderAndTheSentinel(t *testing.T) {
 	text := skillText(t, wakeSkill)
 	p := fixedParams()
-	for _, want := range []string{send.Marker, "`" + p.MatevBin + " wake " + p.ProjectName + "`", "stop your turn"} {
+	for _, want := range []string{deliver.Marker, "`" + p.MatevBin + " wake " + p.ProjectName + "`", "stop your turn"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("%s does not say %q", wakeSkill, want)
 		}

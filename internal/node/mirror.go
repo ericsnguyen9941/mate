@@ -15,29 +15,24 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
-// The hub's meta keys for where a Crew runs on its node. They are not
-// `agent=` and `session=`, which every reader takes for this machine's.
-const (
-	MetaNodeAgent   = "node_agent"
-	MetaNodeSession = "node_session"
-)
-
-// nodeKeys are the meta keys the node decides, by the key the hub keeps them
-// under. Every other key of the hub's meta - what it was asked, the review,
-// the pull request, how the task ended - is the hub's, and a node never
-// changes it.
-var nodeKeys = map[string]string{
-	"agent":                    MetaNodeAgent,
-	"session":                  MetaNodeSession,
-	"session_id":               "session_id",
-	"sessions":                 "sessions",
-	"launched_at":              "launched_at",
-	store.MetaBudget:           store.MetaBudget,
-	store.MetaBudgetLine:       store.MetaBudgetLine,
-	store.MetaBudgetStop:       store.MetaBudgetStop,
-	store.MetaBudgetExtensions: store.MetaBudgetExtensions,
-	store.MetaBudgetReason:     store.MetaBudgetReason,
-	store.MetaBudgetOriginal:   store.MetaBudgetOriginal,
+// nodeKeys are the meta keys the node decides. Every other key of the hub's
+// meta - what it was asked, the review, the pull request, how the task ended -
+// is the hub's, and a node never changes it.
+//
+// Where the agent runs - `runner`, `agent`, `pid`, `socket` - is not among
+// them: every reader takes those for this machine's, and would ask a socket
+// here, find nobody, and start a second agent. The node's own core watches the
+// Crew's host.
+var nodeKeys = []string{
+	"session_id",
+	"sessions",
+	"launched_at",
+	store.MetaBudget,
+	store.MetaBudgetLine,
+	store.MetaBudgetStop,
+	store.MetaBudgetExtensions,
+	store.MetaBudgetReason,
+	store.MetaBudgetOriginal,
 }
 
 // closingKeys go over only when the node closed the Crew by itself, as its
@@ -45,7 +40,7 @@ var nodeKeys = map[string]string{
 var closingKeys = []string{crewstate.MetaState, crewstate.MetaStoppedAt, "teardown"}
 
 // lostSpawnAfter is how long a Crew the node has no record of may still be
-// on its way up: the node records a Crew last.
+// on its way up: the node records a Crew once its worktree is there.
 const lostSpawnAfter = 5 * time.Minute
 
 // OpenOn reports whether meta is of an open Crew, and on which node; "" is
@@ -228,11 +223,11 @@ func applyMissing(w *store.Workspace, rec CrewRecord, meta map[string]string, no
 
 func mergeMeta(hub, node map[string]string) map[string]string {
 	next := maps.Clone(hub)
-	for from, to := range nodeKeys {
-		if v, ok := node[from]; ok {
-			next[to] = v
+	for _, key := range nodeKeys {
+		if v, ok := node[key]; ok {
+			next[key] = v
 		} else {
-			delete(next, to)
+			delete(next, key)
 		}
 	}
 	if crewstate.Declare(crewstate.Declaration{Meta: node}).Closed() {

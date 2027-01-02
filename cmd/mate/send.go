@@ -2,26 +2,22 @@ package main
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"strconv"
 
-	"github.com/nguyenngocanh94/mate/internal/harness"
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/node"
-	"github.com/nguyenngocanh94/mate/internal/observability"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
 // cmdSend implements `mate send <project> <crew> "<one line>"`
-// (docs/mvp.md task 13, section 4 "Mate -> Crew"): type one line into a
-// crew's pane and verify it landed, the way internal/send is built to.
+// (docs/mvp.md task 13, section 4 "Mate -> Crew"): give one line to the host
+// of a crew, which has it for the agent whatever the agent is doing. --queue
+// is taken for the callers that pass it, and changes nothing.
 func cmdSend(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("send", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -29,10 +25,10 @@ func cmdSend(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintln(stderr, `usage: mate send <project> <crew> "<one line>" [--workspace <dir>] [--marker] [--queue] [--same-session] [--from user|mate]`)
 	}
 	workspaceFlag := fs.String("workspace", "", "workspace directory")
-	markerFlag := fs.Bool("marker", false, "prefix the app-sent sentinel "+strconv.Quote(send.Marker))
-	queueFlag := fs.Bool("queue", false, "type into a busy pane instead of refusing; the harness queues it")
+	markerFlag := fs.Bool("marker", false, "prefix the app-sent sentinel "+strconv.Quote(deliver.Marker))
+	queueFlag := fs.Bool("queue", false, "changes nothing: a line for a busy crew waits at its host either way")
 	fromFlag := fs.String("from", "", "who is sending: user or mate (default: mate when MATE_AGENT_ROLE=mate, else user)")
-	sameSession := fs.Bool("same-session", false, "type into the pane of a crew that has handed back instead of opening a fresh session for it")
+	sameSession := fs.Bool("same-session", false, "give the line to the session of a crew that has handed back instead of opening a fresh one for it")
 	if err := fs.Parse(reorderArgs(fs, args)); err != nil {
 		return &usageError{err}
 	}
@@ -48,8 +44,6 @@ func cmdSend(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	opts := send.Options{Marker: *markerFlag, QueueWhileBusy: *queueFlag}
-	deps := liveDeps(w, stderr)
 	project, crew := fs.Arg(0), fs.Arg(1)
 	nodeArgs := []string{"send", nodeSourceArg(source), fmt.Sprintf("--marker=%t", *markerFlag),
 		fmt.Sprintf("--queue=%t", *queueFlag), fmt.Sprintf("--same-session=%t", *sameSession), "--", project, crew, fs.Arg(2)}
@@ -69,7 +63,7 @@ func cmdSend(args []string, stdout, stderr io.Writer) error {
 			// CON-73: a message to a crew that handed back is a fix
 			// round, and it runs in a fresh session, never in the one
 			// that has already read everything.
-			res, err := freshSession(context.Background(), w, deps, project, crew, fs.Arg(2), source)
+			res, err := freshSession(context.Background(), w, baseDeps(), project, crew, fs.Arg(2), source)
 			if err != nil {
 				return err
 			}
@@ -77,12 +71,11 @@ func cmdSend(args []string, stdout, stderr io.Writer) error {
 			return nil
 		}
 	}
-	report, err := sendToCrew(context.Background(), w, deps, project, crew, fs.Arg(2), source, opts)
+	said, err := sendToCrew(context.Background(), w, project, crew, fs.Arg(2), source, *markerFlag)
 	if err != nil {
-		printSendRefusalDetails(stderr, err)
 		return err
 	}
-	writeSendReport(stdout, w, project, crew, source, report)
+	writeSendReport(stdout, w, project, crew, source, said)
 	return nil
 }
 
@@ -90,8 +83,8 @@ func cmdSend(args []string, stdout, stderr io.Writer) error {
 // correction nudge (nudge.go) and the line telling it to end
 // its turn (auto_turn.go), which stays last. A line the captain sends from a
 // shell is not the Mate answering a Crew, so it gets the trace alone.
-func writeSendReport(stdout io.Writer, w *store.Workspace, project, crew, source string, report send.Report) {
-	fmt.Fprintln(stdout, sendSummaryLine(report))
+func writeSendReport(stdout io.Writer, w *store.Workspace, project, crew, source string, said spawn.CrewSaid) {
+	fmt.Fprintln(stdout, sendSummaryLine(said))
 	printSendCorrectionNudge(stdout, w, project, crew, source)
 	if source == store.SourceMate {
 		printTurnEnd(stdout, turnSendLine(crew))
@@ -99,8 +92,8 @@ func writeSendReport(stdout io.Writer, w *store.Workspace, project, crew, source
 }
 
 // resolveSendSource applies docs/mvp.md task 13's default: Source is mate
-// when the pane's own environment carries MATE_AGENT_ROLE=mate (the Mate
-// pane), user otherwise. An explicit --from (the console's own call) always
+// when its own environment carries MATE_AGENT_ROLE=mate (a Mate's shell),
+// user otherwise. An explicit --from (the console's own call) always
 // wins over the environment.
 func resolveSendSource(fromFlag string, getenv func(string) string) (string, error) {
 	switch fromFlag {
@@ -116,170 +109,19 @@ func resolveSendSource(fromFlag string, getenv func(string) string) (string, err
 	}
 }
 
-// sendToCrew is send's core, kept separate from flag parsing so a test can
-// drive it with a fake runtime (spawn.Deps{Runtime: runtime.NewFake()})
-// instead of spawn.LiveDeps(). It resolves the crew's live agent handle from
-// crews/<id>.meta, sends the line through internal/send, and on success
-// appends the sent.log entry the box view (task 14) later reads. A refusal
-// or any resolution failure appends nothing.
-func sendToCrew(ctx context.Context, w *store.Workspace, deps spawn.Deps, project, crew, text, source string, opts send.Options) (send.Report, error) {
-	var report send.Report
-	err := w.WithCrewSend(project, crew, func(prior *store.CrewSendAttempt, save func(*store.CrewSendAttempt) error) error {
-		var err error
-		report, err = sendToCrewLocked(ctx, w, deps, project, crew, text, source, opts, prior, save)
-		return err
-	})
-	return report, err
+// sendToCrew is send's core: one line for a crew through its host, recorded in
+// sent.log for the box view (task 14) once the host has it. A refusal records
+// nothing.
+func sendToCrew(ctx context.Context, w *store.Workspace, project, crew, text, source string, marker bool) (spawn.CrewSaid, error) {
+	line := spawn.CrewLine{Text: text, Source: source}
+	if marker {
+		line.Prefix = deliver.Marker
+	}
+	return spawn.TellCrew(ctx, w, project, crew, line)
 }
 
-func sendToCrewLocked(ctx context.Context, w *store.Workspace, deps spawn.Deps, project, crew, text, source string, opts send.Options, prior *store.CrewSendAttempt, save func(*store.CrewSendAttempt) error) (send.Report, error) {
-	resolved, err := resolveCrewHandle(ctx, w, deps, project, crew)
-	if err != nil {
-		return send.Report{}, err
-	}
-	if !resolved.AgentRecorded {
-		return send.Report{}, observability.NewError(observability.CodeStateConflict,
-			fmt.Sprintf("crew %s/%s is stopped: crews/%s.meta names no agent", project, crew, crew))
-	}
-	if !resolved.SessionRunning {
-		return send.Report{}, observability.NewError(observability.CodeRuntimeUnavailable,
-			fmt.Sprintf("crew %s/%s's herdr session is not running", project, crew))
-	}
-	obs, err := deps.Runtime.InspectAgent(ctx, resolved.Handle)
-	if err != nil {
-		return send.Report{}, err
-	}
-	if obs.Handle.Name != resolved.Handle.Name || obs.Handle.Tab.PaneID != resolved.Handle.Tab.PaneID {
-		return send.Report{}, observability.NewError(observability.CodeStateConflict, "crew agent moved; refusing send recovery")
-	}
-	meta, err := w.ReadCrewMeta(project, crew)
-	if err != nil {
-		return send.Report{}, err
-	}
-	identity, err := json.Marshal([]string{resolved.Handle.Session.Name, resolved.Handle.Session.SocketPath, resolved.Handle.Name,
-		resolved.Handle.Tab.PaneID, string(resolved.Kind), obs.SessionRef, meta[spawn.MetaSessionID], meta[spawn.MetaStartedAt], meta[spawn.MetaLaunchedAt]})
-	if err != nil {
-		return send.Report{}, err
-	}
-	payload := text
-	if opts.Marker {
-		payload = send.Marker + text
-	}
-	opts.ResumePending = prior != nil && prior.Identity == string(identity) && prior.Text == payload && prior.Source == source
-	sendDeps := send.Deps{Runtime: deps.Runtime, Harnesses: deps.Harnesses, Sleep: deps.Sleep, Observer: deps.Observer, BeforeType: func() error {
-		return save(&store.CrewSendAttempt{Identity: string(identity), Text: payload, Source: source})
-	}}
-	report, err := send.Send(ctx, sendDeps, resolved.Handle, resolved.Kind, text, opts)
-	if err != nil {
-		if errors.Is(err, send.ErrEnterSwallowed) {
-			err = fmt.Errorf("%w; the attempt is saved: retry the same mate send command to verify the whole draft and retry Enter only", err)
-		}
-		return report, err
-	}
-	if err := w.AppendSent(project, store.SentEntry{
-		Source: source,
-		Target: store.CrewTarget(crew),
-		Text:   text,
-	}); err != nil {
-		return report, err
-	}
-	return report, save(nil)
-}
-
-// resolvedCrew is what resolveCrewHandle found for one crew. AgentRecorded
-// is false exactly when crews/<id>.meta names no agent (a stopped crew).
-// SessionRunning is only meaningful when AgentRecorded is true, and being
-// false there means Herdr's own session for the workspace is gone - the
-// agent may still be "recorded" but there is nothing live to reach.
-type resolvedCrew struct {
-	AgentRecorded  bool
-	SessionRunning bool
-	Handle         runtime.AgentHandle
-	Kind           harness.Kind
-	// Screen is the harness's screen profile: how its pane is read and
-	// classified.
-	Screen harness.ScreenProfile
-}
-
-// resolveCrewHandle reads crews/<id>.meta and, when it names an agent,
-// looks up the workspace's Herdr session so send/peek/state can each decide
-// what an absent agent or a dead session means for them. It returns a real
-// error only for a genuine resolution failure (a malformed meta file, an
-// unparseable harness, Herdr refusing the session lookup itself) - never
-// for the ordinary "this crew is stopped" or "this crew's agent is gone"
-// cases, which are exactly what the three callers exist to report.
-func resolveCrewHandle(ctx context.Context, w *store.Workspace, deps spawn.Deps, project, crew string) (resolvedCrew, error) {
-	meta, err := w.ReadCrewMeta(project, crew)
-	if err != nil {
-		return resolvedCrew{}, err
-	}
-	agent := meta[spawn.MetaAgent]
-	if agent == "" {
-		return resolvedCrew{}, nil
-	}
-	kind, err := deps.Harnesses.Parse(meta[spawn.MetaHarness])
-	if err != nil {
-		return resolvedCrew{}, err
-	}
-	screens, err := deps.Harnesses.Screen(kind)
-	if err != nil {
-		return resolvedCrew{}, err
-	}
-	spec, err := spawn.SessionSpec(deps, w)
-	if err != nil {
-		return resolvedCrew{}, err
-	}
-	session, running, err := deps.Runtime.LookupSession(ctx, spec)
-	if err != nil {
-		return resolvedCrew{}, err
-	}
-	if !running {
-		return resolvedCrew{AgentRecorded: true}, nil
-	}
-	tab := runtime.TabHandle{
-		Session:     session,
-		WorkspaceID: meta[spawn.MetaWorkspace],
-		TabID:       meta[spawn.MetaTab],
-		PaneID:      meta[spawn.MetaPane],
-		Label:       spawn.CrewTabLabelPrefix + crew,
-	}
-	handle := runtime.AgentHandle{Session: session, Name: agent, RawID: crew, Kind: kind, Tab: tab}
-	return resolvedCrew{AgentRecorded: true, SessionRunning: true, Handle: handle, Kind: kind, Screen: screens}, nil
-}
-
-// printSendRefusalDetails prints whatever pending text or screen tail a
-// send's error carries. mainRun already prints the error's own message
-// ("mate: <reason>"), so this only adds the extra evidence
-// internal/send's coded errors put in Details rather than in the message.
-func printSendRefusalDetails(stderr io.Writer, err error) {
-	var coded *observability.Error
-	if !errors.As(err, &coded) {
-		return
-	}
-	if tail, ok := coded.Details["screen_tail"].(string); ok && tail != "" {
-		fmt.Fprintf(stderr, "screen tail:\n%s\n", tail)
-	}
-	if pending, ok := coded.Details["pending"].(string); ok && pending != "" {
-		fmt.Fprintf(stderr, "pending text: %q\n", pending)
-	}
-}
-
-// sendSummaryLine renders the one line docs/mvp.md task 13 asks for:
-// "sent to k3 (empty -> typed -> enter x1 -> working)". Busy is rendered as
-// "working" because that is what it means to a human reading this line: the
-// harness picked the line up and is now mid-turn.
-func sendSummaryLine(r send.Report) string {
-	action := "typed"
-	if r.Resumed {
-		action = "resumed saved draft"
-	}
-	return fmt.Sprintf("sent to %s (%s → %s → enter ×%d → %s)",
-		r.Agent, composerLabel(r.Before.State), action, r.Presses, composerLabel(r.After.State))
-}
-
-func composerLabel(s send.ComposerState) string {
-	if s == send.StateBusy {
-		return "working"
-	}
-	return send.ComposerLabel(s)
+// sendSummaryLine is the one line docs/mvp.md task 13 asks for: who has the
+// line, and how.
+func sendSummaryLine(said spawn.CrewSaid) string {
+	return fmt.Sprintf("sent to %s (%s)", said.Agent, said.How())
 }

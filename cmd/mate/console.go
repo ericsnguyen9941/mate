@@ -14,8 +14,6 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
 	"github.com/nguyenngocanh94/mate/internal/host"
 	"github.com/nguyenngocanh94/mate/internal/query"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/ui/console"
 )
@@ -28,8 +26,7 @@ import (
 // core now (cmdCoreHere).
 //
 // This is the one place internal/ui/console's boundary (no store, no
-// runtime, no Herdr - see internal/ui/console/doc.go) is bridged to real
-// state. LoadFunc is the core's snapshot, read over `.mate/core.sock`
+// host - see internal/ui/console/doc.go) is bridged to real state. LoadFunc is the core's snapshot, read over `.mate/core.sock`
 // (CON-214), plus the console's own keys (consoleLoad); everything that
 // would need a live agent is refused with a message naming the mvp.md task
 // that wires it, never a fake success.
@@ -119,8 +116,8 @@ func runConsole(dir string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := (runtime.TTYHandoff{Stdin: stdinFile, Stdout: stdoutFile}).CheckTerminal(); err != nil {
-		return consoleTerminalRefusal(err)
+	if !term.IsTerminal(stdinFile.Fd()) || !term.IsTerminal(stdoutFile.Fd()) {
+		return errNotATerminal
 	}
 	// One workspace, one console (CON-162), before anything else: a refused
 	// console has touched no core. Then the core, started when none answers
@@ -136,15 +133,6 @@ func runConsole(dir string, stdout, stderr io.Writer) error {
 	defer client.Close()
 
 	ctx := context.Background()
-	// The stage column's dependencies: the Herdr adapter, which finds the
-	// workspace's session before an attach.
-	//
-	// Point the runtime at the `herdr` findTool resolves - the one the stage
-	// column runs by absolute path, which can be in ~/.local/bin when the
-	// Console's PATH cannot reach it. Without this, a session check would
-	// consult a different executable than the attach and could refuse an
-	// attach that would have worked (measured 2026-09-30).
-	deps := baseDeps(spawn.WithHerdrBinary(findTool(os.Getenv, "herdr")))
 	h := host.Open(host.Detect(os.Getenv), host.Options{Env: os.Getenv, SelfCols: func() int {
 		cols, _, err := term.GetSize(stdoutFile.Fd())
 		if err != nil {
@@ -163,7 +151,7 @@ func runConsole(dir string, stdout, stderr io.Writer) error {
 	_, build := core.Build()
 	hint := readFailedHint(ws, build)
 	load := boundedLoad(consoleLoad(client.Snapshot, bindings, coreNotices(client, status.Notices)), consoleReadWait, hint)
-	act := tuiAction(client.Act, h)
+	act := client.Act
 
 	notice := ""
 	dashboardURL := consoleDashboardURL(status)
@@ -186,8 +174,8 @@ func runConsole(dir string, stdout, stderr io.Writer) error {
 		notice += text
 	}
 	// What the core says about itself when the console opens: a dashboard
-	// not served over TCP, the notifications', Jev's and the observer's
-	// configuration errors. The console stays usable either way.
+	// not served over TCP, the notifications' and Jev's configuration
+	// errors. The console stays usable either way.
 	for _, n := range status.Notices {
 		addNotice(n)
 	}
@@ -218,7 +206,7 @@ func runConsole(dir string, stdout, stderr io.Writer) error {
 		return console.New(load, act).
 			WithNoticeClassifier(status.Jev).
 			WithContext(ctx).
-			WithStage(consoleStage(ws, deps, columns)).
+			WithStage(consoleStage(ws, columns)).
 			WithCommandView(consolePluginView(links, hostOpener(), runConsoleLauncher, consoleCommandView(ws, columns, commands, runConsoleLauncher))).
 			WithNoHostHint(noHost).
 			WithKindGlyphs(probeKindGlyphs(os.Getenv)).
@@ -303,19 +291,6 @@ func consoleLoad(snapshot coreapi.LoadFunc, bindings []query.CommandBinding, not
 	}
 }
 
-// tuiAction is what the console's TUI presses: act, the core's Act, with
-// every request HeadlessOnly in a terminal the console cannot split (h is
-// nil: neither WezTerm nor Ghostty), which has no column to show a pane
-// Mate in (CON-205). A page's request says so itself (internal/dashboard's
-// coreRequest).
-func tuiAction(act coreapi.ActionFunc, h host.Host) coreapi.ActionFunc {
-	headlessOnly := h == nil
-	return func(ctx context.Context, req coreapi.ActionRequest) (string, error) {
-		req.HeadlessOnly = headlessOnly
-		return act(ctx, req)
-	}
-}
-
 // consoleTerminalFiles requires the caller's own stdout to be a real
 // *os.File, which an in-process test harness writing to a bytes.Buffer is
 // not. That keeps the dispatch tests from ever reaching tea.NewProgram, and
@@ -333,9 +308,3 @@ func consoleTerminalFiles(stdout io.Writer) (*os.File, *os.File, error) {
 // sentence that says what to do instead of a wall of Bubble Tea noise.
 var errNotATerminal = newUsageError(
 	"mate console needs a real terminal on stdin and stdout; run it from an interactive shell, not a pipe or redirect")
-
-// consoleTerminalRefusal rewords runtime.TTYHandoff's shared terminal check
-// for this call site: that check runs the real tty ioctl (reused rather
-// than duplicated), but its message is an attach client's and would name
-// the wrong command.
-func consoleTerminalRefusal(error) error { return errNotATerminal }

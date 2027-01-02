@@ -163,7 +163,7 @@ func TestCodexLocateOrder(t *testing.T) {
 	runtime := func() string { asked++; return fromRuntime }
 
 	loc, reason := src.Locate(harness.TranscriptLocateRequest{Root: root, SessionID: fromMeta, RuntimeSession: runtime})
-	if reason != "" || loc.SessionID != fromRuntime || loc.Rule != codexRuleHerdrSession || asked != 1 {
+	if reason != "" || loc.SessionID != fromRuntime || loc.Rule != codexRuleSession || asked != 1 {
 		t.Fatalf("with a runtime session: %+v %q (asked %d)", loc, reason, asked)
 	}
 	loc, reason = src.Locate(harness.TranscriptLocateRequest{Root: root, SessionID: fromMeta})

@@ -39,32 +39,25 @@ type TranscriptParser interface {
 	// Located.Finalized is set. That flag is earned by a chain, each link of
 	// which must hold:
 	//
-	//   1. context refresh (cmd/mate/context_refresh.go) calls StopMate, and
-	//      StopMate reports Confirmed only through confirmGone
-	//      (internal/spawn/stop.go): InspectAgent must return agent_not_found
-	//      AND ListAgents must omit the name. Live or unknown on either side
-	//      fails the stop. When Herdr's session list does not report the
-	//      Mate's session running - missing from the list, or listed but not
-	//      running - there is no agent to ask: StopMate clears the stale
-	//      record and returns AlreadyGone with Confirmed false. When the list
-	//      cannot be read at all, StopMate fails.
-	//   2. only when StopMate returns nil with Confirmed set does refresh call
-	//      store.FreezeMateSession, which copies the transcript to an immutable
-	//      snapshot under the Mate's sessions/ directory and marks the archive
-	//      finalized=true. An unconfirmed stop leaves the archive refresh wrote
-	//      before stopping: on the live transcript and not finalized. The
-	//      snapshot, not the sync's timing, is what keeps a writer out: no
-	//      harness ever appends to the copy, so there is no "after
-	//      confirmation, before release" window to sequence the sync in.
+	//   1. context refresh (internal/refresh) either has the Mate's host change
+	//      session (spawn.ReloadMate), which it does only between turns, so no
+	//      harness process writes the old transcript any more, or calls
+	//      StopMate, which reports Confirmed only once the host is gone: its
+	//      host lock is free and its socket answers nobody
+	//      (internal/spawn/stop.go).
+	//   2. only then does refresh call store.FreezeMateSession, which copies
+	//      the transcript to an immutable snapshot under the Mate's sessions/
+	//      directory and marks the archive finalized=true. A host that refuses
+	//      the change, or outlives its stop, leaves the archive refresh wrote
+	//      before: on the live transcript and not finalized. The snapshot, not
+	//      the sync's timing, is what keeps a writer out: no harness ever
+	//      appends to the copy, so there is no "after confirmation, before
+	//      release" window to sequence the sync in.
 	//   3. the timeline sets Located.Finalized only for an archive marked
 	//      finalized whose located path is that snapshot (LocatorMeta).
 	//
-	// The two false-positive branches of confirmGone - ListAgents empty while
-	// InspectAgent still finds the agent, and ListAgents empty while
-	// InspectAgent fails - are pinned for StopMate and StopCrew by
-	// internal/spawn/stop_confirm_test.go. That an inferred absence never
-	// reads as Confirmed is pinned by internal/spawn/stop_unconfirmed_test.go,
-	// and that refresh then does not finalize by
+	// That a host which outlives its stop fails it is pinned by
+	// internal/spawn/stop_test.go, and that refresh then does not finalize by
 	// cmd/mate/context_refresh_finalize_test.go.
 	//
 	// Everything outside that chain still uses ParseTranscript: a live Mate,

@@ -6,10 +6,8 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"go/types"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -17,8 +15,6 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
 	"github.com/nguyenngocanh94/mate/internal/query"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/ui/console"
 )
@@ -155,57 +151,13 @@ func TestConsoleRefusesANonTerminal(t *testing.T) {
 	}
 }
 
-// Only what runs the engine - the console and the core (CON-211) -
-// names the herdr its runtime runs: the one findTool resolves, also one the
-// console's PATH cannot reach - here in XDG_BIN_HOME, where herdr's
-// installer can put it. Every other command builds on baseDeps() as before
-// CON-189; its runtime looks for herdr on PATH only, so it never reaches
-// that one.
-// Not parallel: it sets PATH, XDG_BIN_HOME in the process environment.
-func TestOnlyTheConsoleRunsTheHerdrFindToolResolves(t *testing.T) {
-	const consoleCall = `baseDeps(spawn.WithHerdrBinary(findTool(os.Getenv, "herdr")))`
-	engineHosts := map[string]bool{"runConsole": true, "runCoreForeground": true}
-	calls := callsTo(t, "baseDeps")
-	for fn := range engineHosts {
-		if got := calls[fn]; !slices.Equal(got, []string{consoleCall}) {
-			t.Errorf("%s calls %q, want only %s", fn, got, consoleCall)
+// Every command takes the live dependencies from baseDeps.
+func TestOnlyBaseDepsBuildsTheLiveDeps(t *testing.T) {
+	t.Parallel()
+	for fn, calls := range callersOf(t) {
+		if calls["spawn.LiveDeps"] && fn != "baseDeps" {
+			t.Errorf("%s builds spawn.LiveDeps directly; go through baseDeps", fn)
 		}
-	}
-	for fn, list := range calls {
-		for _, call := range list {
-			if !engineHosts[fn] && call != "baseDeps()" {
-				t.Errorf("%s calls %s; only the console and mate core name a herdr", fn, call)
-			}
-		}
-	}
-
-	bin := t.TempDir()
-	herdr := filepath.Join(bin, "herdr")
-	// It leaves herdr.ran behind when it runs, and answers nothing Herdr
-	// would: what matters here is which executable ran.
-	if err := os.WriteFile(herdr, []byte("#!/bin/sh\n: > \"$0.ran\"\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", t.TempDir())
-	t.Setenv("XDG_BIN_HOME", bin)
-	if got := findTool(os.Getenv, "herdr"); got != herdr {
-		t.Fatalf("findTool resolved %q, want %q", got, herdr)
-	}
-	ran := func() bool {
-		_, err := os.Stat(herdr + ".ran")
-		return err == nil
-	}
-	listAgents := func(deps spawn.Deps) {
-		_, _ = deps.Runtime.ListAgents(context.Background(), runtime.SessionHandle{Name: "con-189"})
-	}
-
-	listAgents(baseDeps())
-	if ran() {
-		t.Fatal("baseDeps() ran the herdr PATH cannot reach")
-	}
-	listAgents(baseDeps(spawn.WithHerdrBinary(findTool(os.Getenv, "herdr"))))
-	if !ran() {
-		t.Fatal("the console's deps did not run the herdr findTool resolved")
 	}
 }
 
@@ -216,13 +168,13 @@ func TestOnlyTheConsoleRunsTheHerdrFindToolResolves(t *testing.T) {
 func TestRunConsoleIsAClientOfTheCore(t *testing.T) {
 	t.Parallel()
 	calls := callersOf(t)["runConsole"]
-	for _, want := range []string{"openConsole", "boundedLoad", "consoleLoad", "tuiAction", "sayAbandoned"} {
+	for _, want := range []string{"openConsole", "boundedLoad", "consoleLoad", "sayAbandoned"} {
 		if !calls[want] {
 			t.Errorf("runConsole does not call %s", want)
 		}
 	}
 	for _, engine := range []string{"core.New", "core.Lock", "engineOptions", "consoleDashboard",
-		"core.NativeNotifier", "configuredObserver", "consoleNoticeClient", "consoleWatcher", "consoleWatcherWithTimeline",
+		"core.NativeNotifier", "baseDeps", "consoleNoticeClient", "engineWatcher", "consoleWatcherWithTimeline",
 		"consolePilot", "consoleAutoPilot", "spawn.MateOutbox", "db.Open", "quitAbandoned", "waitAbandoned"} {
 		if calls[engine] {
 			t.Errorf("runConsole calls %s; the core runs the engine", engine)
@@ -253,20 +205,21 @@ func TestRunConsoleIsAClientOfTheCore(t *testing.T) {
 	}
 }
 
-// callsTo is every call to callee in this package's non-test files, as
-// written, by the function it is in.
-func callsTo(t *testing.T, callee string) map[string][]string {
+// callersOf maps each function in this package's non-test files to the
+// package-level calls it makes, as "pkg.Name" or "Name".
+func callersOf(t *testing.T) map[string]map[string]bool {
 	t.Helper()
+	fset := token.NewFileSet()
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := map[string][]string{}
+	out := map[string]map[string]bool{}
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {
 			continue
 		}
-		f, err := parser.ParseFile(token.NewFileSet(), name, nil, 0)
+		f, err := parser.ParseFile(fset, name, nil, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -275,14 +228,23 @@ func callsTo(t *testing.T, callee string) map[string][]string {
 			if !ok || fn.Body == nil {
 				continue
 			}
+			calls := map[string]bool{}
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				if call, ok := n.(*ast.CallExpr); ok {
-					if id, ok := call.Fun.(*ast.Ident); ok && id.Name == callee {
-						out[fn.Name.Name] = append(out[fn.Name.Name], types.ExprString(call))
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				switch f := call.Fun.(type) {
+				case *ast.Ident:
+					calls[f.Name] = true
+				case *ast.SelectorExpr:
+					if x, ok := f.X.(*ast.Ident); ok {
+						calls[x.Name+"."+f.Sel.Name] = true
 					}
 				}
 				return true
 			})
+			out[fn.Name.Name] = calls
 		}
 	}
 	return out

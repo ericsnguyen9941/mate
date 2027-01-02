@@ -11,8 +11,6 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/harness/agy"
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 	"github.com/nguyenngocanh94/mate/internal/harness/codex"
-	"github.com/nguyenngocanh94/mate/internal/harness/grok"
-	"github.com/nguyenngocanh94/mate/internal/harness/pi"
 )
 
 // Default is every harness this binary launches, and the one each role gets
@@ -25,8 +23,6 @@ func Default() harness.Registry {
 		},
 		claude.Claude{},
 		codex.Codex{},
-		pi.Pi{},
-		grok.Grok{},
 		agy.Agy{},
 	)
 	if err != nil {

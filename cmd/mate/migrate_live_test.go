@@ -23,16 +23,16 @@ import (
 // layout, its repo `shop` beside `.mate/` and one closed crew with its
 // worktree still on disk, is migrated; then a real Mate starts on it and a
 // real Codex crew is spawned in the moved repo and answers "ok".
-// Not parallel: a live test drives this machine's Herdr and harness CLIs.
+// Not parallel: a live test drives this machine's harness CLIs.
 func TestLiveMigrateThenSpawn(t *testing.T) {
 	requireConsoleLive(t)
-	session, configHome := consoleLiveLab(t)
+	consoleLiveLab(t)
 
 	w, err := store.Init(liveWorkspaceRoot(t), workspaceDefaults())
 	if err != nil {
 		t.Fatalf("store.Init: %v", err)
 	}
-	consoleUseLabSession(t, w, session)
+	crewsInHosts(t, w)
 	// The resolved root (/private/var/... on macOS, not /var/...): migrate
 	// prints and rewrites the paths store resolved, so the fixture's brief
 	// and every assertion must use the same.
@@ -89,17 +89,13 @@ func TestLiveMigrateThenSpawn(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	deps, rt := mergeLiveDeps(t, session, configHome)
+	deps := labDeps(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	spec, err := spawn.SessionSpec(deps, w)
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	start := time.Now()
 	var out bytes.Buffer
-	if _, err := migrate.Run(ctx, w, migrate.Deps{Runtime: deps.Runtime, Session: spec}, &out); err != nil {
+	if _, err := migrate.Run(ctx, w, migrate.Deps{}, &out); err != nil {
 		t.Fatalf("migrate: %v\n%s", err, out.String())
 	}
 	t.Logf("migrate in %s:\n%s", time.Since(start).Round(time.Millisecond), out.String())
@@ -130,7 +126,7 @@ func TestLiveMigrateThenSpawn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartMate after migrate: %v", err)
 	}
-	t.Logf("Mate %s is running in pane %s", mateRes.Agent, mateRes.Pane)
+	t.Logf("Mate %s is running %s", mateRes.Agent, mateRes.Place())
 	manual, err := os.ReadFile(filepath.Join(w.MateDir("shop"), "AGENTS.md"))
 	if err != nil {
 		t.Fatal(err)
@@ -146,16 +142,16 @@ func TestLiveMigrateThenSpawn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SpawnCrew after migrate: %v", err)
 	}
-	t.Logf("spawned crew %s in pane %s, worktree %s", crewRes.Agent, crewRes.Pane, crewRes.Worktree)
+	t.Logf("spawned crew %s, worktree %s", crewRes.Agent, crewRes.Worktree)
 	if list := gitOut(t, moved, "worktree", "list", "--porcelain"); !strings.Contains(list, "worktree "+crewRes.Worktree+"\n") {
 		t.Fatalf("k2's worktree is not a worktree of the moved repo:\n%s", list)
 	}
-	tail := crewPaneTail(ctx, rt, session, configHome, crewRes.Agent, "k2")
+	tail := crewTail(ctx, w, "shop", "k2")
 	done := waitForBoxEntry(t, ctx, w, "shop", 5*time.Minute, tail, func(e query.BoxEntry) bool {
 		return e.Kind == query.BoxStatus && e.Crew == "k2" && e.Verb == "wait-mate"
 	})
 	if !strings.Contains(strings.ToLower(done.Text), "ok") {
-		t.Fatalf("crew k2 handed back %q, want ok\npane:\n%s", done.Text, tail())
+		t.Fatalf("crew k2 handed back %q, want ok\nagent:\n%s", done.Text, tail())
 	}
 
 	stopCtx, stopCancel := context.WithTimeout(context.Background(), 2*time.Minute)

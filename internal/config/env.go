@@ -23,18 +23,18 @@ const (
 	// it by name and a pane without it would make every status append write
 	// to a file called the empty string.
 	EnvStatusFile = "MATE_STATUS"
-	// EnvCaller says who is at the keyboard of the pane a `mate` command
-	// was typed in: `mate` in a Mate's pane, `crew` in a Crew's pane, and
+	// EnvCaller says who runs a `mate` command: `mate` in a Mate's turns,
+	// `crew` in a Crew's, and
 	// absent everywhere else, which is the captain's own shell (docs/mvp.md
 	// M4 decisions: "một lời gọi có MATE_CALLER=mate ... bị từ chối").
-	// It is injected at pane create beside the identity keys, for the same
-	// reason MATE_STATUS is: a command can only know which of the three
-	// ran it from the environment its pane was given.
+	// It is put in the agent's environment beside the identity keys, for the
+	// same reason MATE_STATUS is: a command can only know which of the three
+	// ran it from the environment it was given.
 	EnvCaller = "MATE_CALLER"
-	// EnvLive is the single opt-in that lets `TestLive*` proofs claim a real
-	// Herdr lab and real harnesses (AGENTS.md). The product reads it in one
+	// EnvLive is the single opt-in that lets `TestLive*` proofs run real
+	// harnesses (AGENTS.md). The product reads it in one
 	// place only: a process that carries it may not launch a harness, or
-	// hand a pane a harness home, outside the temp directory (each harness's
+	// hand an agent a harness home, outside the temp directory (each harness's
 	// Launcher refuses it), so a live run never writes trust or rollouts into
 	// the operator's own home.
 	EnvLive = "MATE_LIVE"

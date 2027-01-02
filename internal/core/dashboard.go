@@ -36,7 +36,7 @@ type DashboardOptions struct {
 	Deps dashboard.Deps
 	// ReadOnly serves the pages with no snapshot and no action: they read
 	// mate.db and the workspace's files alone. Only a test of the server
-	// itself, which has no Herdr to read a snapshot through, asks for it.
+	// itself, which has no engine to read a snapshot of, asks for it.
 	ReadOnly bool
 }
 

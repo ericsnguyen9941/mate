@@ -2,60 +2,41 @@ package main
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
-	"github.com/nguyenngocanh94/mate/internal/harness"
-	"github.com/nguyenngocanh94/mate/internal/harness/claude"
-	"github.com/nguyenngocanh94/mate/internal/harness/codex"
-	"github.com/nguyenngocanh94/mate/internal/observability"
+	"github.com/nguyenngocanh94/mate/internal/deliver"
+	"github.com/nguyenngocanh94/mate/internal/matehost"
+	"github.com/nguyenngocanh94/mate/internal/matehost/matehosttest"
 	"github.com/nguyenngocanh94/mate/internal/query"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/screen"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
-// The message box's three actions through the Console's own ActionFunc
-// (mvp.md task 15), over the fake Herdr adapter and a scripted pane. What is
-// under test is the whole bridge - resolve the handle, verify the composer,
-// type, record - not internal/send, which has its own captured-screen tests.
+// The message box's resolve through the Console's own ActionFunc (mvp.md
+// task 15), over a played Mate host. What is under test is the whole bridge -
+// reach the agent, verify it can take the line, hand it over, record. Reply
+// and peek, which go to a crew, are internal/core's
+// TestReplyAndPeekReachADirectCrew.
 
-// claudeEmptyScreen and claudePendingScreen are the two composer states a
-// box action turns on, in the shape internal/send's classifier measured
-// against Claude Code 2.1.274 (its own testdata/screens): a composer inside
-// a ruled box, empty or holding somebody else's half-typed line.
-const (
-	claudeRule            = "─────────────────────────────────────────────"
-	claudeEmptyScreen     = claudeRule + "\n" + claude.ClaudeComposerMarker + "\n" + claudeRule + "\n"
-	claudePendingScreen   = claudeRule + "\n" + claude.ClaudeComposerMarker + " half typed\n" + claudeRule + "\n"
-	codexBoxPendingScreen = "› rebase onto main\n\n  gpt-5.6-terra high · /tmp/x\n"
-)
-
-// boxFixture is a workspace with a started Mate and one recorded crew whose
-// pane the fake knows about - the state a reader is in when they press a key
-// on a box entry. The crew is recorded directly rather than spawned:
-// SpawnCrew's worktree saga is task 11's own test surface, and what this
-// file needs is only the `.meta` the bridge resolves a handle from.
+// boxFixture is a workspace with a started Mate and one recorded crew with a
+// question - the state a reader is in when they press a key on a box entry.
+// The crew has a record and no host: a resolve goes to the Mate.
 type boxFixture struct {
 	ws     *store.Workspace
-	rt     *runtime.Fake
 	deps   spawn.Deps
 	action coreapi.ActionFunc
-	mate   runtime.AgentHandle
-	crew   runtime.AgentHandle
+	// mate is the name of the Mate's agent.
+	mate string
 }
+
+// host is the Mate's host: the one of its last start.
+func (f boxFixture) host() *matehosttest.Host { return playedMate(f.deps) }
 
 func newBoxFixture(t *testing.T) boxFixture {
 	t.Helper()
 	ws, deps := consoleFixture(t, "shop")
-	rt, ok := deps.Runtime.(*runtime.Fake)
-	if !ok {
-		t.Fatalf("consoleFixture runtime is %T, want *runtime.Fake", deps.Runtime)
-	}
 	action := engineAction(t, ws, deps)
 
 	if _, err := action(context.Background(), coreapi.ActionRequest{
@@ -67,33 +48,11 @@ func newBoxFixture(t *testing.T) boxFixture {
 	if err != nil {
 		t.Fatalf("ReadMateMeta: %v", err)
 	}
-	session := runtime.SessionHandle{Name: meta[spawn.MetaSession]}
-	mate := runtime.AgentHandle{Session: session, Name: meta[spawn.MetaAgent]}
-
-	crewMeta := map[string]string{
-		spawn.MetaHarness:   string(codex.KindCodex),
-		spawn.MetaAgent:     "crew-shop-k3",
-		spawn.MetaPane:      "pane-k3",
-		spawn.MetaTab:       "tab-k3",
-		spawn.MetaWorkspace: meta[spawn.MetaWorkspace],
-		spawn.MetaSession:   session.Name,
-		spawn.MetaTask:      "pick a database",
-	}
-	if err := ws.WriteCrewMeta("shop", "k3", crewMeta); err != nil {
-		t.Fatalf("WriteCrewMeta: %v", err)
-	}
-	crew := runtime.AgentHandle{
-		Session: session, Name: "crew-shop-k3", RawID: "k3", Kind: codex.KindCodex,
-		Tab: runtime.TabHandle{Session: session, TabID: "tab-k3", PaneID: "pane-k3", Label: "crew-k3"},
-	}
-	rt.PutAgent(crew, runtime.AgentIdle)
-
+	recordCrew(t, ws, "shop", "k3", map[string]string{spawn.MetaTask: "pick a database"})
 	if err := ws.AppendStatus("shop", "k3", "needs-decision: pick A or B"); err != nil {
 		t.Fatalf("AppendStatus: %v", err)
 	}
-	rt.SetReadOutput(mate, claudeEmptyScreen)
-	rt.SetReadOutput(crew, codexEmptyScreen)
-	return boxFixture{ws: ws, rt: rt, deps: deps, action: action, mate: mate, crew: crew}
+	return boxFixture{ws: ws, deps: deps, action: action, mate: meta[spawn.MetaAgent]}
 }
 
 // resolveRequest is the request the rail builds for the one inbox item
@@ -130,12 +89,12 @@ func sentLines(t *testing.T, ws *store.Workspace) []store.SentEntry {
 	return entries
 }
 
-// TestConsoleBoxResolveTypesTheResolveLineAndRecordsIt is Enter on an inbox
-// item: the marked `resolve:` line reaches the Mate's composer carrying the
+// TestConsoleBoxResolveSendsTheResolveLineAndRecordsIt is Enter on an inbox
+// item: the marked `resolve:` line reaches the Mate carrying the
 // crew's own question, the file to read, and the command that answers the
 // crew. The status text is quoted rather than copied as the record: the file
 // the line points at is still the record, which is why the path is there.
-func TestConsoleBoxResolveTypesTheResolveLineAndRecordsIt(t *testing.T) {
+func TestConsoleBoxResolveSendsTheResolveLineAndRecordsIt(t *testing.T) {
 	t.Parallel()
 	f := newBoxFixture(t)
 	wantResolve := query.BoxResolveLine("shop", "k3", "pick A or B", f.ws.CrewStatus("shop", "k3"))
@@ -162,21 +121,12 @@ func TestConsoleBoxResolveTypesTheResolveLineAndRecordsIt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
-	if !strings.HasPrefix(out, "sent to "+f.mate.Name) {
+	if !strings.HasPrefix(out, "sent to "+f.mate) {
 		t.Errorf("outcome = %q, want it to say the line was sent to the idle Mate at once", out)
 	}
 
-	var typed []string
-	for _, s := range f.rt.SentText {
-		if s.Handle.Name == f.mate.Name {
-			typed = append(typed, s.Text)
-		}
-	}
-	if len(typed) != 1 {
-		t.Fatalf("text typed into the Mate = %q, want exactly one line", typed)
-	}
-	if typed[0] != send.Marker+wantResolve {
-		t.Errorf("typed %q, want the marker then the resolve line", typed[0])
+	if lines := f.host().Lines(); len(lines) != 1 || lines[0] != deliver.Marker+wantResolve {
+		t.Fatalf("delivered %q to the Mate, want the marker then the resolve line, once", lines)
 	}
 
 	sent := sentLines(t, f.ws)
@@ -225,28 +175,28 @@ func TestConsoleBoxResolveEmptiesTheInbox(t *testing.T) {
 	}
 }
 
-// TestConsoleBoxResolveQueuesBehindAPendingComposer is the rule mvp.md
-// section 4 puts on the Mate's pane - the human owns that composer too, so a
-// line already sitting in it is never typed over - under task 30's queue:
-// the assign is not refused any more, it waits in the Mate's outbox, leaves
-// no trace in sent.log (the box must never show the Mate a message no agent
-// received), and the inbox row says it is queued. Once the composer is empty
-// the console's sender loop types it exactly once, and the row says when.
-func TestConsoleBoxResolveQueuesBehindAPendingComposer(t *testing.T) {
+// TestConsoleBoxResolveQueuesBehindTheCaptainsMessage is the rule mvp.md
+// section 4 puts on the Mate - the captain's own message goes first - under
+// task 30's queue: an assign that meets one waiting for its turn is not
+// refused, it waits in the Mate's outbox, leaves no trace in sent.log (the
+// box must never show the Mate a message no agent received), and the inbox
+// row says it is queued. Once the message is gone the console's sender loop
+// delivers it exactly once, and the row says when.
+func TestConsoleBoxResolveQueuesBehindTheCaptainsMessage(t *testing.T) {
 	t.Parallel()
 	f := newBoxFixture(t)
-	f.rt.SetReadOutput(f.mate, claudePendingScreen)
+	f.host().Set(matehost.State{Queued: 1})
 	req := f.resolveRequest(t)
 
 	out, err := f.action(context.Background(), req)
 	if err != nil {
-		t.Fatalf("resolve into a pending composer: %v", err)
+		t.Fatalf("resolve behind the captain's message: %v", err)
 	}
-	if !strings.HasPrefix(out, "queued for the Mate") || !strings.Contains(out, "unsubmitted text") {
+	if !strings.HasPrefix(out, "queued for the Mate") || !strings.Contains(out, matehost.ErrQueued.Error()) {
 		t.Errorf("outcome = %q, want it queued and why", out)
 	}
-	if typed := f.mateTyped(); len(typed) != 0 {
-		t.Fatalf("a queued resolve typed %q into the Mate over the captain's text", typed)
+	if lines := f.host().Lines(); len(lines) != 0 {
+		t.Fatalf("a queued resolve delivered %q to the Mate before the captain's message", lines)
 	}
 	if sent := sentLines(t, f.ws); len(sent) != 0 {
 		t.Fatalf("a queued resolve wrote %+v to sent.log, want nothing", sent)
@@ -256,7 +206,7 @@ func TestConsoleBoxResolveQueuesBehindAPendingComposer(t *testing.T) {
 		t.Fatalf("ReadOutbox: %v", err)
 	}
 	if len(items) != 1 || !items[0].Queued() || items[0].Key != req.Key || items[0].Text != req.Input ||
-		!strings.Contains(items[0].LastRefusal, "half typed") {
+		!strings.Contains(items[0].LastRefusal, "message") {
 		t.Fatalf("outbox = %+v, want the resolve line queued under its entry's key with the refusal", items)
 	}
 	row := f.inboxRow(t)
@@ -264,18 +214,18 @@ func TestConsoleBoxResolveQueuesBehindAPendingComposer(t *testing.T) {
 		t.Fatalf("inbox row = %+v, want it marked assigned, queued", row)
 	}
 
-	// The captain submits their own line and the Mate's turn ends: the
-	// console's loop, not another keystroke, delivers the assign.
-	f.rt.SetReadOutput(f.mate, claudeEmptyScreen)
+	// The captain's message had its turn and that turn ended: the console's
+	// loop, not another keystroke, delivers the assign.
+	f.host().Set(matehost.State{})
 	loop := spawn.MateOutbox(f.ws, f.deps)
 	for i := 0; i < 3; i++ {
 		if err := loop.Drain(context.Background()); err != nil {
 			t.Fatalf("Drain: %v", err)
 		}
 	}
-	typed := f.mateTyped()
-	if len(typed) != 1 || typed[0] != send.Marker+req.Input {
-		t.Fatalf("typed %q into the Mate, want the marked resolve line exactly once", typed)
+	lines := f.host().Lines()
+	if len(lines) != 1 || lines[0] != deliver.Marker+req.Input {
+		t.Fatalf("delivered %q to the Mate, want the marked resolve line exactly once", lines)
 	}
 	sent := sentLines(t, f.ws)
 	if len(sent) != 1 || sent[0].Source != store.SourceApp || sent[0].Target != store.TargetMate || sent[0].Text != req.Input {
@@ -293,22 +243,17 @@ func TestConsoleBoxResolveQueuesBehindAPendingComposer(t *testing.T) {
 func TestConsoleBoxResolveQueuesBehindABusyMate(t *testing.T) {
 	t.Parallel()
 	f := newBoxFixture(t)
-	f.rt.SetReadOutput(f.mate, "✶ Pollinating…\n"+claudeEmptyScreen)
+	f.host().Set(matehost.State{Busy: true})
 
 	out, err := f.action(context.Background(), f.resolveRequest(t))
 	if err != nil {
 		t.Fatalf("resolve into a busy Mate: %v", err)
 	}
-	if !strings.Contains(out, "queued for the Mate (the Mate is mid-turn)") {
+	if !strings.Contains(out, "queued for the Mate ("+matehost.ErrBusy.Error()+")") {
 		t.Errorf("outcome = %q, want it queued behind the turn", out)
 	}
-	if typed := f.mateTyped(); len(typed) != 0 {
-		t.Fatalf("typed %q into a Mate mid-turn", typed)
-	}
-	for _, call := range f.rt.Calls {
-		if call == "PromptAgent" {
-			t.Fatalf("the assign was handed to herdr agent prompt; calls = %v", f.rt.Calls)
-		}
+	if lines := f.host().Lines(); len(lines) != 0 {
+		t.Fatalf("delivered %q to a Mate mid-turn", lines)
 	}
 }
 
@@ -318,7 +263,7 @@ func TestConsoleBoxResolveQueuesBehindABusyMate(t *testing.T) {
 func TestConsoleBoxResolveTwiceQueuesOnce(t *testing.T) {
 	t.Parallel()
 	f := newBoxFixture(t)
-	f.rt.SetReadOutput(f.mate, claudePendingScreen)
+	f.host().Set(matehost.State{Busy: true})
 	req := f.resolveRequest(t)
 	if _, err := f.action(context.Background(), req); err != nil {
 		t.Fatalf("first resolve: %v", err)
@@ -331,7 +276,7 @@ func TestConsoleBoxResolveTwiceQueuesOnce(t *testing.T) {
 		t.Errorf("outcome = %q, want \"already assigned HH:MM\" and that it is still queued", out)
 	}
 
-	f.rt.SetReadOutput(f.mate, claudeEmptyScreen)
+	f.host().Set(matehost.State{})
 	out, err = f.action(context.Background(), req)
 	if err != nil {
 		t.Fatalf("third resolve: %v", err)
@@ -342,8 +287,8 @@ func TestConsoleBoxResolveTwiceQueuesOnce(t *testing.T) {
 	if _, err := f.action(context.Background(), req); err != nil {
 		t.Fatalf("fourth resolve: %v", err)
 	}
-	if typed := f.mateTyped(); len(typed) != 1 {
-		t.Fatalf("typed %q into the Mate across four presses, want one line", typed)
+	if lines := f.host().Lines(); len(lines) != 1 {
+		t.Fatalf("delivered %q to the Mate across four presses, want one line", lines)
 	}
 	items, err := f.ws.ReadOutbox("shop")
 	if err != nil {
@@ -354,16 +299,6 @@ func TestConsoleBoxResolveTwiceQueuesOnce(t *testing.T) {
 	}
 }
 
-func (f boxFixture) mateTyped() []string {
-	var typed []string
-	for _, s := range f.rt.SentText {
-		if s.Handle.Name == f.mate.Name {
-			typed = append(typed, s.Text)
-		}
-	}
-	return typed
-}
-
 func (f boxFixture) inboxRow(t *testing.T) query.BoxEntry {
 	t.Helper()
 	box := query.LoadBox(f.ws, "shop")
@@ -371,171 +306,4 @@ func (f boxFixture) inboxRow(t *testing.T) query.BoxEntry {
 		t.Fatalf("inbox = %+v (%s), want the one item still waiting", box.Value.Inbox, box.Reason)
 	}
 	return box.Value.Inbox[0]
-}
-
-// TestConsoleBoxReplyTypesIntoTheCrewAndRecordsTheUser is `r`: the line goes
-// into the crew's own composer with no marker byte - it is the user's line,
-// not the app's - and is recorded as such.
-func TestConsoleBoxReplyTypesIntoTheCrewAndRecordsTheUser(t *testing.T) {
-	t.Parallel()
-	f := newBoxFixture(t)
-
-	out, err := f.action(context.Background(), coreapi.ActionRequest{
-		Action: coreapi.ActionReply, Target: "shop", TargetKind: "project",
-		Crew: "k3", Input: "A",
-	})
-	if err != nil {
-		t.Fatalf("reply: %v", err)
-	}
-	if !strings.Contains(out, "crew-shop-k3") {
-		t.Errorf("outcome = %q, want it to name the crew agent it replied to", out)
-	}
-
-	var typed []string
-	for _, s := range f.rt.SentText {
-		if s.Handle.Name == f.crew.Name {
-			typed = append(typed, s.Text)
-		}
-	}
-	if len(typed) != 1 || typed[0] != "A" {
-		t.Fatalf("text typed into the crew = %q, want exactly [\"A\"] with no marker byte", typed)
-	}
-
-	sent := sentLines(t, f.ws)
-	if len(sent) != 1 {
-		t.Fatalf("sent.log = %+v, want exactly one line", sent)
-	}
-	if sent[0].Source != store.SourceUser {
-		t.Errorf("sent.log source = %q, want %q: a reply typed by a person is the person's", sent[0].Source, store.SourceUser)
-	}
-	if sent[0].Target != store.CrewTarget("k3") || sent[0].Text != "A" {
-		t.Errorf("sent.log line = %+v, want user -> crew:k3 \"A\"", sent[0])
-	}
-
-	// And the reply is in the box on the next read, which is what makes the
-	// rail a log of what was actually said rather than of what was asked.
-	box := query.LoadBox(f.ws, "shop")
-	var found bool
-	for _, e := range box.Value.Entries {
-		if e.Kind == query.BoxMessage && e.Source == store.SourceUser && e.Text == "A" {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("the reply is not in the box: %+v", box.Value.Entries)
-	}
-}
-
-// TestConsoleBoxReplyRefusedOnAPendingCrewComposer is the same refusal on
-// the crew side. It matters as much as the Mate's: a crew mid-typing is a
-// crew whose own half-line would be concatenated with the reply.
-func TestConsoleBoxReplyRefusedOnAPendingCrewComposer(t *testing.T) {
-	t.Parallel()
-	f := newBoxFixture(t)
-	f.rt.SetReadOutput(f.crew, codexBoxPendingScreen)
-
-	_, err := f.action(context.Background(), coreapi.ActionRequest{
-		Action: coreapi.ActionReply, Target: "shop", TargetKind: "project",
-		Crew: "k3", Input: "A",
-	})
-	if !errors.Is(err, send.ErrComposerPending) {
-		t.Fatalf("reply error = %v, want send.ErrComposerPending", err)
-	}
-	if sent := sentLines(t, f.ws); len(sent) != 0 {
-		t.Fatalf("a refused reply wrote %+v to sent.log, want nothing", sent)
-	}
-}
-
-// TestConsoleBoxPeekReadsTheCrewPaneAndWritesNothing is `p`: looking at a
-// screen is not communication, so it leaves no line in sent.log and types
-// nothing into any pane.
-func TestConsoleBoxPeekReadsTheCrewPaneAndWritesNothing(t *testing.T) {
-	t.Parallel()
-	f := newBoxFixture(t)
-	f.rt.SetReadOutput(f.crew, "needs-decision: pick A or B\n› \n")
-
-	out, err := f.action(context.Background(), coreapi.ActionRequest{
-		Action: coreapi.ActionPeek, Target: "shop", TargetKind: "project", Crew: "k3",
-	})
-	if err != nil {
-		t.Fatalf("peek: %v", err)
-	}
-	if !strings.Contains(out, "needs-decision: pick A or B") {
-		t.Errorf("peek returned %q, want the crew's own pane text", out)
-	}
-	if len(f.rt.SentText) != 0 || len(f.rt.SentKeys) != 0 {
-		t.Errorf("a peek typed into a pane: text=%+v keys=%+v", f.rt.SentText, f.rt.SentKeys)
-	}
-	if sent := sentLines(t, f.ws); len(sent) != 0 {
-		t.Fatalf("a peek wrote %+v to sent.log, want nothing", sent)
-	}
-	var asked bool
-	for _, call := range f.rt.ReadCalls {
-		if strings.HasSuffix(call, "/crew-shop-k3:40") {
-			asked = true
-		}
-	}
-	if !asked {
-		t.Errorf("peek read calls = %v, want one asking crew-shop-k3 for 40 lines", f.rt.ReadCalls)
-	}
-}
-
-// TestConsoleBoxActionsRefuseAStoppedAgent: a crew whose `.meta` no longer
-// names a pane is stopped, not broken, and the three actions must say so
-// rather than reaching for a handle that names nothing.
-func TestConsoleBoxActionsRefuseAStoppedAgent(t *testing.T) {
-	t.Parallel()
-	f := newBoxFixture(t)
-	if err := f.ws.WriteCrewMeta("shop", "k3", map[string]string{spawn.MetaHarness: "codex"}); err != nil {
-		t.Fatalf("WriteCrewMeta: %v", err)
-	}
-	for _, action := range []coreapi.Action{coreapi.ActionReply, coreapi.ActionPeek} {
-		_, err := f.action(context.Background(), coreapi.ActionRequest{
-			Action: action, Target: "shop", TargetKind: "project", Crew: "k3", Input: "A",
-		})
-		if err == nil {
-			t.Fatalf("%s against a stopped crew returned no error", action)
-		}
-		if !strings.Contains(err.Error(), "not running") {
-			t.Errorf("%s refusal = %v, want it to say the crew is not running", action, err)
-		}
-	}
-	if sent := sentLines(t, f.ws); len(sent) != 0 {
-		t.Fatalf("a refused action wrote %+v to sent.log", sent)
-	}
-}
-
-// A dialog over the Mate's pane and a pane that moved while it was read are
-// refusals like the other three: nothing typed, the line queued, and the
-// outcome says why in a few words rather than failing the action (the
-// words: internal/core's TestRefusalReasonIsShortForEverySendRefusal).
-func TestConsoleBoxQueuesBehindTheTwoNewRefusals(t *testing.T) {
-	t.Parallel()
-	for _, err := range []error{send.ErrDialogOpen, send.ErrPaneChanged} {
-		coded := observability.WrapError(observability.CodeStateConflict, "a send refusal", err)
-		if !boxSendRefusal(coded) {
-			t.Errorf("%v is not a box refusal", err)
-		}
-	}
-
-	f := newBoxFixture(t)
-	f.deps.Observer = dialogObserver{}
-	out, err := engineAction(t, f.ws, f.deps)(context.Background(), f.resolveRequest(t))
-	if err != nil {
-		t.Fatalf("resolve under a dialog: %v", err)
-	}
-	if !strings.Contains(out, "queued for the Mate (a dialog is open over its pane)") {
-		t.Errorf("outcome = %q, want it queued behind the dialog", out)
-	}
-	if typed := f.mateTyped(); len(typed) != 0 {
-		t.Fatalf("typed %q under a dialog", typed)
-	}
-}
-
-// dialogObserver reads every pane as a trust dialog, as Jev might.
-type dialogObserver struct{}
-
-func (dialogObserver) Observe(context.Context, harness.ScreenProfile, string) (screen.Observation, error) {
-	return screen.Observation{Composer: screen.ComposerUnknown, Deterministic: screen.ComposerUnknown, Dialog: screen.DialogTrust,
-		Highlight: -1, Confidence: 0.99, Source: "jev"}, nil
 }

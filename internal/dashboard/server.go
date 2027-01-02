@@ -71,7 +71,7 @@ type Deps struct {
 	// engine; with either nil - `mate dashboard` on its own - the
 	// dashboard stays read-only and says so.
 	Act coreapi.ActionFunc
-	// Notice is whether the console has Jev to explain a crew's screen
+	// Notice is whether the console has Jev to explain what a crew does
 	// (`explain_notice`); false greys the button out with the reason.
 	Notice bool
 	// Core is the core's own state, GET coreapi.PathCore on its socket

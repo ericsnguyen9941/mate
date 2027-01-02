@@ -16,23 +16,24 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/autopilot"
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
 	"github.com/nguyenngocanh94/mate/internal/host"
+	"github.com/nguyenngocanh94/mate/internal/matehost/matehosttest"
 	"github.com/nguyenngocanh94/mate/internal/panerun"
 	"github.com/nguyenngocanh94/mate/internal/query"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/ui/console"
 )
 
 // consoleFixture is a workspace with one registered git project and a spawn
-// Deps over the fake Herdr adapter: the same code path cmdConsole builds,
-// with the runtime replaced. Nothing here stubs internal/spawn itself - the
+// Deps over a played Mate host (matehosttest), beside a Herdr a test can see
+// was not asked: the same code path cmdConsole builds, with the host process
+// replaced. The workspace is under /tmp, since a Mate's socket lives in the
+// Mate directory. Nothing here stubs internal/spawn itself - the
 // point of these tests is that the Console's ActionFunc really does drive
 // StartMate/StopMate and that `mate.meta` moves as a result.
 func consoleFixture(t *testing.T, project string) (*store.Workspace, spawn.Deps) {
 	t.Helper()
-	root := t.TempDir()
-	w, err := store.Init(root, workspaceDefaults())
+	w, err := store.Init(matehosttest.Dir(t), workspaceDefaults())
 	if err != nil {
 		t.Fatalf("store.Init: %v", err)
 	}
@@ -44,26 +45,27 @@ func consoleFixture(t *testing.T, project string) (*store.Workspace, spawn.Deps)
 	if err := w.AddProject(project, store.ProjectConfig{Repos: []store.RepoConfig{{Path: repo, DefaultBranch: "main"}}}); err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	rt := runtime.NewFake()
 	deps := spawn.Deps{
-		Harnesses:            harnesses,
-		Runtime:              rt,
-		Names:                rt.Names,
-		ConfigHome:           t.TempDir(),
-		Binary:               filepath.Join(t.TempDir(), "mate"),
-		ReadinessTimeout:     time.Second,
-		StartupPromptTimeout: 50 * time.Millisecond,
-		StartTimeout:         10 * time.Second,
-		Sleep:                func(context.Context, time.Duration) error { return nil },
-		Now:                  func() time.Time { return time.Date(2026, 9, 17, 10, 0, 0, 0, time.UTC) },
-		NewSessionID:         func() string { return "11111111-2222-3333-4444-555555555555" },
+		Harnesses:        harnesses,
+		Binary:           filepath.Join(t.TempDir(), "mate"),
+		ReadinessTimeout: time.Second,
+		Sleep:            func(context.Context, time.Duration) error { return nil },
+		Now:              func() time.Time { return time.Date(2026, 9, 17, 10, 0, 0, 0, time.UTC) },
+		NewSessionID:     func() string { return "11111111-2222-3333-4444-555555555555" },
+		Processes:        matehosttest.Machine(),
 	}
+	matehosttest.Play(t, w, &deps, project)
 	return w, deps
+}
+
+// playedMate is the host consoleFixture's deps started last.
+func playedMate(deps spawn.Deps) *matehosttest.Host {
+	return deps.Hosts.(*matehosttest.Processes).Host()
 }
 
 // TestConsoleActionStartAndStopMoveTheMateMeta is the seam mvp.md task 09
 // replaced: before it, every Console action refused by naming a task. A
-// start through ActionFunc must write `mate.meta`'s agent and pane, and a
+// start through ActionFunc must write `mate.meta`'s agent and host pid, and a
 // stop through the same seam must drop them again while keeping the
 // session id a later resume needs.
 func TestConsoleActionStartAndStopMoveTheMateMeta(t *testing.T) {
@@ -90,8 +92,8 @@ func TestConsoleActionStartAndStopMoveTheMateMeta(t *testing.T) {
 	if started[spawn.MetaAgent] != "mate-shop" {
 		t.Fatalf("meta agent after start = %q, want mate-shop", started[spawn.MetaAgent])
 	}
-	if started[spawn.MetaPane] == "" {
-		t.Fatal("meta records no pane after a start")
+	if started[spawn.MetaPID] == "" || started[spawn.MetaMode] != spawn.ModeHeadless {
+		t.Fatalf("meta after a start = %v, want a headless Mate with its host's pid", started)
 	}
 
 	stopOut, err := action(ctx, coreapi.ActionRequest{Action: coreapi.ActionStop, Target: "shop", TargetKind: "mate"})
@@ -105,8 +107,8 @@ func TestConsoleActionStartAndStopMoveTheMateMeta(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadMateMeta after stop: %v", err)
 	}
-	if stopped[spawn.MetaAgent] != "" || stopped[spawn.MetaPane] != "" {
-		t.Fatalf("meta after stop still names a live agent/pane: %v", stopped)
+	if stopped[spawn.MetaAgent] != "" || stopped[spawn.MetaPID] != "" {
+		t.Fatalf("meta after stop still names a live agent/host: %v", stopped)
 	}
 	if stopped[spawn.MetaSessionID] != "11111111-2222-3333-4444-555555555555" {
 		t.Fatalf("stop dropped the harness session id: %v", stopped)
@@ -134,9 +136,9 @@ func TestConsoleActionStartPropagatesTheSpawnErrorVerbatim(t *testing.T) {
 	}
 }
 
-// TestConsoleActionRepairReportsWhatHerdrSays: 'repair' is `mate status` -
-// it re-asks Herdr about the agent mate.meta names and reports the answer.
-func TestConsoleActionRepairReportsWhatHerdrSays(t *testing.T) {
+// TestConsoleActionRepairReportsWhatTheHostSays: 'repair' is `mate status` -
+// it re-asks the host of the Mate mate.meta names and reports the answer.
+func TestConsoleActionRepairReportsWhatTheHostSays(t *testing.T) {
 	t.Parallel()
 	w, deps := consoleFixture(t, "shop")
 	action := engineAction(t, w, deps)
@@ -157,8 +159,8 @@ func TestConsoleActionRepairReportsWhatHerdrSays(t *testing.T) {
 	if err != nil {
 		t.Fatalf("repair on a running Mate: %v", err)
 	}
-	if !strings.Contains(out, string(spawn.StateRunning)) || !strings.Contains(out, "mate-shop") {
-		t.Fatalf("repair outcome = %q, want the running state and the agent name", out)
+	if !strings.Contains(out, string(spawn.StateRunning)) || !strings.Contains(out, "headless host pid 5001 answers") {
+		t.Fatalf("repair outcome = %q, want the running state and the host", out)
 	}
 }
 
@@ -166,7 +168,7 @@ func TestConsoleActionRepairReportsWhatHerdrSays(t *testing.T) {
 // flag. The daemon (mvp.md task 19) re-reads that file every tick and again
 // at the moment it types, so the keystroke needs no channel to it, and the
 // outcome line names the window rather than only the word - "auto" alone
-// does not tell a reader when the first line might land in the Mate's pane.
+// does not tell a reader when the first line might reach the Mate.
 func TestConsoleActionModeTogglesTheAutoFlagAndTheLabel(t *testing.T) {
 	t.Parallel()
 	w, deps := consoleFixture(t, "shop")
@@ -275,7 +277,6 @@ func newRecordingColumns(t *testing.T) *recordingColumns {
 			roleTasks:  {col: host.Column{Role: roleTasks}, socket: filepath.Join(dir, "tasks.sock")},
 			rolePlan:   {col: host.Column{Role: rolePlan}, socket: filepath.Join(dir, "plan.sock")},
 		},
-		herdr:    "/opt/herdr",
 		mate:     "/opt/mate",
 		findTool: func(name string) string { return "/opt/" + name },
 	}
@@ -311,9 +312,12 @@ func (r *recordingColumns) of(role string) []panerun.Command {
 	return append([]panerun.Command(nil), r.shown[role]...)
 }
 
-// Enter on a Mate row attaches the Mate in the stage. The report tab is
-// `e`, so Enter neither opens nor closes it.
-func TestConsoleStageResolvesMateMeta(t *testing.T) {
+// TestConsoleStageRunsAMatesREPL (CON-224): a Mate has no TUI to attach, and
+// its host is not a pane the stage may lean on (CON-216). Enter on its row
+// runs its REPL in the stage as a client of the host instead, without asking
+// Herdr. The report tab is `e`, so Enter neither opens nor closes it. A Mate that is stopped, and
+// one an older mate ran in a pane, are refused.
+func TestConsoleStageRunsAMatesREPL(t *testing.T) {
 	t.Parallel()
 	w, deps := consoleFixture(t, "shop")
 	action := engineAction(t, w, deps)
@@ -321,65 +325,11 @@ func TestConsoleStageResolvesMateMeta(t *testing.T) {
 		t.Fatalf("start: %v", err)
 	}
 	rec := newRecordingColumns(t)
-	fn := consoleStage(w, deps, rec.consoleColumns)
+	rec.env = []string{"PATH=/console/bin"}
+	fn := consoleStage(w, rec.consoleColumns)
 	if fn == nil {
 		t.Fatal("consoleStage on columns is nil")
 	}
-	if err := fn(context.Background(), console.StageTarget{Kind: console.StageMate, ProjectID: "shop"}); err != nil {
-		t.Fatalf("stage: %v", err)
-	}
-	stage := rec.of(roleStage)
-	want := []string{"/opt/herdr", "--session", w.Session(), "agent", "attach", "mate-shop", "--takeover"}
-	if len(stage) != 1 || !slices.Equal(stage[0].Argv, want) {
-		t.Fatalf("stage shown %+v, want %q", stage, want)
-	}
-	if len(rec.of(roleReview)) != 0 || len(rec.closedRoles) != 0 || rec.fronts != 0 {
-		t.Fatalf("review told %+v, host closed %q, fronts %d; Enter leaves the report tab alone", rec.of(roleReview), rec.closedRoles, rec.fronts)
-	}
-}
-
-// TestConsoleStageRefusesAnAgentWhoseHerdrIsGone: a Mate recorded in
-// `mate.meta` whose Herdr session is no longer running has nothing to
-// attach to. `herdr agent attach` against a dead server prints its own
-// error and exits, which the stage column would leave on screen while the
-// Console believed the pane was fine; the refusal is the status line's
-// instead, and no column is touched (measured 2026-09-30, after a Herdr
-// server was lost to a machine restart).
-func TestConsoleStageRefusesAnAgentWhoseHerdrIsGone(t *testing.T) {
-	t.Parallel()
-	w, deps := consoleFixture(t, "shop")
-	if _, err := engineAction(t, w, deps)(context.Background(), coreapi.ActionRequest{Action: coreapi.ActionStart, Target: "shop", TargetKind: "mate"}); err != nil {
-		t.Fatal(err)
-	}
-	deps.Runtime.(*runtime.Fake).SessionNotRunning = true
-	rec := newRecordingColumns(t)
-	err := consoleStage(w, deps, rec.consoleColumns)(context.Background(), console.StageTarget{Kind: console.StageMate, ProjectID: "shop"})
-	if err == nil || !strings.Contains(err.Error(), "herdr is not running") {
-		t.Fatalf("error = %v, want the herdr-not-running refusal", err)
-	}
-	if len(rec.of(roleStage))+len(rec.of(roleReview)) != 0 {
-		t.Fatal("a dead Herdr still reached a column")
-	}
-}
-
-// TestConsoleStageRunsAHeadlessMatesREPL (CON-224): a headless Mate has no
-// TUI to attach, and its host is not a pane the stage may lean on
-// (CON-216). The stage runs the Mate's REPL as a client of the host
-// instead, without asking Herdr: a Herdr session that is down does not
-// refuse it. A headless Mate that is stopped is refused as before.
-func TestConsoleStageRunsAHeadlessMatesREPL(t *testing.T) {
-	t.Parallel()
-	w, deps := consoleFixture(t, "shop")
-	if err := w.WriteMateMeta("shop", map[string]string{
-		spawn.MetaHarness: "claude", spawn.MetaMode: spawn.ModeHeadless, spawn.MetaAgent: "mate-shop",
-	}); err != nil {
-		t.Fatal(err)
-	}
-	fake := deps.Runtime.(*runtime.Fake)
-	fake.SessionNotRunning = true
-	rec := newRecordingColumns(t)
-	rec.env = []string{"PATH=/console/bin"}
-	fn := consoleStage(w, deps, rec.consoleColumns)
 	target := console.StageTarget{Kind: console.StageMate, ID: "mate:shop", ProjectID: "shop"}
 	if err := fn(context.Background(), target); err != nil {
 		t.Fatalf("stage: %v", err)
@@ -389,29 +339,34 @@ func TestConsoleStageRunsAHeadlessMatesREPL(t *testing.T) {
 	if len(stage) != 1 || !slices.Equal(stage[0].Argv, want) || !slices.Equal(stage[0].Env, rec.env) {
 		t.Fatalf("stage shown %+v, want %q with the console's PATH", stage, want)
 	}
-	if slices.Contains(fake.Calls, "LookupSession") {
-		t.Fatalf("the stage asked Herdr %q for a headless Mate", fake.Calls)
+	if len(rec.of(roleReview)) != 0 || len(rec.closedRoles) != 0 || rec.fronts != 0 {
+		t.Fatalf("review told %+v, host closed %q, fronts %d; Enter leaves the report tab alone", rec.of(roleReview), rec.closedRoles, rec.fronts)
 	}
 
 	// Stopped: the mode stays in mate.meta, the agent does not.
-	if err := w.WriteMateMeta("shop", map[string]string{spawn.MetaHarness: "claude", spawn.MetaMode: spawn.ModeHeadless}); err != nil {
-		t.Fatal(err)
+	if _, err := action(context.Background(), coreapi.ActionRequest{Action: coreapi.ActionStop, Target: "shop", TargetKind: "mate"}); err != nil {
+		t.Fatalf("stop: %v", err)
 	}
 	if err := fn(context.Background(), target); err == nil || !strings.Contains(err.Error(), "stopped") {
 		t.Fatalf("error = %v, want the stopped state", err)
 	}
+	// What an older mate left of a Mate in a Herdr pane.
+	if err := w.WriteMateMeta("shop", map[string]string{spawn.MetaHarness: "claude", spawn.MetaAgent: "mate-shop", spawn.MetaPane: "w1:p1", spawn.MetaSession: w.Session()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := fn(context.Background(), target); err == nil || !strings.Contains(err.Error(), "stopped") || !strings.Contains(err.Error(), "press s") {
+		t.Fatalf("error = %v, want a Mate in a pane shown as stopped", err)
+	}
 	if len(rec.of(roleStage)) != 1 {
-		t.Fatal("a stopped headless Mate reached the stage")
+		t.Fatal("a Mate with no host reached the stage")
 	}
 }
 
 func TestConsoleStageNilHostIsNil(t *testing.T) {
 	t.Parallel()
-	w, deps := consoleFixture(t, "shop")
-	if consoleStage(w, deps, nil) != nil {
+	if consoleStage(nil, nil) != nil {
 		t.Fatal("consoleStage(nil) must be nil")
 	}
-
 }
 
 // TestConsoleStageRefusesAStoppedMateWithTheStoppedState: a project whose
@@ -419,9 +374,9 @@ func TestConsoleStageNilHostIsNil(t *testing.T) {
 // stopped state and the key that starts it, and the host is never asked.
 func TestConsoleStageRefusesAStoppedMateWithTheStoppedState(t *testing.T) {
 	t.Parallel()
-	w, deps := consoleFixture(t, "shop")
+	w := liveCrewWorkspace(t, "shop")
 	rec := newRecordingColumns(t)
-	fn := consoleStage(w, deps, rec.consoleColumns)
+	fn := consoleStage(w, rec.consoleColumns)
 	target := console.StageTarget{Kind: console.StageMate, ID: "mate:shop", ProjectID: "shop"}
 
 	// No meta at all.
@@ -448,43 +403,6 @@ func TestConsoleStageRefusesAStoppedMateWithTheStoppedState(t *testing.T) {
 	}
 }
 
-// TestConsoleStageShowsACrewFromItsMeta: a crew resolves exactly like a
-// Mate, out of `crews/<id>.meta`, into the Herdr agent it names; once torn
-// down it is refused as stopped without reaching the host.
-func TestConsoleStageShowsACrewFromItsMeta(t *testing.T) {
-	t.Parallel()
-	w, deps := consoleFixture(t, "shop")
-	res := spawnFakeCrew(t, w, deps, "shop", "k3")
-	rec := newRecordingColumns(t)
-	fn := consoleStage(w, deps, rec.consoleColumns)
-	target := console.StageTarget{Kind: console.StageCrew, ID: "k3", ProjectID: "shop"}
-
-	if err := fn(context.Background(), target); err != nil {
-		t.Fatalf("show a running crew: %v", err)
-	}
-	stage := rec.of(roleStage)
-	if len(stage) != 1 || stage[0].Argv[5] != res.Agent || stage[0].Argv[2] != w.Session() {
-		t.Fatalf("staged %+v, want exactly the crew's own agent %s", stage, res.Agent)
-	}
-	if len(rec.of(roleReview)) != 0 || rec.fronts != 0 {
-		t.Fatalf("review shown %d, fronts %d; Enter does not open the report", len(rec.of(roleReview)), rec.fronts)
-	}
-	if rec.layouts != 0 {
-		t.Fatalf("laid out %d times; the recorder's columns were all there", rec.layouts)
-	}
-
-	if _, err := spawn.StopCrew(context.Background(), w, deps, "shop", "k3", true); err != nil {
-		t.Fatalf("StopCrew: %v", err)
-	}
-	err := fn(context.Background(), target)
-	if err == nil || !strings.Contains(err.Error(), "stopped") || !strings.Contains(err.Error(), "k3") {
-		t.Fatalf("error = %v, want the stopped state naming the crew", err)
-	}
-	if len(rec.of(roleStage)) != 1 {
-		t.Fatal("the stopped crew still reached the stage")
-	}
-}
-
 // A column the captain closed is laid out again, once, and asked again.
 func TestConsoleStageRemakesAClosedColumn(t *testing.T) {
 	t.Parallel()
@@ -498,7 +416,7 @@ func TestConsoleStageRemakesAClosedColumn(t *testing.T) {
 	rec.stage = gone
 	// The layout "makes" the column again: its socket is the live one.
 	rec.h = layoutFunc(func() { rec.layouts++; _ = os.Symlink(live, gone) })
-	fn := consoleStage(w, deps, rec.consoleColumns)
+	fn := consoleStage(w, rec.consoleColumns)
 	if err := fn(context.Background(), console.StageTarget{Kind: console.StageMate, ProjectID: "shop"}); err != nil {
 		t.Fatalf("stage: %v", err)
 	}
@@ -529,7 +447,7 @@ func TestConsoleStageRemakesAColumnWhoseRunnerDied(t *testing.T) {
 	closed := 0
 	rec.startWait = 100 * time.Millisecond
 	rec.h = closeAware{layout: func() { rec.layouts++ }, close: func() { closed++; _ = os.Symlink(live, dead) }}
-	fn := consoleStage(w, deps, rec.consoleColumns)
+	fn := consoleStage(w, rec.consoleColumns)
 	if err := fn(context.Background(), console.StageTarget{Kind: console.StageMate, ProjectID: "shop"}); err != nil {
 		t.Fatalf("stage: %v", err)
 	}
@@ -554,8 +472,8 @@ func (c closeAware) Close(_ context.Context, roles ...string) error {
 // the stage layout is never asked.
 func TestConsoleReviewMakesTheTabForACrew(t *testing.T) {
 	t.Parallel()
-	w, deps := consoleFixture(t, "shop")
-	spawnFakeCrew(t, w, deps, "shop", "k3")
+	w := liveCrewWorkspace(t, "shop")
+	recordCrew(t, w, "shop", "k3", nil)
 	rec := newRecordingColumns(t)
 	absent := filepath.Join(rec.dir, "absent.sock")
 	live := rec.tabs[roleReview].socket
@@ -584,8 +502,8 @@ func TestConsoleReviewMakesTheTabForACrew(t *testing.T) {
 // and opened again. The stage column is left where it is.
 func TestConsoleReviewRemakesATabWhoseRunnerDied(t *testing.T) {
 	t.Parallel()
-	w, deps := consoleFixture(t, "shop")
-	spawnFakeCrew(t, w, deps, "shop", "k3")
+	w := liveCrewWorkspace(t, "shop")
+	recordCrew(t, w, "shop", "k3", nil)
 	rec := newRecordingColumns(t)
 	dead := filepath.Join(rec.dir, "dead-review.sock")
 	live := rec.tabs[roleReview].socket

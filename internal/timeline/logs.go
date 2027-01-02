@@ -15,11 +15,11 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
-// The two shapes an app line into the Mate's pane can have. `sent.log` holds
+// The two shapes an app line to the Mate can have. `sent.log` holds
 // them with the sentinel already stripped - the daemon writes the line it
 // built and the Mate's own UserPromptSubmit hook strips the marker before
 // appending (internal/hook) - so the channel is read from the verb, not from
-// the marker, and `marked` records that the line was one mate typed itself.
+// the marker, and `marked` records that the line was one mate wrote itself.
 const (
 	digestPrefix = "digest: "
 	assignPrefix = "resolve: "
@@ -186,7 +186,7 @@ func (p *pass) dateStatusLine(actorID, line string, mtime, previous time.Time) (
 	return at, "status.mtime", datedCommand{}
 }
 
-// lastAppLineToMate is the newest line mate typed into the Mate's pane that
+// lastAppLineToMate is the newest line mate sent to the Mate that
 // an earlier pass already recorded, so a hook echo split across two passes is
 // still recognised.
 func (p *pass) lastAppLineToMate(ctx context.Context) (store.SentEntry, error) {

@@ -20,9 +20,9 @@ type Delivery string
 const (
 	// DeliveryAppendSystemPromptFile passes the canonical context path as the
 	// value of one flag the harness names (LaunchPlan.ContextFlag): Claude's
-	// --append-system-prompt-file, pi's --append-system-prompt. Claude 2.1.251
-	// exits 1 on a missing file; pi 0.99.1 reads a missing path as text, so
-	// the file is checked here before any launch.
+	// --append-system-prompt-file. Claude 2.1.251 exits 1 on a missing file,
+	// and another harness may read a missing path as text, so the file is
+	// checked here before any launch.
 	DeliveryAppendSystemPromptFile Delivery = "append_system_prompt_file"
 	// DeliveryAppendSystemPrompt is the bounded Claude fallback. It inlines
 	// file *contents* (never an @path token — Claude does not resolve those)
@@ -128,14 +128,10 @@ type LaunchSpec struct {
 	unsetEnv        []string
 	envKeys         []string
 	checkContext    func(LaunchSpec) error
-	screen          ScreenProfile
 }
 
 // Kind is the harness kind string (claude, codex).
 func (s LaunchSpec) Kind() string { return s.kind }
-
-// Screen is the profile the launched pane is read with.
-func (s LaunchSpec) Screen() ScreenProfile { return s.screen }
 
 // Args returns a copy of the extra harness argv (placed after `agent start --`).
 func (s LaunchSpec) Args() []string {
@@ -204,15 +200,15 @@ func (s LaunchSpec) CodexHome() string { return s.codexHome }
 func (s LaunchSpec) ClaudeConfigDir() string { return s.claudeConfigDir }
 
 // EnvKeys are the variables, besides the identity keys, the launch was
-// allowed to carry: the runtime's pane allowlist for this launch.
+// allowed to carry: what this launch may set.
 func (s LaunchSpec) EnvKeys() []string { return append([]string(nil), s.envKeys...) }
 
-// UnsetEnv lists environment variables the runtime must remove from the
-// pane's shell before starting the harness. This is distinct from setting an
+// UnsetEnv lists environment variables the host must remove before it starts
+// the harness. This is distinct from setting an
 // empty value: Claude treats its default account configuration as the
-// variable being absent, and an inherited Herdr server may still carry an
-// old value. Every launch also removes NestedSessionEnv, so a harness never
-// mistakes itself for a child of whichever agent started the Herdr server.
+// variable being absent, and the environment a host was started from may still
+// carry an old value. Every launch also removes NestedSessionEnv, so a harness
+// never mistakes itself for a child of whichever agent started the host.
 func (s LaunchSpec) UnsetEnv() []string {
 	out := append([]string(nil), s.unsetEnv...)
 	for _, k := range NestedSessionEnv {

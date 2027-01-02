@@ -16,8 +16,10 @@
 // has no Signal type.
 //
 // The package also names the program that opens a URL on each system
-// (URLOpenerFor). That choice is a table, not a call, so it is one build
-// for every system, and a test reads it for any GOOS.
+// (URLOpenerFor), the one that copies a folder (TreeCopierFor) and the one
+// that installs the system's git (DevToolsFor). Such a choice is a table, not
+// a call, so it is one build for every system, and a test reads it for any
+// GOOS.
 //
 // The functions are small and keep no state. They return the system's own
 // error and leave its meaning to the caller.

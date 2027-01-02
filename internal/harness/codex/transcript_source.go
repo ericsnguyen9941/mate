@@ -21,22 +21,20 @@ type codexTranscripts struct {
 
 // The rules a Codex rollout is located by.
 const (
-	// codexRuleHerdrSession: Herdr's `agent_session.value`, which for Codex
-	// is the rollout's session uuid. Measured 2026-09-20 on Herdr 0.8.2: it
-	// is present and correct for every Codex agent and null for every
-	// Claude one, so it is a Codex rule and only a Codex rule.
-	codexRuleHerdrSession = "herdr.agent_session"
+	// codexRuleSession: the rollout whose uuid the agent's host or its meta
+	// names. The word is what mate.db holds since Herdr's `agent_session` was
+	// where the uuid came from.
+	codexRuleSession = "herdr.agent_session"
 	// codexRuleAdopt: AdoptCodexRollout over the rollout directory, by
-	// canonical cwd and launch time. The fallback when Herdr has no session
-	// for the agent - a crew whose pane is gone, or a rebuild after the
-	// session was deleted.
+	// canonical cwd and launch time. The fallback when no session is known for
+	// the agent - a crew an older mate ran in a pane.
 	codexRuleAdopt = "codex.adopt"
 	// codexAdoptPending is the reason no rollout could be adopted yet.
 	codexAdoptPending = "rollout_not_adopted"
 )
 
 // Locate implements TranscriptSource. A Codex rollout id is not in any file
-// mate writes, so it comes from the runtime first, then from the id the
+// mate writes, so it comes from the agent's host first, then from the id the
 // meta records, and last from adopting a rollout by cwd and launch time.
 func (s codexTranscripts) Locate(req harness.TranscriptLocateRequest) (harness.TranscriptLocation, string) {
 	root := req.Root
@@ -49,12 +47,12 @@ func (s codexTranscripts) Locate(req harness.TranscriptLocateRequest) (harness.T
 	if req.RuntimeSession != nil {
 		if ref := req.RuntimeSession(); ref != "" {
 			if path, ok := CodexRolloutPath(root, ref); ok {
-				return harness.TranscriptLocation{Path: path, SessionID: ref, Rule: codexRuleHerdrSession}, ""
+				return harness.TranscriptLocation{Path: path, SessionID: ref, Rule: codexRuleSession}, ""
 			}
 		}
 	}
 	if path, ok := CodexRolloutPath(root, req.SessionID); ok {
-		return harness.TranscriptLocation{Path: path, Rule: codexRuleHerdrSession}, ""
+		return harness.TranscriptLocation{Path: path, Rule: codexRuleSession}, ""
 	}
 	return codexAdopt(root, req)
 }

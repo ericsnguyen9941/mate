@@ -2,8 +2,6 @@ package watch
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -14,12 +12,8 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/box"
 	"github.com/nguyenngocanh94/mate/internal/crewstate"
-	"github.com/nguyenngocanh94/mate/internal/harness"
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/loopstat"
-	"github.com/nguyenngocanh94/mate/internal/observability"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/screen"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
@@ -40,23 +34,19 @@ const (
 	// the snapshot at once - and CON-268, which makes a round read only what
 	// changed, is what may bring it down.
 	WakeGap = 2500 * time.Millisecond
-	// DefaultStaleAfter is how long the pane and the status file must both
-	// be unchanged before `stale` opens.
+	// DefaultStaleAfter is how long the agent and the status file must both
+	// have stood still before `stale` opens.
 	DefaultStaleAfter = 3 * time.Minute
-	// DefaultStaleWorkingAfter is how long a pane that reads as working -
-	// busy, or between turns waiting on a background task - may stay
-	// still before `stale` opens anyway (CON-281). A build or a test can
-	// run this long; a background task that hung runs forever, and a crew
-	// waiting on it never wakes. project.yaml's stale_working_after
-	// overrides it per project.
+	// DefaultStaleWorkingAfter is how long an agent at work - in a turn, or
+	// between turns waiting on a background task - may write no line before
+	// `stale` opens anyway (CON-281). A build or a test can run this long;
+	// a background task that hung runs forever, and a crew waiting on it
+	// never wakes. project.yaml's stale_working_after overrides it per
+	// project.
 	DefaultStaleWorkingAfter = 30 * time.Minute
-	// DefaultHerdrTimeout bounds each Herdr question the observer asks: a
-	// crew's handle, its agent, its pane, and the session. It is the
-	// console's own bound on a Herdr question (cmd/mate livenessBound).
-	DefaultHerdrTimeout = 3 * time.Second
 	// DefaultNoTurnAfter is how long a working crew may go after launch
 	// with no turn in the token ledger before `no_turn` opens (CON-74).
-	// Longer than a sign-in or a trust dialog takes to clear, shorter than
+	// Longer than a sign-in takes to clear, shorter than
 	// a Mate should wait on a reviewer that never started.
 	DefaultNoTurnAfter = 5 * time.Minute
 	// DefaultSweepInterval is how often a round examines every project,
@@ -70,41 +60,6 @@ const (
 	// captain's workspace, 2026-11-12), so once a minute is ~0.2% of a CPU.
 	DefaultSweepInterval = time.Minute
 )
-
-// Runtime is the slice of runtime.Adapter the observer needs. It is narrow
-// on purpose: this package can ask Herdr what it has and read a pane, and it
-// structurally cannot start, stop, type into or prompt anything.
-type Runtime interface {
-	InspectAgent(ctx context.Context, handle runtime.AgentHandle) (runtime.ObservedAgent, error)
-	// ReadAgentStyled, not ReadAgent: the health column reports the
-	// composer state, and telling a harness's own faint suggestion from a
-	// person's unsubmitted line needs the attributes
-	// (internal/screen/fixture/classify.go's faintPlaceholder).
-	ReadAgentStyled(ctx context.Context, handle runtime.AgentHandle, source harness.ReadSource, lines int) (string, error)
-}
-
-var _ Runtime = runtime.Adapter(nil)
-
-// Rounds is a Runtime that keeps Herdr's answers for one round
-// (runtime.RoundCache, CON-264): one `agent list` per session answers every
-// crew's InspectAgent, and the timeline ingest's after it. Poll begins a
-// round on it before it asks anything, so no answer outlives the round that
-// asked. A Runtime that is not one asks Herdr every time, as before.
-type Rounds interface {
-	BeginRound()
-}
-
-var _ Rounds = (*runtime.RoundCache)(nil)
-
-// HandleFunc resolves the Herdr handle recorded for one crew, and the screen
-// profile of the harness it runs. It is a seam rather than a direct call to
-// internal/spawn so the observer imports no code that can start or stop an
-// agent; cmd/mate wires spawn.CrewHandle into it.
-//
-// An error means "mate could not resolve a handle to look at" - the crew has
-// no agent recorded, or the Herdr session is not running. That is not a
-// finding: the observer skips the crew for this round and concludes nothing.
-type HandleFunc func(ctx context.Context, project, crew string) (runtime.AgentHandle, harness.ScreenProfile, error)
 
 // Clock is where the observer reads the time. Tests pass a fake one so every
 // threshold in this package can be crossed without waiting.
@@ -187,28 +142,11 @@ type Notices struct {
 // package imports nothing of it.
 type NoticeFunc func() Notices
 
-// SessionFunc asks whether the workspace's terminal runtime is up, without
-// starting one. It is a seam for the same reason HandleFunc is: the
-// observer imports nothing that can start an agent. nil means the runtime
-// answered; an error describes why it could not be reached, and is what the
-// runtime notice carries.
-//
-// It is called once per poll, independent of whether any crew exists: a
-// workspace with a Mate and no open crews must still hear that Herdr is
-// gone. Asking per crew cannot, because without a crew there is no handle
-// to resolve and so no question to ask.
-type SessionFunc func(ctx context.Context) error
-
-// Deps are the observer's collaborators. Runtime and Handle are required;
-// everything else has a default.
+// Deps are the observer's collaborators. Everything has a default.
 type Deps struct {
-	Runtime Runtime
-	Handle  HandleFunc
-	// Session checks the workspace session itself, once per poll. Nil means
-	// the session is not asked, and the observer stands a runtime notice
-	// only for a crew's Herdr call that ran out HerdrTimeout (a build or
-	// test that predates it).
-	Session SessionFunc
+	// Direct answers for a crew's host (direct.go). Nil means nobody can,
+	// and the crews are left alone.
+	Direct  DirectFunc
 	Clock   Clock
 	Sleeper Sleeper
 	// Timeline records what the files say into `.mate/mate.db`. Nil
@@ -230,22 +168,16 @@ type Deps struct {
 	// StaleAfter is the quiet period that opens `stale`; zero means
 	// DefaultStaleAfter.
 	StaleAfter time.Duration
-	// StaleWorkingAfter is the quiet period past which a pane that reads
-	// as working opens `stale` too; zero means project.yaml's
-	// stale_working_after, else DefaultStaleWorkingAfter.
+	// StaleWorkingAfter is the quiet period past which an agent at work
+	// opens `stale` too; zero means project.yaml's stale_working_after,
+	// else DefaultStaleWorkingAfter.
 	StaleWorkingAfter time.Duration
 	// NoTurnAfter is how long after launch a working crew with no turn in
 	// the ledger opens `no_turn`; zero means DefaultNoTurnAfter.
 	NoTurnAfter time.Duration
-	// HerdrTimeout bounds each Herdr call of a round; zero means
-	// DefaultHerdrTimeout.
-	HerdrTimeout time.Duration
-	// Observer reads each pane snapshot that differs from the last one it
-	// read; the health column is its Observation's composer, kept while the
-	// pane does not change. It is asked in the background, so a slow answer
-	// never holds the poll loop (observe.go). Nil means the fixture
-	// observer (internal/screen/fixture), asked in the round.
-	Observer screen.Observer
+	// HostTimeout bounds what a round waits for the hosts of a project's
+	// crews; zero means DefaultHostTimeout.
+	HostTimeout time.Duration
 	// Pass records each round the loop runs, the timeline's ingest
 	// included, for `mate core stats` (CON-263). Nil records nothing.
 	Pass *loopstat.Loop
@@ -299,10 +231,10 @@ func (d Deps) staleAfter() time.Duration {
 	return DefaultStaleAfter
 }
 
-// staleWorkingAfter is the ceiling on a still pane that reads as working
-// in project: Deps.StaleWorkingAfter, else project.yaml's
+// staleWorkingAfter is the ceiling on an agent of project that is at work
+// and writes nothing: Deps.StaleWorkingAfter, else project.yaml's
 // stale_working_after, else DefaultStaleWorkingAfter. A project.yaml that
-// does not read keeps the default: it is read only for a pane already
+// does not read keeps the default: it is read only for an agent already
 // still past StaleAfter, and an unreadable file must not lift the ceiling.
 func (w *Watcher) staleWorkingAfter(project string) time.Duration {
 	if w.deps.StaleWorkingAfter > 0 {
@@ -329,11 +261,11 @@ func (d Deps) sweepInterval() time.Duration {
 	return DefaultSweepInterval
 }
 
-func (d Deps) herdrTimeout() time.Duration {
-	if d.HerdrTimeout > 0 {
-		return d.HerdrTimeout
+func (d Deps) hostTimeout() time.Duration {
+	if d.HostTimeout > 0 {
+		return d.HostTimeout
 	}
-	return DefaultHerdrTimeout
+	return DefaultHostTimeout
 }
 
 // Watcher observes the open crews of a workspace.
@@ -353,9 +285,6 @@ type Watcher struct {
 	// crews is the per-crew memory of the previous rounds. Only the polling
 	// goroutine touches it.
 	crews map[CrewRef]*observation
-	// unanswered are the crews of this round whose Herdr call ran out its
-	// bound. Only the polling goroutine touches it.
-	unanswered []CrewRef
 	// looks is, by project, what the last round that examined it found
 	// (CON-267), and swept when the last sweep began. Only the polling
 	// goroutine touches them.
@@ -369,17 +298,8 @@ type Watcher struct {
 
 	mu     sync.Mutex
 	health map[CrewRef]Health
-	// runtimeNotice is the standing word about a Herdr the observer could
-	// not reach, and runtimeNoticeAt when it was recorded. Empty means the
-	// last round that asked got an answer. It is a copy of the round's own
-	// read failure, not a conclusion about any crew (mvp.md decision 8).
-	runtimeNotice   string
-	runtimeNoticeAt time.Time
-	cancel          context.CancelFunc
-	done            chan struct{}
-
-	// observing counts the observer calls in flight (observe.go).
-	observing sync.WaitGroup
+	cancel context.CancelFunc
+	done   chan struct{}
 
 	// wake cuts the pause between two rounds short (Wake); it holds one
 	// wake at most.
@@ -388,40 +308,24 @@ type Watcher struct {
 
 // observation is what the previous polls established about one crew.
 type observation struct {
-	// screen is the hash of the last pane snapshot, empty before the first
-	// readable one.
-	screen string
 	// statusAt is the resume offset of the crew's status file.
 	statusAt int64
 	// verb is the last status verb the crew wrote, empty if it has written
 	// nothing.
 	verb string
-	// changedAt is the last time the pane or the status file moved. It is
+	// changedAt is the last time the agent or the status file moved. It is
 	// set on the first observation too: the observer counts quiet from when
 	// it started looking, never from a past it did not see.
 	changedAt time.Time
-	// composer is the last composer classification, and composerSince
-	// when it last changed. A busy pane redraws its spinner every poll, so
-	// its quiet clock is always near zero; "busy for how long" is this
-	// clock instead.
-	composer      send.ComposerState
+	// composer is what the agent did when it was last asked, and
+	// composerSince when that last changed.
+	composer      deliver.Activity
 	composerSince time.Time
-	// observed is the hash of the snapshot composer was read from, empty
-	// before the observer has read one.
-	observed string
-	// reading is the observer's reading of the snapshot observed names.
-	reading reading
-	// asking is the observer call in flight for this crew, nil when none
-	// (observe.go).
-	asking *asking
-	// stateOf is the hash of the snapshot state was named for, empty before
-	// the stale rule has asked (observe.go's stillWorking).
-	stateOf string
-	state   screen.PaneState
-	// staleWorking is set while the open `stale` was opened past the
-	// working ceiling (CON-281), on a pane that read as working: a busy
-	// composer does not resolve it, only the pane or the status moving.
-	staleWorking bool
+	// silentFor is how long the crew's host has run and given no round an
+	// answer, and silentAt the last round if that was one of them
+	// (direct.go's silentDirect).
+	silentFor time.Duration
+	silentAt  time.Time
 }
 
 // New builds an observer over a workspace. It does not poll until Start or
@@ -473,9 +377,8 @@ func (w *Watcher) Start(ctx context.Context) {
 	go w.run(runCtx, done)
 }
 
-// Stop ends the polling goroutine and waits for the round in flight and
-// for the observer calls it started, which the cancelled context ends. It
-// is safe to call on a Watcher that was never started.
+// Stop ends the polling goroutine and waits for the round in flight. It is
+// safe to call on a Watcher that was never started.
 func (w *Watcher) Stop() {
 	w.mu.Lock()
 	cancel, done := w.cancel, w.done
@@ -486,7 +389,6 @@ func (w *Watcher) Stop() {
 	}
 	cancel()
 	<-done
-	w.AwaitObserver()
 }
 
 // run closes done, the channel Start made, not w.done: Stop clears that
@@ -494,7 +396,7 @@ func (w *Watcher) Stop() {
 func (w *Watcher) run(ctx context.Context, done chan struct{}) {
 	defer close(done)
 	for {
-		// A failed round is not fatal: Herdr may be restarting, a project
+		// A failed round is not fatal: a host may be slow, a project
 		// directory may be half-written. The next round asks again, and
 		// what the observer could not read it does not conclude from.
 		started := time.Now()
@@ -553,9 +455,6 @@ func (w *Watcher) Poll(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if rounds, ok := w.deps.Runtime.(Rounds); ok {
-		rounds.BeginRound()
-	}
 	// Re-read workspace.yaml every round: a project registered by another
 	// process (or by the console beside this one) must come under watch
 	// without a restart. Under the engine the handle is the engine's, which
@@ -570,7 +469,6 @@ func (w *Watcher) Poll(ctx context.Context) error {
 	results := make(map[CrewRef]Health)
 	seen := make(map[CrewRef]bool)
 	listed := make(map[string]bool)
-	w.unanswered = nil
 	var errs []error
 
 	round := w.beginRound(now)
@@ -599,7 +497,6 @@ func (w *Watcher) Poll(ctx context.Context) error {
 			delete(w.closed, project)
 		}
 	}
-	w.noteRuntime(ctx, now)
 	w.commit(results, seen, listed)
 	// The timeline is recorded last, after the health snapshot has been
 	// swapped in: the ingest reads this round's readings (Watcher.Readings),
@@ -632,7 +529,7 @@ func (w *Watcher) Poll(ctx context.Context) error {
 // look is what the last round that examined a project found (CON-267).
 type look struct {
 	// busy is a project that can change without a notice: it has an open
-	// crew - whose pane, `echo >> $MATE_STATUS` and transcript tell nobody
+	// crew - whose agent, `echo >> $MATE_STATUS` and transcript tell nobody
 	// - or a live Mate, whose transcript grows unheard; or the round could
 	// not tell, its listing having failed. Every round examines it, as
 	// every round examined every project before CON-267.
@@ -684,12 +581,13 @@ func (w *Watcher) pollProject(ctx context.Context, project string, sweep bool, n
 	if err != nil {
 		return true, fmt.Errorf("watch: read incidents of %s: %w", project, err)
 	}
-	crews, err := w.openCrews(project, sweep)
+	crews, direct, err := w.openCrews(project, sweep)
 	if err != nil {
 		return true, fmt.Errorf("watch: list crews of %s: %w", project, err)
 	}
 	listed[project] = true
 	busy := len(crews) > 0 || w.mateLive(project)
+	hosts := w.askHosts(ctx, project, direct)
 
 	var errs []error
 	for _, crew := range crews {
@@ -698,7 +596,7 @@ func (w *Watcher) pollProject(ctx context.Context, project string, sweep bool, n
 		}
 		ref := CrewRef{Project: project, Crew: crew}
 		seen[ref] = true
-		if err := w.pollCrew(ctx, ref, now, open, results); err != nil {
+		if err := w.pollCrew(ref, hosts[crew], now, open, results); err != nil {
 			errs = append(errs, fmt.Errorf("watch: observe crew %s of %s: %w", crew, project, err))
 		}
 	}
@@ -722,26 +620,6 @@ func (w *Watcher) mateLive(project string) bool {
 		return true
 	}
 	return store.MateRecorded(meta)
-}
-
-// stopped reports whether an agent Herdr no longer has went away because
-// the crew was stopped: a `crew stop` holds the crew's stop lock from before
-// it stops the agent until its meta closes the task, and a stop that
-// finished after this round listed the crew has already closed the meta.
-// Either way the agent left on purpose, and that is not `runtime_lost`.
-//
-// The lock is asked first: a stop releases it only after writing the meta,
-// so a free lock and an open meta read in that order cannot straddle one.
-func (w *Watcher) stopped(ref CrewRef) (bool, error) {
-	stopping, err := w.ws.CrewStopping(ref.Project, ref.Crew)
-	if err != nil || stopping {
-		return stopping, err
-	}
-	meta, err := w.ws.ReadCrewMeta(ref.Project, ref.Crew)
-	if err != nil {
-		return false, err
-	}
-	return crewstate.Declare(crewstate.Declaration{Meta: meta}).Closed(), nil
 }
 
 // resolveClosed resolves the incidents still open on crews of the project
@@ -779,8 +657,12 @@ func (w *Watcher) resolveClosed(project string, watched []string, now time.Time,
 	return errors.Join(errs...)
 }
 
-// pollCrew is the whole contract of mvp.md section 4b for one crew.
-func (w *Watcher) pollCrew(ctx context.Context, ref CrewRef, now time.Time,
+// pollCrew is the whole contract of mvp.md section 4b for one crew. host is
+// what its host answered, and nil for one that has none: a crew an older mate
+// left in a Herdr pane (store.CrewInPane), or one whose spawn got no further
+// than its meta. Of that one the files are read and nothing is concluded from
+// its silence, which nobody can tell from work.
+func (w *Watcher) pollCrew(ref CrewRef, host *hostAnswer, now time.Time,
 	open map[incidentKey]bool, results map[CrewRef]Health) error {
 
 	obs := w.observation(ref)
@@ -788,8 +670,8 @@ func (w *Watcher) pollCrew(ctx context.Context, ref CrewRef, now time.Time,
 	first := obs.changedAt.IsZero()
 	statusMoved, err := w.readStatus(ref, obs)
 	if err != nil {
-		// The crew's own file is unreadable. Nothing about the pane or the
-		// agent has been established either, so nothing is concluded.
+		// The crew's own file is unreadable. Nothing about the agent has
+		// been established either, so nothing is concluded.
 		return err
 	}
 	if first {
@@ -803,268 +685,13 @@ func (w *Watcher) pollCrew(ctx context.Context, ref CrewRef, now time.Time,
 	} else if statusMoved {
 		obs.changedAt = now
 	}
-
-	// Every Herdr call is bounded on its own (Deps.HerdrTimeout): the
-	// crews are polled one after another, so one call that never returns
-	// would otherwise hold every crew after it, the runtime notice and the
-	// timeline.
-	hctx, cancel := context.WithTimeout(ctx, w.deps.herdrTimeout())
-	handle, screens, err := w.deps.Handle(hctx, ref.Project, ref.Crew)
-	cancel()
-	if err != nil {
-		if w.timedOut(ctx, ref, err) {
-			return err
-		}
-		// No handle to look at: the crew records no agent yet, or the Herdr
-		// session is not running. Neither says the crew is in trouble.
-		return nil
+	if host != nil {
+		return w.pollDirect(ref, obs, host, statusMoved, now, open, results)
 	}
-
-	hctx, cancel = context.WithTimeout(ctx, w.deps.herdrTimeout())
-	_, err = w.deps.Runtime.InspectAgent(hctx, handle)
-	cancel()
-	if err != nil {
-		if !runtime.IsAgentNotFound(err) {
-			// Herdr could not answer. "Mate could not look" is not "the
-			// agent is gone" (mvp.md decision 8).
-			w.timedOut(ctx, ref, err)
-			return err
-		}
-		if stopped, err := w.stopped(ref); err != nil || stopped {
-			return err
-		}
-		if err := w.openIncident(ref, box.IncidentRuntimeLost, now, open,
-			fmt.Sprintf("herdr no longer lists agent %s", handle.Name)); err != nil {
-			return err
-		}
-		results[ref] = Health{
-			AgentPresent: false,
-			Composer:     send.StateUnknown,
-			QuietFor:     now.Sub(obs.changedAt),
-			ObservedAt:   now,
-		}
-		return nil
-	}
-	if err := w.resolveIncident(ref, box.IncidentRuntimeLost, now, open,
-		fmt.Sprintf("herdr lists agent %s again", handle.Name)); err != nil {
-		return err
-	}
-
-	// Every open crew's pane is read every round, on purpose. Nothing Herdr
-	// lists says the screen is unchanged: on Herdr 0.9.5 the `revision` of
-	// an agent and of a pane was measured not to move with output
-	// (2026-11-11, CON-264 review: 0 before and after an echo and a
-	// three-line loop that `pane read` showed; crews running for hours list
-	// revision 2), and agent_status / state_change_seq do not move while a
-	// working harness redraws or an idle one gets a draft. Gating the read
-	// on any of them would hold a stale snapshot and starve the stale rule
-	// and the classification. Change detection belongs to Herdr's event
-	// subscription (CON-265), not to the list.
-	hctx, cancel = context.WithTimeout(ctx, w.deps.herdrTimeout())
-	screen, err := w.deps.Runtime.ReadAgentStyled(hctx, handle, screens.ReadSource(), send.DefaultLines)
-	cancel()
-	if err != nil {
-		// The agent is there and the pane is not readable: an unread screen
-		// is not a quiet one, so the round ends without a verdict.
-		w.timedOut(ctx, ref, err)
-		return err
-	}
-	hash := screenHash(screen)
-	paneMoved := obs.screen != "" && obs.screen != hash
-	held := obs.screen == hash
-	obs.screen = hash
-	if paneMoved {
-		obs.changedAt = now
-	}
-
-	// The observer is asked only about a snapshot it has not read and the
-	// pane has held for a poll: a pane that has not changed keeps its last
-	// reading, so a still pane costs one observer call, and a pane that
-	// changes every poll costs none (docs/plans/jev-observer-2026-10-08.md
-	// section 4.3).
-	// A screen the observer could not read is not a reading: the round ends
-	// without a verdict, as for a pane that could not be read, and the next
-	// round asks again.
-	read, err := w.composer(ctx, obs, screens, screen, hash, held)
-	if err != nil {
-		return err
-	}
-	composer := read.composer
-	if obs.composerSince.IsZero() || composer != obs.composer {
-		obs.composer = composer
-		obs.composerSince = now
-	}
-	quiet := now.Sub(obs.changedAt)
-
-	// The stale incident is decided on the fixture's own composer reading
-	// (Deterministic): Jev's composer veto neither keeps it from opening nor
-	// resolves it. Before it opens, the pane's state is asked once per still
-	// snapshot (stillWorking), stub first and Jev only when the stub cannot
-	// name it: a pane between turns that waits on work it left running is
-	// not stale (2026-10-13). The column shows the observer's composer.
-	//
-	// Working is not forever (CON-281): a pane that reads as working but
-	// has not changed past the project's ceiling (staleWorkingAfter) opens
-	// `stale` all the same - a background task that hung leaves its crew
-	// waiting between turns with nothing to wake it.
-	deterministic := read.deterministic
-	switch {
-	case open[incidentKey{ref, box.IncidentStale}]:
-		if reason, ok := staleCleared(paneMoved, statusMoved, deterministic, obs.staleWorking); ok {
-			if err := w.resolveIncident(ref, box.IncidentStale, now, open, reason); err != nil {
-				return err
-			}
-			obs.staleWorking = false
-		}
-	case quiet >= w.deps.staleAfter() && !waiting(obs.verb):
-		working := deterministic == send.StateBusy
-		if !working {
-			var err error
-			if working, err = w.stillWorking(ctx, obs, screens, screen, hash); err != nil {
-				return err
-			}
-		}
-		var text string
-		switch {
-		case !working:
-			text = fmt.Sprintf("no status line and no pane change for %s; composer %s",
-				quiet.Round(time.Second), send.ComposerLabel(deterministic))
-		case quiet >= w.staleWorkingAfter(ref.Project):
-			text = fmt.Sprintf("the pane reads as %s but neither it nor the status file changed for %s; a background task or tool may be hung",
-				workingWord(deterministic, obs.state), quiet.Round(time.Second))
-		default:
-			// Working, and still under the ceiling.
-		}
-		if text == "" {
-			break
-		}
-		if obs.verb != "" {
-			text += fmt.Sprintf("; last status verb %s", obs.verb)
-		}
-		if err := w.openIncident(ref, box.IncidentStale, now, open, text); err != nil {
-			return err
-		}
-		obs.staleWorking = working
-	}
-
-	results[ref] = Health{
-		AgentPresent: true,
-		Composer:     composer,
-		Source:       read.source,
-		QuietFor:     quiet,
-		ComposerFor:  now.Sub(obs.composerSince),
-		ObservedAt:   now,
+	if statusMoved {
+		return w.resolveIncident(ref, box.IncidentStale, now, open, "the crew wrote a status line")
 	}
 	return nil
-}
-
-// timedOut reports whether err is a Herdr call that ran out its own bound
-// rather than the round being cancelled, and records the crew as unanswered
-// this round when it is.
-func (w *Watcher) timedOut(round context.Context, ref CrewRef, err error) bool {
-	if !errors.Is(err, context.DeadlineExceeded) || round.Err() != nil {
-		return false
-	}
-	w.unanswered = append(w.unanswered, ref)
-	return true
-}
-
-// RuntimeNotice is the observer's standing word about a Herdr it could not
-// reach, and when it last failed to. Empty means the last round that asked
-// got an answer. It is safe to call from any goroutine.
-func (w *Watcher) RuntimeNotice() (string, time.Time) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.runtimeNotice, w.runtimeNoticeAt
-}
-
-// noteRuntime asks the workspace session once per poll and records the
-// answer, or clears the notice when the runtime answered. The check is the
-// workspace's own rather than a crew's: with no open crew there is no handle
-// to resolve, and without one the notice would clear while Herdr is gone
-// (the bug this replaces), never appear at all, or depend on which crews
-// happen to be open. "Herdr could not answer" is never an incident
-// (TestWatchConcludesNothingWhenHerdrCannotAnswer); this is the separate
-// signal a reader needs, because while it stands every file-read row on
-// screen is as fresh as its last read and no row can be re-read.
-//
-// A session that answered with crews whose own Herdr call ran out its bound
-// this round still stands a notice, naming them: those crews keep the
-// Health of their last answered round (commit), which on its own reads as
-// current as any other row.
-func (w *Watcher) noteRuntime(ctx context.Context, now time.Time) {
-	if ctx.Err() != nil {
-		return
-	}
-	var err error
-	if w.deps.Session != nil {
-		sctx, cancel := context.WithTimeout(ctx, w.deps.herdrTimeout())
-		err = w.deps.Session(sctx)
-		cancel()
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	var notice string
-	switch {
-	case err != nil && errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil:
-		notice = fmt.Sprintf("herdr did not answer within %s; health shown is from the last round it did",
-			w.deps.herdrTimeout())
-	case err != nil:
-		notice = noticeLine(err.Error())
-		var coded *observability.Error
-		if errors.As(err, &coded) && strings.TrimSpace(coded.Message) != "" {
-			notice = noticeLine(coded.Message)
-		}
-	case len(w.unanswered) > 0:
-		notice = unansweredNotice(w.unanswered, w.deps.herdrTimeout())
-	default:
-		w.runtimeNotice, w.runtimeNoticeAt = "", time.Time{}
-		return
-	}
-	w.runtimeNotice, w.runtimeNoticeAt = notice, now
-}
-
-// unansweredNotice names the crews whose Herdr call ran out its bound.
-func unansweredNotice(refs []CrewRef, bound time.Duration) string {
-	names := make([]string, 0, len(refs))
-	for _, ref := range refs {
-		names = append(names, fmt.Sprintf("%s of %s", ref.Crew, ref.Project))
-	}
-	if len(names) == 1 {
-		return fmt.Sprintf("herdr did not answer within %s for crew %s; its health is from its last answered round",
-			bound, names[0])
-	}
-	return fmt.Sprintf("herdr did not answer within %s for crews %s; their health is from their last answered round",
-		bound, strings.Join(names, ", "))
-}
-
-// noticeLine collapses whitespace so a multi-line error reads as one notice.
-func noticeLine(s string) string {
-	return strings.Join(strings.Fields(s), " ")
-}
-
-// staleCleared is the resolve side of the stale rule: the pane moved, the
-// crew spoke, or the harness is working again.
-func staleCleared(paneMoved, statusMoved bool, composer send.ComposerState, working bool) (string, bool) {
-	switch {
-	case statusMoved:
-		return "the crew wrote a status line", true
-	case paneMoved:
-		return "the pane changed", true
-	case composer == send.StateBusy && !working:
-		return "the composer is busy again", true
-	default:
-		return "", false
-	}
-}
-
-// workingWord names what a still pane read as when `stale` opened past the
-// working ceiling: the composer's own busy, else the observer's state.
-func workingWord(composer send.ComposerState, state screen.PaneState) string {
-	if composer == send.StateBusy || state == screen.PaneBusy {
-		return "busy"
-	}
-	return "waiting on a background task"
 }
 
 // waiting reports whether a status verb means the crew is waiting on a human
@@ -1171,7 +798,7 @@ type incidentKey struct {
 func (w *Watcher) openIncidents(project string, sweep bool) (map[incidentKey]bool, error) {
 	log := w.logs[project]
 	if log == nil || sweep {
-		log = &incidentLog{open: make(map[incidentKey]bool)}
+		log = &incidentLog{open: make(map[incidentKey]bool), text: make(map[incidentKey]string)}
 	}
 	entries, next, err := w.ws.ReadIncidents(project, log.at)
 	if err != nil {
@@ -1179,7 +806,7 @@ func (w *Watcher) openIncidents(project string, sweep bool) (map[incidentKey]boo
 	}
 	for _, e := range entries {
 		key := incidentKey{CrewRef{Project: project, Crew: e.Crew}, box.IncidentKind(e.Kind)}
-		log.open[key] = e.Open()
+		log.open[key], log.text[key] = e.Open(), e.Text
 	}
 	log.at = next
 	w.logs[project] = log
@@ -1189,10 +816,12 @@ func (w *Watcher) openIncidents(project string, sweep bool) (map[incidentKey]boo
 // incidentLog is what the rounds have read of a project's incidents.log:
 // up to where, and which incidents it says are open. Its map is the one a
 // round hands its rules, so what they append is in it at once, and is read
-// back, to the same effect, by the next round.
+// back, to the same effect, by the next round. text is each one's last line,
+// as of the round's start.
 type incidentLog struct {
 	at   int64
 	open map[incidentKey]bool
+	text map[incidentKey]string
 }
 
 func (w *Watcher) openIncident(ref CrewRef, kind box.IncidentKind, now time.Time,
@@ -1250,20 +879,22 @@ func (w *Watcher) appendIncident(ref CrewRef, kind box.IncidentKind, state strin
 // reopens a crew - `mate crew relaunch`, a person's edit - rewrites the
 // file whole. A sweep reads every meta. On the captain's workspace a busy
 // project holds hundreds of closed crews and a handful of open ones.
-func (w *Watcher) openCrews(project string, sweep bool) ([]string, error) {
+//
+// direct has the metas of those among them that have a host.
+func (w *Watcher) openCrews(project string, sweep bool) (out []string, direct map[string]map[string]string, err error) {
 	entries, err := os.ReadDir(w.ws.CrewsDir(project))
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, nil
+			return nil, nil, nil
 		}
-		return nil, err
+		return nil, nil, err
 	}
+	direct = make(map[string]map[string]string)
 	closed := w.closed[project]
 	if closed == nil || sweep {
 		closed = make(map[string]metaStat)
 	}
 	next := make(map[string]metaStat, len(closed))
-	var out []string
 	for _, e := range entries {
 		if e.IsDir() {
 			continue
@@ -1290,10 +921,13 @@ func (w *Watcher) openCrews(project string, sweep bool) ([]string, error) {
 			continue
 		}
 		out = append(out, id)
+		if store.CrewDirect(meta) {
+			direct[id] = meta
+		}
 	}
 	w.closed[project] = next
 	sort.Strings(out)
-	return out, nil
+	return out, direct, nil
 }
 
 // metaStat is a crew meta's size and modification time.
@@ -1305,12 +939,4 @@ func statOf(e os.DirEntry) (metaStat, bool) {
 		return metaStat{}, false
 	}
 	return metaStat{fi.Size(), fi.ModTime().UnixNano()}, true
-}
-
-// screenHash is the pane snapshot reduced to something comparable between
-// rounds. The screen itself is not kept: the observer answers "did this
-// change", never "what did it say".
-func screenHash(screen string) string {
-	sum := sha256.Sum256([]byte(screen))
-	return hex.EncodeToString(sum[:])
 }

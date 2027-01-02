@@ -3,6 +3,7 @@ package refresh
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,8 +13,9 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 	"github.com/nguyenngocanh94/mate/internal/harness/codex"
+	"github.com/nguyenngocanh94/mate/internal/matehost"
+	"github.com/nguyenngocanh94/mate/internal/matehost/matehosttest"
 	"github.com/nguyenngocanh94/mate/internal/outbox"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
@@ -21,17 +23,20 @@ import (
 func TestContextRefreshRequiresReceiptAndStartsFresh(t *testing.T) {
 	// spoke-before and no-sent-log succeed: the captain-spoke check reads
 	// sent.log only from where it ended when the stow was asked for, which
-	// is zero when the file does not exist yet.
-	succeeds := map[string]bool{"success": true, "spoke-before": true, "no-sent-log": true}
-	for _, scenario := range []string{"success", "spoke-before", "no-sent-log", "no-receipt", "captain-returned", "changed-after-checkpoint", "no-stop"} {
+	// is zero when the file does not exist yet. restart is a host too old to
+	// change session in place: the Mate is stopped and started instead.
+	succeeds := map[string]bool{"success": true, "restart": true, "spoke-before": true, "no-sent-log": true}
+	for _, scenario := range []string{"success", "restart", "spoke-before", "no-sent-log", "no-receipt", "captain-returned", "changed-after-checkpoint", "no-stop"} {
 		t.Run(scenario, func(t *testing.T) {
 			w, deps := fixture(t, "shop")
 			writeProjectDoc(t, w)
-			before, rt, _ := startMate(t, w, deps)
+			before, hosts := startMate(t, w, &deps)
 			deps.NewSessionID = func() string { return "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" }
 			cp := &receipt{ws: w}
 			deps.Sleep = onStow(w, "shop", receiptTurn(w, cp, scenario))
 			switch scenario {
+			case "restart":
+				hosts.Host().NoReload()
 			case "spoke-before":
 				if err := w.AppendSent("shop", store.SentEntry{Source: store.SourceUser, Target: store.TargetMate, Text: "an earlier request"}); err != nil {
 					t.Fatal(err)
@@ -46,56 +51,14 @@ func TestContextRefreshRequiresReceiptAndStartsFresh(t *testing.T) {
 				if err != nil || !changed {
 					t.Fatalf("refresh: %v %v", changed, err)
 				}
-				assertFresh(t, w, rt, before)
+				assertFresh(t, w, hosts, before, scenario == "restart")
 			} else {
 				if err == nil || changed {
 					t.Fatalf("unsafe refresh accepted: %v %v", changed, err)
 				}
-				assertKept(t, w, rt, before)
+				assertKept(t, w, hosts, before)
 			}
 		})
-	}
-}
-
-// A refresh that restarts the Mate keeps the mode it runs in: project.yaml's
-// `mate.mode` naming another one takes effect at the captain's next start,
-// not in the middle of a session (CON-220).
-func TestContextRefreshKeepsTheModeTheMateRunsIn(t *testing.T) {
-	w, deps := fixture(t, "shop")
-	writeProjectDoc(t, w)
-	before, rt, _ := startMate(t, w, deps)
-	cfg, err := w.LoadProject("shop")
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.Mate.Mode = spawn.ModeHeadless
-	if err := w.SaveProject("shop", cfg); err != nil {
-		t.Fatal(err)
-	}
-	deps.NewSessionID = func() string { return "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" }
-	cp := &receipt{ws: w}
-	stow := onStow(w, "shop", receiptTurn(w, cp, "success"))
-	// Ends its wait with the context, so a restart that tried headless
-	// fails within the readiness timeout instead of waiting for a host
-	// nobody plays.
-	deps.Sleep = func(ctx context.Context, d time.Duration) error {
-		if err := stow(ctx, d); err != nil {
-			return err
-		}
-		return ctx.Err()
-	}
-
-	changed, err := refresher(w, deps, cp).Run(context.Background(), "shop", false)
-	if err != nil || !changed {
-		t.Fatalf("refresh: %v %v", changed, err)
-	}
-	assertFresh(t, w, rt, before)
-	meta, err := w.ReadMateMeta("shop")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if meta[spawn.MetaMode] != spawn.ModePane || len(rt.PaneRuns) != 0 {
-		t.Fatalf("mode = %q, pane runs %q; want the refreshed Mate still in its pane", meta[spawn.MetaMode], rt.PaneRuns)
 	}
 }
 
@@ -158,7 +121,7 @@ func TestAutomaticRefreshUsesOnlyCurrentSessionAndHonorsThreshold(t *testing.T) 
 	for _, scenario := range []string{"old-session", "below-limit", "disabled", "held", "queued", "busy", "codex-meta", "no-turn-end", "eligible"} {
 		t.Run(scenario, func(t *testing.T) {
 			w, deps := fixture(t, "shop")
-			started, rt, h := startMate(t, w, deps)
+			started, hosts := startMate(t, w, &deps)
 			tokens, session := int64(160000), started.SessionID
 			if scenario == "below-limit" {
 				tokens = 149999
@@ -167,14 +130,15 @@ func TestAutomaticRefreshUsesOnlyCurrentSessionAndHonorsThreshold(t *testing.T) 
 				session = "prior-session"
 			}
 			dueForRefresh(t, w, deps, tokens, session)
-			deps = spoilAutomatic(t, w, deps, rt, h, scenario)
+			deps = spoilAutomatic(t, w, deps, hosts, scenario)
 			_, err := refresher(w, deps, &receipt{ws: w}).Run(context.Background(), "shop", true)
+			lines := hosts.Host().Lines()
 			if scenario == "eligible" {
-				if err == nil || len(rt.SentText) != 1 {
-					t.Fatalf("eligible refresh did not attempt strict stow: %v %v", err, rt.SentText)
+				if err == nil || len(lines) != 1 {
+					t.Fatalf("eligible refresh did not attempt strict stow: %v %v", err, lines)
 				}
-			} else if err != nil || len(rt.SentText) != 0 {
-				t.Fatalf("ineligible refresh spoke: %v %v", err, rt.SentText)
+			} else if err != nil || len(lines) != 0 {
+				t.Fatalf("ineligible refresh spoke: %v %v", err, lines)
 			}
 		})
 	}
@@ -183,7 +147,7 @@ func TestAutomaticRefreshUsesOnlyCurrentSessionAndHonorsThreshold(t *testing.T) 
 // spoilAutomatic is what keeps an automatic refresh from being due in each
 // scenario of TestAutomaticRefreshUsesOnlyCurrentSessionAndHonorsThreshold
 // that dueForRefresh's tokens and session alone do not.
-func spoilAutomatic(t *testing.T, w *store.Workspace, deps spawn.Deps, rt *runtime.Fake, h runtime.AgentHandle, scenario string) spawn.Deps {
+func spoilAutomatic(t *testing.T, w *store.Workspace, deps spawn.Deps, hosts *matehosttest.Processes, scenario string) spawn.Deps {
 	t.Helper()
 	switch scenario {
 	case "disabled":
@@ -197,20 +161,18 @@ func spoilAutomatic(t *testing.T, w *store.Workspace, deps spawn.Deps, rt *runti
 			t.Fatal(err)
 		}
 	case "busy":
-		rt.SetReadOutput(h, claudeBusyScreen)
+		hosts.Host().Set(matehost.State{Busy: true})
 	case "codex-meta":
 		// Quietness is judged by answers the Stop hook logs; a harness
 		// whose turn-end evidence is not that log is never refreshed
 		// automatically, whether it is Codex or a Claude declaring none
-		// (no-turn-end). The Codex Mate shows an empty Codex composer, so
-		// the turn-end gate is the only thing that keeps it from being
-		// refreshed.
+		// (no-turn-end). The Mate is idle, so the turn-end gate is the only
+		// thing that keeps it from being refreshed.
 		meta, _ := w.ReadMateMeta("shop")
 		meta[spawn.MetaHarness] = string(codex.KindCodex)
 		if err := w.WriteMateMeta("shop", meta); err != nil {
 			t.Fatal(err)
 		}
-		rt.SetReadOutput(h, codexEmptyScreen)
 	case "no-turn-end":
 		reg, err := harness.NewRegistry(nil, claudeWithoutTurnEnd{})
 		if err != nil {
@@ -233,7 +195,7 @@ func spoilAutomatic(t *testing.T, w *store.Workspace, deps spawn.Deps, rt *runti
 func TestContextRefreshCannotConfirmAStowWithoutTurnEndEvidence(t *testing.T) {
 	w, deps := fixture(t, "shop")
 	writeProjectDoc(t, w)
-	before, rt, _ := startMate(t, w, deps)
+	before, hosts := startMate(t, w, &deps)
 	reg, err := harness.NewRegistry(nil, claudeWithoutTurnEnd{})
 	if err != nil {
 		t.Fatal(err)
@@ -251,18 +213,18 @@ func TestContextRefreshCannotConfirmAStowWithoutTurnEndEvidence(t *testing.T) {
 	if changed || err == nil || !strings.HasPrefix(err.Error(), "refresh postponed: not stowed: the Mate had not finished its stow turn after ") {
 		t.Fatalf("refresh = %v, %v; want postponed with the stow turn's end never seen", changed, err)
 	}
-	if len(rt.SentText) != 1 {
-		t.Fatalf("stow sent %q, want the one stow line", rt.SentText)
+	if lines := hosts.Host().Lines(); len(lines) != 1 {
+		t.Fatalf("stow sent %q, want the one stow line", lines)
 	}
-	assertKept(t, w, rt, before)
+	assertKept(t, w, hosts, before)
 }
 
 // A manual refresh over a Mate composer holding a draft is postponed in the
 // words it has always used: "pending", not the draft state's own value.
 func TestContextRefreshPostponesOverAPendingComposer(t *testing.T) {
 	w, deps := fixture(t, "shop")
-	_, rt, handle := startMate(t, w, deps)
-	rt.SetReadOutput(handle, claudePendingScreen)
+	_, hosts := startMate(t, w, &deps)
+	hosts.Host().Set(matehost.State{Draft: "half typed"})
 
 	changed, err := refresher(w, deps, &receipt{ws: w}).Run(context.Background(), "shop", false)
 	if changed || err == nil || err.Error() != "refresh postponed: Mate composer is pending" {
@@ -271,22 +233,22 @@ func TestContextRefreshPostponesOverAPendingComposer(t *testing.T) {
 }
 
 // A captain's refresh over a Mate mid-turn is put off before anything is
-// typed, saying why: busy is a deferral, not a failed stow. The console's
+// delivered, saying why: busy is a deferral, not a failed stow. The console's
 // automatic refresh is put off without a word (the busy scenario of
 // TestAutomaticRefreshUsesOnlyCurrentSessionAndHonorsThreshold).
 func TestContextRefreshPostponesOverABusyMate(t *testing.T) {
 	w, deps := fixture(t, "shop")
-	before, rt, handle := startMate(t, w, deps)
-	rt.SetReadOutput(handle, claudeBusyScreen)
+	before, hosts := startMate(t, w, &deps)
+	hosts.Host().Set(matehost.State{Busy: true})
 
 	changed, err := refresher(w, deps, &receipt{ws: w}).Run(context.Background(), "shop", false)
 	if changed || err == nil || err.Error() != "refresh postponed: Mate composer is busy" {
 		t.Fatalf("refresh = %v, %v; want postponed over a busy composer", changed, err)
 	}
-	if len(rt.SentText) != 0 {
-		t.Fatalf("typed into a busy Mate: %q", rt.SentText)
+	if lines := hosts.Host().Lines(); len(lines) != 0 {
+		t.Fatalf("delivered to a busy Mate: %q", lines)
 	}
-	assertKept(t, w, rt, before)
+	assertKept(t, w, hosts, before)
 }
 
 // claudeWithoutMCP is Claude declaring that it cannot be given MCP servers.
@@ -317,7 +279,7 @@ func TestContextRefreshKeepsTheMateWhenItsPluginsCannotStart(t *testing.T) {
 		t.Run(tc.scenario, func(t *testing.T) {
 			w, deps := fixture(t, "shop")
 			writeProjectDoc(t, w)
-			before, rt, _ := startMate(t, w, deps)
+			before, hosts := startMate(t, w, &deps)
 			deps = unstartablePlugins(t, w, deps, tc.scenario)
 			cp := &receipt{ws: w}
 			deps.Sleep = onStow(w, "shop", func() error {
@@ -335,15 +297,10 @@ func TestContextRefreshKeepsTheMateWhenItsPluginsCannotStart(t *testing.T) {
 			if changed || err == nil || !strings.HasPrefix(err.Error(), "refresh postponed: a fresh Mate could not start: ") || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("refresh = %v, %v; want postponed naming %q", changed, err, tc.want)
 			}
-			if got := len(rt.SentText) == 1; got != tc.stowed {
-				t.Fatalf("stow sent = %v (%q), want %v", got, rt.SentText, tc.stowed)
+			if lines := hosts.Host().Lines(); (len(lines) == 1) != tc.stowed {
+				t.Fatalf("stow sent %q, want one: %v", lines, tc.stowed)
 			}
-			for _, c := range rt.Calls {
-				if strings.HasPrefix(c, "StopAgent") {
-					t.Fatalf("the Mate was stopped: %v", rt.Calls)
-				}
-			}
-			assertKept(t, w, rt, before)
+			assertKept(t, w, hosts, before)
 		})
 	}
 }
@@ -386,7 +343,7 @@ func TestContextRefreshLeavesQueuedWorkInTheOutbox(t *testing.T) {
 	for _, tc := range []struct {
 		scenario  string
 		automatic bool
-		// stowed is whether the stow line was typed before the queued
+		// stowed is whether the stow line was delivered before the queued
 		// item was found.
 		stowed bool
 	}{
@@ -397,7 +354,7 @@ func TestContextRefreshLeavesQueuedWorkInTheOutbox(t *testing.T) {
 		t.Run(tc.scenario, func(t *testing.T) {
 			w, deps := fixture(t, "shop")
 			writeProjectDoc(t, w)
-			before, rt, _ := startMate(t, w, deps)
+			before, hosts := startMate(t, w, &deps)
 			if tc.automatic {
 				// Everything else an automatic refresh waits for holds.
 				dueForRefresh(t, w, deps, 160000, before.SessionID)
@@ -430,11 +387,38 @@ func TestContextRefreshLeavesQueuedWorkInTheOutbox(t *testing.T) {
 			if !tc.automatic && (changed || err == nil || err.Error() != want) {
 				t.Fatalf("refresh = %v, %v; want %q", changed, err, want)
 			}
-			if got := len(rt.SentText) == 1; got != tc.stowed {
-				t.Fatalf("stow sent = %v (%q), want %v", got, rt.SentText, tc.stowed)
+			if lines := hosts.Host().Lines(); (len(lines) == 1) != tc.stowed {
+				t.Fatalf("stow sent %q, want one: %v", lines, tc.stowed)
 			}
-			assertKept(t, w, rt, before)
+			assertKept(t, w, hosts, before)
 			assertQueued(t, w, queued)
+		})
+	}
+}
+
+// A Mate nothing reaches - none started, or one an older mate left in a pane
+// - is refreshed neither for the captain, who is told, nor by the console.
+func TestContextRefreshOfAMateNothingReaches(t *testing.T) {
+	for name, meta := range map[string]map[string]string{
+		"stopped":   {spawn.MetaHarness: "claude", spawn.MetaSessionID: "s1", spawn.MetaMode: spawn.ModeHeadless},
+		"in a pane": {spawn.MetaHarness: "claude", spawn.MetaSessionID: "s1", spawn.MetaAgent: "mate-shop", spawn.MetaPane: "w1:p1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, deps := fixture(t, "shop")
+			if err := w.WriteMateMeta("shop", meta); err != nil {
+				t.Fatal(err)
+			}
+			if changed, err := refresher(w, deps, &receipt{ws: w}).Run(context.Background(), "shop", false); changed || err == nil {
+				t.Fatalf("refresh = %v, %v; want it refused", changed, err)
+			}
+			dueForRefresh(t, w, deps, 160000, "s1")
+			if changed, err := refresher(w, deps, &receipt{ws: w}).Run(context.Background(), "shop", true); changed || err != nil {
+				t.Fatalf("automatic refresh = %v, %v; want it put off without a word", changed, err)
+			}
+			after, err := w.ReadMateMeta("shop")
+			if err != nil || !maps.Equal(after, meta) {
+				t.Fatalf("mate.meta = %v (%v), want it as it was", after, err)
+			}
 		})
 	}
 }

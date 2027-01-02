@@ -7,14 +7,12 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
 	"github.com/nguyenngocanh94/mate/internal/notice"
-	"github.com/nguyenngocanh94/mate/internal/observability"
-	"github.com/nguyenngocanh94/mate/internal/send"
 )
 
 // The bodies of a Crew's, the box's and Jev's actions are cmd/mate's tests'
 // (console_box_test.go, console_crew_stop_test.go, console_notice_test.go
-// and the live tests), which press them through Engine.Act over the fake
-// Herdr. These are what the engine adds: the refusals before any Herdr.
+// and the live tests), which press them through Engine.Act. These are what the
+// engine adds: the refusals before anything is asked.
 
 // jevSays is a Jev that names every screen label.
 type jevSays string
@@ -59,21 +57,5 @@ func TestExplainNoticeNeedsAMateOrACrew(t *testing.T) {
 	_, err := e.Act(context.Background(), coreapi.ActionRequest{Action: coreapi.ActionNotice, Target: "shop", TargetKind: "workspace"})
 	if err == nil || err.Error() != "notice explanation needs a Mate or Crew" {
 		t.Fatalf("explain_notice of the workspace = %v", err)
-	}
-}
-
-// Every refusal of internal/send has a few words of its own on the
-// outcome line, wrapped or not; any other error is said as it is.
-func TestRefusalReasonIsShortForEverySendRefusal(t *testing.T) {
-	for _, err := range []error{send.ErrAgentBusy, send.ErrComposerPending, send.ErrComposerUnknown,
-		send.ErrEnterSwallowed, send.ErrDialogOpen, send.ErrPaneChanged} {
-		coded := observability.WrapError(observability.CodeStateConflict, "a send refusal", err)
-		if reason := refusalReason(coded); reason == coded.Error() || reason == "" {
-			t.Errorf("%v has no short reason", err)
-		}
-	}
-	other := observability.NewError(observability.CodeUsage, "something else")
-	if reason := refusalReason(other); reason != other.Error() {
-		t.Errorf("refusalReason(%v) = %q, want it as it is", other, reason)
 	}
 }

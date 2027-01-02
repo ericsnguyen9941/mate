@@ -15,17 +15,17 @@ const (
 	// console, Mate Office and Agent City open together cost one computation
 	// every two seconds rather than one each.
 	snapshotMaxAge = 2 * time.Second
-	// snapshotLimit bounds one computation: two Herdr questions, the files
+	// snapshotLimit bounds one computation: the hosts' answers, the files
 	// and the ledger. One that is still running past it fails every reader
 	// waiting on it, and the next read starts another.
 	snapshotLimit = 10 * time.Second
 )
 
-// Snapshot is the workspace as every UI shows it: query.LoadLive with
-// Herdr's word about which agents are up, and what the engine's loops know
-// put in - recovery, the crews' health, the observer's word about Herdr,
-// the stale timelines, the daemon's state, and the token ledger. Its
-// Commands are empty: they are the console's own keys, which it adds itself.
+// Snapshot is the workspace as every UI shows it: query.LoadLive with each
+// host's word about itself, and what the engine's loops know put in -
+// recovery, the crews' health, the stale timelines, the daemon's state, and
+// the token ledger. Its Commands are empty: they are the console's own keys,
+// which it adds itself.
 //
 // A snapshot is handed out again for up to two seconds. Readers that come
 // while one is being computed wait for that one, which runs under the
@@ -200,22 +200,22 @@ func (c *snapshotCache) close() {
 }
 
 // assemble computes one snapshot over the engine's workspace: the files and
-// Herdr's word through query.LoadLive, then what the loops know. The order is
-// the one the console's load kept before CON-208.
+// the hosts' word through query.LoadLive, then what the loops know. The order
+// is the one the console's load kept before CON-208.
 func (e *Engine) assemble(ctx context.Context) (query.Snapshot, error) {
 	ws := e.o.Workspace
-	snap, err := query.LoadLive(ctx, ws, e.o.Harnesses, nil, liveness(ctx, ws, e.o.Spawn))
+	snap, err := query.LoadLive(ctx, ws, e.o.Harnesses, nil, liveness(ctx, ws))
 	if err != nil {
 		return snap, err
 	}
+	snap = e.withPaneCrews(ctx, snap)
 	snap = withRecovery(snap, e.Recovery(), e.now())
 	if e.o.Watcher != nil {
 		snap = withCrewHealth(snap, e.o.Watcher.Snapshot())
-		snap = withRuntimeNotice(snap, e.o.Watcher)
 	}
-	// After the observer's notice, which replaces the status line: the
-	// watch's word is added to it.
+	// Each adds its word to the status line.
 	snap = withHostWatch(snap, e.hosts.read())
+	snap = withCrewHostWatch(snap, e.crewHosts.read())
 	snap = withTimelineStale(snap, e.o.Ingest)
 	if e.o.Pilot != nil {
 		snap = withAutoStatus(snap, e.o.Pilot.Snapshot())

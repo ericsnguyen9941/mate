@@ -24,8 +24,7 @@ const codexRolloutHeadBytes = 256 * 1024
 //
 // It is what `mate start` asks before it launches `codex resume <id>`: an id
 // with no rollout makes codex-cli 0.154.0 print "No saved session found with
-// ID ..." and exit to the shell, which Herdr reports only as an agent-start
-// timeout a minute later (measured 2026-09-24).
+// ID ..." and exit (measured 2026-09-24).
 func CodexRolloutPath(sessionsDir, sessionID string) (string, bool) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionsDir == "" || sessionID == "" {

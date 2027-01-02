@@ -148,8 +148,7 @@ func TestTheBuiltInTableIsTheCaptains(t *testing.T) {
 		return out
 	}
 	want := [][]string{
-		{"--harness claude --model sonnet --effort medium", "--harness codex --model gpt-6-luna --effort medium",
-			"--harness pi --model deepseek/deepseek-flash --effort high"},
+		{"--harness claude --model sonnet --effort medium", "--harness codex --model gpt-6-luna --effort medium"},
 		{"--harness claude --model sonnet --effort high", "--harness codex --model gpt-6-luna --effort high",
 			"--harness claude --model opus --effort medium", "--harness codex --model gpt-5.6-terra --effort medium"},
 		{"--harness claude --model opus --effort high", "--harness codex --model gpt-5.6-terra --effort high"},
@@ -219,8 +218,8 @@ func TestReviewForFollowsTheReviewersHarness(t *testing.T) {
 	}{
 		{"codex", true, "--harness codex --model gpt-6-luna --effort medium"},
 		{"claude", false, "--harness claude --model sonnet --effort medium"},
-		{"pi", false, "--harness claude --model sonnet --effort medium"},
-		{"pi", true, ""},
+		{"agy", false, "--harness claude --model sonnet --effort medium"},
+		{"agy", true, ""},
 	} {
 		p, ok := tbl.ReviewFor(c.kind, c.named)
 		got := ""
@@ -298,13 +297,13 @@ func TestLoadReadsAnOptionalRotation(t *testing.T) {
     {"when": "anything else", "use": {"harness": "codex"}}
   ],
   "default": {"harness": "codex"},
-  "rotate": ["Claude", "claude", "claude", "codex", "pi"]
+  "rotate": ["Claude", "claude", "claude", "codex", "agy"]
 }`)
 	tbl, ok, err := Load(p, catalog.Default())
 	if err != nil || !ok {
 		t.Fatalf("Load: ok=%v err=%v", ok, err)
 	}
-	if got := tbl.Rotate.String(); got != "claude, claude, claude, codex, pi" {
+	if got := tbl.Rotate.String(); got != "claude, claude, claude, codex, agy" {
 		t.Fatalf("table rotation = %q", got)
 	}
 	if got := tbl.Rules[0].Rotate.String(); got != "claude, codex" {
@@ -313,7 +312,7 @@ func TestLoadReadsAnOptionalRotation(t *testing.T) {
 	if tbl.Rules[1].Rotate != nil {
 		t.Fatalf("rule 2 rotation = %v, want none", tbl.Rules[1].Rotate)
 	}
-	if rs := tbl.Rotations(); len(rs) != 2 || rs[0].String() != "claude, codex" || rs[1].String() != "claude, claude, claude, codex, pi" {
+	if rs := tbl.Rotations(); len(rs) != 2 || rs[0].String() != "claude, codex" || rs[1].String() != "claude, claude, claude, codex, agy" {
 		t.Fatalf("rotations in force = %v", rs)
 	}
 
@@ -340,7 +339,7 @@ func TestLoadReadsAnOptionalRotation(t *testing.T) {
 // Next walks the rotation from the slots already taken, and `--skip`
 // passes over a harness without deferring its turn.
 func TestRotationNext(t *testing.T) {
-	r := Rotation{claude.KindClaude, claude.KindClaude, claude.KindClaude, codex.KindCodex, "pi"}
+	r := Rotation{claude.KindClaude, claude.KindClaude, claude.KindClaude, codex.KindCodex, "agy"}
 	for _, tc := range []struct {
 		consumed int
 		skip     []harness.Kind
@@ -351,12 +350,12 @@ func TestRotationNext(t *testing.T) {
 		{0, nil, Step{claude.KindClaude, 1, 1}, "", true},
 		{1, nil, Step{claude.KindClaude, 2, 2}, "", true},
 		{3, nil, Step{codex.KindCodex, 4, 4}, "", true},
-		{4, nil, Step{"pi", 5, 5}, "", true},
+		{4, nil, Step{"agy", 5, 5}, "", true},
 		{5, nil, Step{claude.KindClaude, 1, 6}, "", true},
-		{3, []harness.Kind{codex.KindCodex}, Step{"pi", 5, 5}, "codex", true},
+		{3, []harness.Kind{codex.KindCodex}, Step{"agy", 5, 5}, "codex", true},
 		{0, []harness.Kind{claude.KindClaude}, Step{codex.KindCodex, 4, 4}, "claude", true},
-		{4, []harness.Kind{"pi", claude.KindClaude}, Step{codex.KindCodex, 4, 9}, "pi, claude", true},
-		{0, []harness.Kind{claude.KindClaude, codex.KindCodex, "pi"}, Step{}, "claude, codex, pi", false},
+		{4, []harness.Kind{"agy", claude.KindClaude}, Step{codex.KindCodex, 4, 9}, "agy, claude", true},
+		{0, []harness.Kind{claude.KindClaude, codex.KindCodex, "agy"}, Step{}, "claude, codex, agy", false},
 	} {
 		step, skipped, ok := r.Next(tc.consumed, tc.skip)
 		if ok != tc.ok || step != tc.want || Rotation(skipped).String() != tc.skipped {
@@ -401,7 +400,7 @@ func TestReviewSmallIsReadAndChecked(t *testing.T) {
 	if p, ok := builtin.ReviewSmallFor("codex", true); !ok || p.Flags() != "--harness codex --model gpt-6-luna --effort low" {
 		t.Errorf("built-in review_small for codex = %+v %v", p, ok)
 	}
-	if p, ok := builtin.ReviewSmallFor("pi", false); !ok || p.Flags() != "--harness claude --model haiku --effort low" {
+	if p, ok := builtin.ReviewSmallFor("agy", false); !ok || p.Flags() != "--harness claude --model haiku --effort low" {
 		t.Errorf("built-in review_small for an unlisted default harness = %+v %v", p, ok)
 	}
 	if builtin.ReviewSmallMaxLines != 50 {
@@ -422,6 +421,123 @@ func TestIsCodePath(t *testing.T) {
 	} {
 		if got := IsCodePath(path); got != want {
 			t.Errorf("IsCodePath(%q) = %v, want %v", path, got, want)
+		}
+	}
+}
+
+// A table written when mate still had a harness it has since retired keeps
+// governing: the entries naming it are passed over wherever they stand, the
+// rest is read as it was, and one line says what can be deleted.
+func TestRetiredHarnessesArePassedOver(t *testing.T) {
+	flags := func(ps []Profile) string {
+		out := make([]string, len(ps))
+		for i, p := range ps {
+			out[i] = p.Flags()
+		}
+		return strings.Join(out, " | ")
+	}
+	p := writeTable(t, `{
+  "rules": [
+    {"when": "a small change", "use": [
+      {"harness": "claude", "model": "sonnet", "effort": "medium"},
+      {"harness": "pi", "model": "deepseek/deepseek-flash", "effort": "high"},
+      {"harness": "codex", "model": "gpt-6-luna", "effort": "medium"}
+    ], "rotate": ["grok", "codex", "claude"]},
+    {"when": "a big change", "use": {"harness": "claude", "model": "opus"}}
+  ],
+  "default": [{"harness": "Pi"}, {"harness": "codex", "effort": "high"}],
+  "review": [{"harness": "claude"}, {"harness": "grok", "effort": "max"}],
+  "rotate": ["claude", "claude", "codex", "pi"]
+}`)
+	tbl, ok, err := Load(p, catalog.Default())
+	if err != nil || !ok {
+		t.Fatalf("Load: ok=%v err=%v", ok, err)
+	}
+	for _, c := range []struct{ what, got, want string }{
+		{"rule 1", flags(tbl.Rules[0].Use), "--harness claude --model sonnet --effort medium | --harness codex --model gpt-6-luna --effort medium"},
+		{"rule 1's rotation", tbl.Rules[0].Rotate.String(), "codex, claude"},
+		{"rule 2", flags(tbl.Rules[1].Use), "--harness claude --model opus"},
+		{"default", flags(tbl.Default), "--harness codex --effort high"},
+		{"review", flags(tbl.Review), "--harness claude"},
+		{"rotation", tbl.Rotate.String(), "claude, claude, codex"},
+		{"line", tbl.PassedOverLine(), "passed over rule 1 profile 2 (pi), rule 1 rotate entry 1 (grok), default profile 1 (pi), review profile 2 (grok), rotate entry 4 (pi): " +
+			"their harnesses were removed from mate; you can delete the entries from " + p},
+	} {
+		if c.got != c.want {
+			t.Errorf("%s = %q, want %q", c.what, c.got, c.want)
+		}
+	}
+
+	one, _, err := Load(writeTable(t, `{"default": [{"harness": "codex"}, {"harness": "pi"}]}`), catalog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := one.PassedOverLine(), "passed over default profile 2 (pi): the harness was removed from mate; you can delete the entry from "+one.Path; got != want {
+		t.Errorf("one entry: %q, want %q", got, want)
+	}
+	builtin, err := Resolve(t.TempDir(), catalog.Default())
+	if err != nil || builtin.PassedOverLine() != "" {
+		t.Errorf("the built-in table passes over %q, %v", builtin.PassedOverLine(), err)
+	}
+}
+
+// A section whose every entry is retired is empty and stops no other: its
+// rule keeps its place, its rotation falls to the table's, and a default or
+// a review line reads as one the table does not have. It is named whole,
+// because deleting its entries alone would leave an array Load refuses.
+func TestASectionOfRetiredHarnessesOnlyIsEmpty(t *testing.T) {
+	p := writeTable(t, `{
+  "rules": [
+    {"when": "a light scout", "use": [{"harness": "pi"}, {"harness": "grok"}, {"harness": "pi", "effort": "low"}], "rotate": ["pi"], "budget": 2000000},
+    {"when": "anything else", "use": {"harness": "codex"}}
+  ],
+  "default": {"harness": "pi"},
+  "review": {"harness": "pi"},
+  "review_small": [{"harness": "grok"}],
+  "rotate": ["claude", "codex"]
+}`)
+	tbl, _, err := Load(p, catalog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tbl.Rules) != 2 || tbl.Rules[0].When != "a light scout" || len(tbl.Rules[0].Use) != 0 || tbl.Rules[0].Budget != 2_000_000 || tbl.Rules[0].Rotate != nil {
+		t.Errorf("the emptied rule = %+v", tbl.Rules[0])
+	}
+	if len(tbl.Rules[1].Use) != 1 || tbl.Rotate.String() != "claude, codex" {
+		t.Errorf("the rest = %+v, rotation %v", tbl.Rules[1], tbl.Rotate)
+	}
+	if _, ok := tbl.DefaultFor("codex"); ok {
+		t.Error("an emptied default returned a profile")
+	}
+	if _, ok := tbl.ReviewFor("codex", false); ok {
+		t.Error("an emptied review returned a profile")
+	}
+	if _, ok := tbl.ReviewSmallFor("codex", false); ok {
+		t.Error("an emptied review_small returned a profile")
+	}
+	want := "passed over rule 1 (pi, grok), rule 1 rotate (pi), default (pi), review (pi), review_small (grok): " +
+		"their harnesses were removed from mate; you can delete the entries from " + p
+	if got := tbl.PassedOverLine(); got != want {
+		t.Errorf("line = %q, want %q", got, want)
+	}
+
+	// Nothing left at all is still a table that loads.
+	bare, ok, err := Load(writeTable(t, `{"default": {"harness": "pi"}}`), catalog.Default())
+	if err != nil || !ok || len(bare.Default) != 0 || len(bare.PassedOver) != 1 {
+		t.Errorf("a table of one retired default: ok=%v %+v %v", ok, bare, err)
+	}
+}
+
+// Passing over a retired entry forgives nothing beside it: a typo in the
+// same array is still refused, by its own number in the file.
+func TestATypoBesideARetiredHarnessIsStillRefused(t *testing.T) {
+	for name, body := range map[string]string{
+		"never a harness": `{"rules": [{"when": "x", "use": [{"harness": "codex"}, {"harness": "pi"}, {"harness": "gemini"}]}]}`,
+		"bad effort":      `{"rules": [{"when": "x", "use": [{"harness": "codex"}, {"harness": "pi"}, {"harness": "claude", "effort": "hgih"}]}]}`,
+	} {
+		_, _, err := Load(writeTable(t, body), catalog.Default())
+		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "rule 1 profile 3") {
+			t.Errorf("%s: err = %v, want ErrInvalid naming rule 1 profile 3", name, err)
 		}
 	}
 }

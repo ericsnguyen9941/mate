@@ -138,7 +138,7 @@ func TestBoardWordsAClosedTask(t *testing.T) {
 		{Task{CloseState: "finished"}, "finished"},
 		{Task{CloseState: "finished", MergedAt: "2026-09-19T10:00:00.000000000Z"}, "finished"},
 		{Task{CloseState: "failed"}, "discarded"},
-		{Task{CloseState: "failed", FailedReason: "herdr refused"}, "didnt_start"},
+		{Task{CloseState: "failed", FailedReason: "the harness is not installed"}, "didnt_start"},
 		{Task{ClosedAt: "2026-09-19T10:00:00.000000000Z"}, "finished"},
 	} {
 		if got := closedWord(c.task); got != c.want {

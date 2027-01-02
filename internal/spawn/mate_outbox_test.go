@@ -6,24 +6,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 )
 
-// The sender's clock and sleep are deps' when set, so a stow under a fake
-// adapter runs at memory speed, and the sender's own defaults otherwise.
+// The sender's clock and sleep are deps' when set, so a stow under test runs at
+// memory speed, and the sender's own defaults otherwise.
 func TestMateOutboxDepsCarriesClockAndSleep(t *testing.T) {
-	w := crewWorkspace(t, "shop")
-	deps := fakeDeps(t, runtime.NewFake())
+	deps := fakeDeps(t)
 	at := time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC)
 	slept := time.Duration(0)
 	deps.Now = func() time.Time { return at }
 	deps.Sleep = func(_ context.Context, d time.Duration) error { slept += d; return nil }
 
-	od := spawn.MateOutboxDeps(w, deps)
-	if od.Runtime != deps.Runtime || od.Handle == nil {
-		t.Fatalf("MateOutboxDeps = %+v, want deps' runtime and the Mate's handle", od)
-	}
+	od := spawn.MateOutboxDeps(deps)
 	if od.Clock == nil || !od.Clock.Now().Equal(at) {
 		t.Fatalf("Clock = %v, want deps.Now", od.Clock)
 	}
@@ -35,7 +30,7 @@ func TestMateOutboxDepsCarriesClockAndSleep(t *testing.T) {
 	}
 
 	deps.Now, deps.Sleep = nil, nil
-	od = spawn.MateOutboxDeps(w, deps)
+	od = spawn.MateOutboxDeps(deps)
 	if od.Clock != nil || od.Sleeper != nil {
 		t.Fatalf("Clock %v, Sleeper %v; want both unset when deps set neither", od.Clock, od.Sleeper)
 	}
@@ -45,7 +40,7 @@ func TestMateOutboxDepsCarriesClockAndSleep(t *testing.T) {
 // none was asked for, and announces no wait.
 func TestStowBeforeStopOnlyForTheCaptain(t *testing.T) {
 	w := crewWorkspace(t, "shop")
-	deps := fakeDeps(t, runtime.NewFake())
+	deps := fakeDeps(t)
 	for _, tc := range []struct {
 		caller string
 		noStow bool

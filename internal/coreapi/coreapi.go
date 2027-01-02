@@ -58,9 +58,8 @@ const (
 	//
 	// ActionReply and ActionPeek are the CLI's, not the console's: no
 	// console surface issues either one since 2026-09-19 - a reader who
-	// wants to talk to a crew or read its screen opens that crew's pane,
-	// which is what a box row now does. They stay in the enum because
-	// cmd/mate implements them and an ActionFunc is free to be asked.
+	// wants to follow a crew opens its log beside the console, which is what
+	// a box row does.
 	// Agent City's Peek button asks for ActionPeek (CON-142) in the same
 	// word, `peek`, so the contract has no second constant for it.
 	ActionResolve Action = "resolve"
@@ -77,8 +76,8 @@ const (
 	// do not do every day.
 	//
 	// ActionRestartMate stops the Mate and starts it again through the same
-	// seams the action menu uses. ActionClearComposer presses Ctrl+U in the
-	// Mate's pane - it types nothing and sends nothing, so it can never
+	// seams the action menu uses. ActionClearComposer drops the captain's
+	// unsent text in the Mate's composer - it sends nothing, so it can never
 	// become a message the Mate answers.
 	ActionRestartMate   Action = "restart_mate"
 	ActionClearComposer Action = "clear_composer"
@@ -103,9 +102,8 @@ const (
 	// landing, which is before, not after, the Crew says `wait-mate`.
 	ActionMerge Action = "merge"
 	// ActionRestartCrew starts a crew's recorded harness again in the
-	// worktree it already has, replacing an agent that died with its Herdr
-	// pane (a Herdr server lost to a machine restart, a harness process
-	// that exited). It is the console's counterpart of `mate crew relaunch`
+	// worktree it already has, replacing an agent that is gone (a machine
+	// restart, a harness process that exited). It is the console's counterpart of `mate crew relaunch`
 	// and, unlike `crew spawn`, it does not need a new branch or worktree.
 	// It is dangerous - a live crew would be stopped first - so the menu's
 	// confirmation stands in front of it, like ActionRestartMate.
@@ -116,7 +114,21 @@ const (
 	// back. It is dangerous only in that it stops agents, so the confirmation
 	// is a plain `y`, not a typed name.
 	ActionRemoveProject Action = "remove_project"
-	// ActionOpenNews asks a Project's headless Mate REPL to open one news
+	// ActionForceRestart starts a Project's Mate and every Crew of it that has
+	// an agent again, at once and in the conversations they were in. Unlike
+	// ActionRestartMate it asks the Mate to record nothing first, and unlike
+	// ActionRestartCrew a Crew keeps its conversation; what an agent was in
+	// the middle of is cut. The app page's.
+	ActionForceRestart Action = "force_restart"
+	// ActionCrewContext gives a Crew a compaction threshold of its own, Input
+	// tokens, "0" for the workspace's again, and starts its agent again in its
+	// conversation, since the harness takes one only at launch. The app page's.
+	ActionCrewContext Action = "crew_context"
+	// ActionDeleteProject is ActionRemoveProject, after which what mate kept
+	// of the Project (`projects/<p>/`) goes to the machine's Trash. The repos
+	// stay. The app page's.
+	ActionDeleteProject Action = "delete_project"
+	// ActionOpenNews asks a Project's Mate REPL to open one news
 	// (Input is its id): Enter on a news in the box. It writes only the
 	// request the REPL reads, so it has no confirmation.
 	ActionOpenNews Action = "open_news"
@@ -127,12 +139,12 @@ const (
 	// answers, the tick is final (matehost.OkayWork), and it asks nothing:
 	// a done row leaving the board is the whole of its effect.
 	ActionOkayWork Action = "okay_work"
-	// ActionOpenWork asks a Project's headless Mate REPL to show its work
+	// ActionOpenWork asks a Project's Mate REPL to show its work
 	// board as a page (CON-198): `w` on a Mate or Project row. A Mate with
 	// no REPL refuses with ErrNoMateREPL, and the console shows its own
 	// sheet instead.
 	ActionOpenWork Action = "open_work"
-	// The chat's actions (CON-142): what the captain says to a headless
+	// The chat's actions (CON-142): what the captain says to a
 	// Mate, and to the private session of one of its news (CON-104), from a
 	// page. Input is what the captain typed, as a reply's line is, and News
 	// the news; a say has no news, and an interrupt or a fork_close no
@@ -200,13 +212,6 @@ type ActionRequest struct {
 	// harness the new Mate is created with. Empty everywhere else - an
 	// existing Mate keeps its recorded harness.
 	Harness query.HarnessKind `json:"harness,omitempty"`
-	// HeadlessOnly says the UI that sent the request cannot show a pane
-	// Mate: the console in a terminal it cannot split, or a dashboard page
-	// (CON-205). A start, resume, onboard or restart_mate it asks for then
-	// runs the Mate headless when its harness can. The console's Model
-	// never sets it: cmd/mate does for the console's TUI, and the dashboard
-	// for every press on a page.
-	HeadlessOnly bool `json:"headless_only,omitempty"`
 }
 
 // ActionFunc is the application-service seam: it runs one action and

@@ -18,6 +18,13 @@ không suy từ help: một MCP server stdio có đúng một tool `read_probe`
 > context (267k token sau mỗi lần compact, lượt chết vì "Autocompact is
 > thrashing"). Thêm `ToolSearch` vào `--tools`: nền còn 22k token, Mate vẫn gọi
 > được `GetCurrentUser` (Claude Code 2.1.352, `claude -p`, HTTP/OAuth server).
+>
+> **Cập nhật 2027-01-02:** thêm `ToolSearch` chưa đủ cho phiên cũ. Phiên đã từng
+> nhận đủ schema thì `--resume` vẫn gửi lại hết, không có `ToolSearch`, kể cả khi
+> đặt `ENABLE_TOOL_SEARCH=true`. Đo với server stdio giả 60 tool, Claude Code
+> 2.1.352: phiên mới 13k token, phiên cũ mở tiếp 97k, sau một lần `/compact` còn
+> 22k và 9 tool, hội thoại cũ vẫn nhớ. Vì vậy core tự compact phiên như thế
+> (`claudeSessions.Slim`).
 
 ## Kết luận
 

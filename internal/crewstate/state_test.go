@@ -165,47 +165,17 @@ func TestObserve(t *testing.T) {
 			want: crewstate.Health{Kind: crewstate.HealthNoAgent, Detail: "no agent is recorded for this crew"},
 		},
 		{
-			name: "agent recorded but herdr does not have it",
+			name: "agent recorded but its host is gone",
 			in:   crewstate.Observation{AgentRecorded: true},
-			want: crewstate.Health{Kind: crewstate.HealthAgentGone, Detail: "the recorded agent is not in herdr"},
+			want: crewstate.Health{Kind: crewstate.HealthAgentGone, Detail: "the crew's host is gone"},
 		},
 		{
-			name: "busy composer carries its evidence",
+			name: "a host that runs has its own word",
 			in: crewstate.Observation{
 				AgentRecorded: true, AgentFound: true,
-				Composer: crewstate.ComposerBusy, Evidence: "✻ Pollinating…",
+				Host: crewstate.Health{Kind: crewstate.HealthNeeds, Detail: "quota", Source: "host"},
 			},
-			want: crewstate.Health{Kind: crewstate.HealthBusy, Detail: "✻ Pollinating…"},
-		},
-		{
-			name: "empty composer is idle",
-			in: crewstate.Observation{
-				AgentRecorded: true, AgentFound: true, Composer: crewstate.ComposerEmpty,
-			},
-			want: crewstate.Health{Kind: crewstate.HealthIdle, Detail: "composer empty"},
-		},
-		{
-			name: "pending composer keeps the half-typed line",
-			in: crewstate.Observation{
-				AgentRecorded: true, AgentFound: true,
-				Composer: crewstate.ComposerPending, Evidence: "› half typed",
-			},
-			want: crewstate.Health{Kind: crewstate.HealthPending, Detail: "› half typed"},
-		},
-		{
-			name: "unrecognised screen with evidence",
-			in: crewstate.Observation{
-				AgentRecorded: true, AgentFound: true,
-				Composer: crewstate.ComposerUnknown, Evidence: "harness directory-trust dialog",
-			},
-			want: crewstate.Health{Kind: crewstate.HealthUnrecognised, Detail: "harness directory-trust dialog"},
-		},
-		{
-			name: "unrecognised screen with no evidence still says something",
-			in: crewstate.Observation{
-				AgentRecorded: true, AgentFound: true, Composer: crewstate.ComposerUnknown,
-			},
-			want: crewstate.Health{Kind: crewstate.HealthUnrecognised, Detail: "no composer recognised on screen"},
+			want: crewstate.Health{Kind: crewstate.HealthNeeds, Detail: "quota", Source: "host"},
 		},
 	}
 
@@ -220,17 +190,17 @@ func TestObserve(t *testing.T) {
 
 // TestDecideKeepsTheTwoColumnsIndependent is the rule of section 4b that a
 // health reading never corrects a state: a crew that reported wait-mate and
-// then started typing again still reads wait-mate, and the busy pane shows
-// up in the other column instead of overwriting it.
+// then works again still reads wait-mate, and the busy agent shows up in the
+// other column instead of overwriting it.
 func TestDecideKeepsTheTwoColumnsIndependent(t *testing.T) {
 	got := crewstate.Decide(crewstate.Input{
 		Declaration: crewstate.Declaration{LastVerb: crewstate.VerbWaitMate},
 		Observation: crewstate.Observation{
 			AgentRecorded: true, AgentFound: true,
-			Composer: crewstate.ComposerBusy, Evidence: "✻ Pollinating…",
+			Host: crewstate.Health{Kind: crewstate.HealthBusy, Detail: "a turn runs"},
 		},
 	})
-	want := "state: wait-mate · health: busy (✻ Pollinating…)"
+	want := "state: wait-mate · health: busy (a turn runs)"
 	if got.Line() != want {
 		t.Fatalf("Line() = %q, want %q", got.Line(), want)
 	}
@@ -239,9 +209,9 @@ func TestDecideKeepsTheTwoColumnsIndependent(t *testing.T) {
 func TestResultLine(t *testing.T) {
 	r := crewstate.Result{
 		State:  crewstate.StateNeedsDecision,
-		Health: crewstate.Health{Kind: crewstate.HealthIdle, Detail: "composer empty"},
+		Health: crewstate.Health{Kind: crewstate.HealthIdle, Detail: "its last turn ended"},
 	}
-	if want := "state: needs-decision · health: idle (composer empty)"; r.Line() != want {
+	if want := "state: needs-decision · health: idle (its last turn ended)"; r.Line() != want {
 		t.Fatalf("Line() = %q, want %q", r.Line(), want)
 	}
 
@@ -251,20 +221,17 @@ func TestResultLine(t *testing.T) {
 	}
 }
 
-// TestResultLineNamesTheObserverThatReadThePane: a health read off a pane
-// ends with the observer that read it; a health no pane was read for (no
-// agent, agent gone) names none.
-func TestResultLineNamesTheObserverThatReadThePane(t *testing.T) {
+// TestResultLineNamesWhoSaidIt: a health somebody gave ends with who that
+// was; one nobody was asked about (no agent, agent gone) names none.
+func TestResultLineNamesWhoSaidIt(t *testing.T) {
 	read := crewstate.Decide(crewstate.Input{Observation: crewstate.Observation{
-		AgentRecorded: true, AgentFound: true, Composer: crewstate.ComposerEmpty, Source: "fixture",
+		AgentRecorded: true, AgentFound: true, Host: crewstate.Health{Kind: crewstate.HealthIdle, Detail: "its last turn ended", Source: "host"},
 	}})
-	if want := "state: spawned · health: idle (composer empty) · via fixture"; read.Line() != want {
+	if want := "state: spawned · health: idle (its last turn ended) · via host"; read.Line() != want {
 		t.Fatalf("Line() = %q, want %q", read.Line(), want)
 	}
-	gone := crewstate.Decide(crewstate.Input{Observation: crewstate.Observation{
-		AgentRecorded: true, AgentFound: false, Source: "fixture",
-	}})
-	if want := "state: spawned · health: agent-gone (the recorded agent is not in herdr)"; gone.Line() != want {
+	gone := crewstate.Decide(crewstate.Input{Observation: crewstate.Observation{AgentRecorded: true}})
+	if want := "state: spawned · health: agent-gone (the crew's host is gone)"; gone.Line() != want {
 		t.Fatalf("Line() = %q, want %q", gone.Line(), want)
 	}
 }

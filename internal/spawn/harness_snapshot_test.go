@@ -11,11 +11,11 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/brief/brieftest"
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/harness/codex"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 )
 
 func TestCrewHarnessSnapshotSurvivesLaterInstructionChanges(t *testing.T) {
+	t.Parallel()
 	w := crewWorkspace(t, "shop")
 	instructions := []byte("Run the focused package test before the full suite.\n")
 	if err := os.WriteFile(filepath.Join(w.RepoDir("shop/shop"), "AGENTS.md"), instructions, 0o644); err != nil {
@@ -23,7 +23,8 @@ func TestCrewHarnessSnapshotSurvivesLaterInstructionChanges(t *testing.T) {
 	}
 	git(t, w.RepoDir("shop/shop"), "add", "AGENTS.md")
 	git(t, w.RepoDir("shop/shop"), "commit", "-m", "Add crew instructions")
-	res, err := spawn.SpawnCrew(context.Background(), w, fakeDeps(t, runtime.NewFake()), spawn.SpawnCrewRequest{
+	deps, _ := crewDeps(t)
+	res, err := spawn.SpawnCrew(context.Background(), w, deps, spawn.SpawnCrewRequest{
 		Project: "shop", Crew: "snapshot", Harness: codex.KindCodex, Model: "gpt-5.5", Effort: harness.EffortHigh,
 		BriefFile: briefFile(t, w, brieftest.Ship("Add a healthcheck endpoint.\n")),
 	})

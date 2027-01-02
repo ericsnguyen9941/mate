@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"database/sql"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -13,10 +12,7 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
 	"github.com/nguyenngocanh94/mate/internal/db"
 	"github.com/nguyenngocanh94/mate/internal/harness"
-	"github.com/nguyenngocanh94/mate/internal/process"
 	"github.com/nguyenngocanh94/mate/internal/query"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/runtime/herdr"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/timeline"
@@ -39,17 +35,17 @@ import (
 //
 // The observer and the database handle are the ones cmdConsole builds, so
 // what is being proved is the shipped wiring and not a second one.
-// Not parallel: a live test drives this machine's Herdr and harness CLIs.
+// Not parallel: a live test drives this machine's harness CLIs.
 func TestLiveTimelineExplainsTheAcceptance(t *testing.T) {
 	requireConsoleLive(t)
-	session, configHome := consoleLiveLab(t)
+	consoleLiveLab(t)
 
-	root := t.TempDir()
+	root := liveWorkspaceRoot(t)
 	w, err := store.Init(root, workspaceDefaults())
 	if err != nil {
 		t.Fatalf("store.Init: %v", err)
 	}
-	consoleUseLabSession(t, w, session)
+	crewsInHosts(t, w)
 	if w, err = store.Open(root); err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -65,26 +61,7 @@ func TestLiveTimelineExplainsTheAcceptance(t *testing.T) {
 	}
 	shopBefore := strings.TrimSpace(gitOut(t, shop, "rev-parse", "main"))
 
-	names := runtime.NewMemoryNameRegistry()
-	rt := herdr.NewHerdr(process.ExecRunner{})
-	rt.Names = names
-	rt.StartServer = func(context.Context, string) error {
-		t.Fatal("the lab session is provisioned by the runner; this test must not start a Herdr server")
-		return nil
-	}
-	deps := spawn.Deps{
-		Harnesses:            harnesses,
-		Runtime:              rt,
-		Names:                names,
-		ConfigHome:           configHome,
-		Binary:               consoleBinaryPath(t),
-		ReadinessTimeout:     90 * time.Second,
-		StartupPromptTimeout: 60 * time.Second,
-		StartTimeout:         60 * time.Second,
-	}
-	marker := filepath.Join(configHome, "mate", "session-owners", session)
-	_ = os.Remove(marker)
-	t.Cleanup(func() { _ = os.Remove(marker) })
+	deps := labDeps(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
@@ -123,30 +100,29 @@ func TestLiveTimelineExplainsTheAcceptance(t *testing.T) {
 		t.Fatalf("start the shop Mate: %v", err)
 	}
 	t.Logf("shop: %s", out)
-	shopMate, shopKind := mateHandleOrFatal(t, ctx, w, deps, "shop")
-	shopPane := paneReader(rt, shopMate)
+	shopMate := mateOf(t, w, "shop")
 	t.Cleanup(func() {
-		t.Logf("final shop Mate pane:\n%s", shopPane())
+		t.Logf("final shop Mate turns:\n%s", shopMate.turns())
 		dumpProject(t, w, "shop")
 	})
 
-	typeCaptainLine(t, ctx, deps, action, "shop", shopMate, shopKind, twoProjectsShipShop, 4*time.Minute, shopPane)
+	shopMate.say(t, ctx, twoProjectsShipShop)
 
-	ship := waitForCrewRecord(t, ctx, w, "shop", 4*time.Minute, shopPane)
+	ship := waitForCrewRecord(t, ctx, w, "shop", 4*time.Minute, shopMate.turns)
 	t.Logf("shop: the Mate spawned crew %q", ship)
 	shipMeta, err := w.ReadCrewMeta("shop", ship)
 	if err != nil {
 		t.Fatalf("ReadCrewMeta: %v", err)
 	}
 	shipBranch := shipMeta[spawn.MetaBranch]
-	shipPane := crewPaneTail(ctx, rt, session, configHome, agentOf(t, w, "shop", ship), ship)
+	shipTail := crewTail(ctx, w, "shop", ship)
 
-	ask := waitForBoxEntry(t, ctx, w, "shop", 6*time.Minute, shipPane, func(e query.BoxEntry) bool {
+	ask := waitForBoxEntry(t, ctx, w, "shop", 6*time.Minute, shipTail, func(e query.BoxEntry) bool {
 		return e.Kind == query.BoxStatus && e.Crew == ship && e.Verb == "needs-decision"
 	})
 	t.Logf("shop/%s asked: %s", ship, ask.Text)
-	inbox := waitForInboxItem(t, ctx, w, "shop", time.Minute, shipPane)
-	resolveOut := assignAndAwaitDelivery(t, ctx, w, action, "shop", inbox, 6*time.Minute, shopPane)
+	inbox := waitForInboxItem(t, ctx, w, "shop", time.Minute, shipTail)
+	resolveOut := assignAndAwaitDelivery(t, ctx, w, action, "shop", inbox, 6*time.Minute, shopMate.turns)
 	t.Logf("shop [assign]: %s", resolveOut)
 
 	answered := waitForSent(t, ctx, w, "shop", 5*time.Minute, func(e store.SentEntry) bool {
@@ -154,7 +130,7 @@ func TestLiveTimelineExplainsTheAcceptance(t *testing.T) {
 	})
 	t.Logf("shop Mate -> crew:%s: %s", ship, answered.Text)
 
-	handback := waitForBoxEntry(t, ctx, w, "shop", 6*time.Minute, shipPane, func(e query.BoxEntry) bool {
+	handback := waitForBoxEntry(t, ctx, w, "shop", 6*time.Minute, shipTail, func(e query.BoxEntry) bool {
 		return e.Kind == query.BoxStatus && e.Crew == ship && e.Verb == "wait-mate"
 	})
 	t.Logf("shop/%s handed back: %s", ship, handback.Text)
@@ -162,7 +138,7 @@ func TestLiveTimelineExplainsTheAcceptance(t *testing.T) {
 	mergeLine, err := action(ctx, coreapi.ActionRequest{
 		Action: coreapi.ActionMerge, Target: "shop", TargetKind: "crew", Crew: ship})
 	if err != nil {
-		t.Fatalf("console merge action: %v\nmate pane:\n%s", err, shopPane())
+		t.Fatalf("console merge action: %v\nmate turns:\n%s", err, shopMate.turns())
 	}
 	t.Logf("shop merge: %s", mergeLine)
 	if now := strings.TrimSpace(gitOut(t, shop, "rev-parse", "main")); now == shopBefore {
@@ -180,7 +156,7 @@ func TestLiveTimelineExplainsTheAcceptance(t *testing.T) {
 	crewActor := timeline.CrewActorID("shop", ship)
 	mateActor := timeline.MateActorID("shop")
 
-	// The observer and the daemon stop first: nothing may type into a pane
+	// The observer and the daemon stop first: nothing may be said to an agent
 	// once the assertions start, so the sources stop moving. The Mate itself
 	// may still be finishing the turn it was in, which is why the tool-call
 	// check re-ingests until the parser and the database agree - a
@@ -194,7 +170,7 @@ func TestLiveTimelineExplainsTheAcceptance(t *testing.T) {
 		t.Fatalf("store.Open: %v", err)
 	}
 	ingest := timeline.New(ingestWorkspace, timelineDB, timeline.Deps{
-		SessionRef: consoleSessionRef(ingestWorkspace, deps),
+		SessionRef: consoleSessionRef(ingestWorkspace),
 		Harnesses:  harnesses,
 	})
 	settle := func() error { return ingest.Ingest(ctx) }

@@ -6,14 +6,12 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/observability"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
 // crewPlace is the machine a crew runs on: every step of a crew's life that
-// touches its pane or its worktree. What does not depend on the machine -
+// touches its agent or its worktree. What does not depend on the machine -
 // what may be asked for, who may ask, what a closed crew answers, the merge
 // itself - stays in SpawnCrew, StopCrew, RelaunchCrew and MergeCrew, once.
 type crewPlace interface {
@@ -28,8 +26,6 @@ type crewPlace interface {
 	// it works on, refuses uncommitted work, and returns the meta as it is
 	// then.
 	readyToMerge(ctx context.Context, project, crew string, meta map[string]string) (map[string]string, error)
-	// handle is the crew's pane in this machine's Herdr, or a refusal.
-	handle(ctx context.Context, project, crew string, meta map[string]string) (runtime.AgentHandle, harness.Kind, error)
 }
 
 // placeOf is the place a crew's `node=` names, "" for this machine.
@@ -40,8 +36,8 @@ func placeOf(w *store.Workspace, deps Deps, node string) crewPlace {
 	return onNode{w: w, deps: deps, name: node}
 }
 
-// thisMachine is the place of a crew under this workspace's own Herdr. Its
-// spawn, stop and relaunch are in crew.go, crew_stop.go and crew_relaunch.go.
+// thisMachine is the place of a crew whose host runs here. Its spawn, stop and
+// relaunch are in crew.go, crew_stop.go and crew_relaunch.go.
 type thisMachine struct {
 	w    *store.Workspace
 	deps Deps
@@ -68,11 +64,6 @@ func (h thisMachine) readyToMerge(ctx context.Context, project, crew string, met
 	return meta, nil
 }
 
-func (h thisMachine) handle(ctx context.Context, project, crew string, meta map[string]string) (runtime.AgentHandle, harness.Kind, error) {
-	return agentHandle(ctx, h.w, h.deps, meta, crew, CrewTabLabelPrefix+crew,
-		fmt.Sprintf("crew %s of %s is not running; %s names no agent", crew, project, h.w.CrewMeta(project, crew)))
-}
-
 // onNode is the place of a crew on another machine (crew_node.go).
 type onNode struct {
 	w    *store.Workspace
@@ -93,9 +84,4 @@ func (h onNode) readyToMerge(ctx context.Context, project, crew string, _ map[st
 			fmt.Sprintf("crew %s/%s has %d uncommitted file(s) in its worktree on node %s; have the crew commit or drop them, then merge", project, crew, rec.Dirty, h.name))
 	}
 	return h.w.ReadCrewMeta(project, crew)
-}
-
-func (h onNode) handle(_ context.Context, project, crew string, _ map[string]string) (runtime.AgentHandle, harness.Kind, error) {
-	return runtime.AgentHandle{}, "", observability.NewError(observability.CodeStateConflict,
-		fmt.Sprintf("crew %s of %s runs on node %s; it has no pane on this machine", crew, project, h.name))
 }

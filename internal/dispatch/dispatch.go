@@ -14,7 +14,7 @@
 //	  "review_small": {"harness": "claude", "model": "haiku", "effort": "low"},
 //	  "review_small_max_lines": 50,
 //	  "review_budget": 3000000,
-//	  "rotate": ["claude", "claude", "claude", "codex", "pi"]
+//	  "rotate": ["claude", "claude", "claude", "codex", "agy"]
 //	}
 //
 // `review` is mate's addition to firstmate's schema: the profile `mate
@@ -50,6 +50,11 @@
 // that every profile is one the app can launch, so a table with a typo is
 // reported rather than silently launched around. A workspace without the
 // file is governed by the built-in table (builtin.go).
+//
+// One name is neither launched nor refused: a harness mate used to have
+// (harness.ErrRetired). The captain wrote it when it was right, so its entry
+// is passed over, wherever it stands, and the rest of the table governs.
+// Table.PassedOver holds what was, and PassedOverLine says it.
 package dispatch
 
 import (
@@ -94,8 +99,11 @@ func (p Profile) Flags() string {
 // Rule is one kind of task and the profiles that suit it.
 type Rule struct {
 	When string
-	Use  []Profile
-	Why  string
+	// Use is empty only when every profile the rule names was passed over.
+	// The rule stays, so that a task of its kind is not taken for another
+	// rule's: it is spawned on the default.
+	Use []Profile
+	Why string
 	// Budget is the token budget a task of this kind is sized at, 0 when
 	// the rule names none (the project's `budget:` then applies).
 	Budget int64
@@ -127,6 +135,39 @@ type Table struct {
 	ReviewSmallMaxLines int
 	// Rotate is the table's harness rotation, nil when it names none.
 	Rotate Rotation
+	// PassedOver are the entries that name a retired harness, in the
+	// file's order. Nothing else in the table knows of them: a section left
+	// with no entry reads as one the table does not have.
+	PassedOver []PassedOver
+}
+
+// PassedOver is what a person can delete from a table because it names a
+// retired harness.
+type PassedOver struct {
+	// Where is the entry as a person finds it: "rule 1 profile 3",
+	// "rotate entry 5". A section whose every entry was passed over is one
+	// PassedOver named by the section ("rule 2", "rotate"): deleting its
+	// entries alone would leave an empty array, which is refused.
+	Where     string
+	Harnesses []harness.Kind
+}
+
+// PassedOverLine is the one line that says which entries were passed over
+// and that they can go, or "" when none was.
+func (t Table) PassedOverLine() string {
+	n := len(t.PassedOver)
+	if n == 0 {
+		return ""
+	}
+	entries := make([]string, n)
+	for i, p := range t.PassedOver {
+		entries[i] = fmt.Sprintf("%s (%s)", p.Where, Rotation(p.Harnesses))
+	}
+	what := "the harness was removed from mate; you can delete the entry"
+	if n > 1 {
+		what = "their harnesses were removed from mate; you can delete the entries"
+	}
+	return fmt.Sprintf("passed over %s: %s from %s", strings.Join(entries, ", "), what, t.Path)
 }
 
 // Rotation is a round-robin of harnesses: position 1 is the first entry,
@@ -228,8 +269,9 @@ const DefaultReviewSmallMaxLines = 50
 func Path(mateDir string) string { return filepath.Join(mateDir, FileName) }
 
 // Load reads and checks the table at path; a profile's harness must be one
-// of harnesses. ok is false, with no error, when there is no file: Resolve
-// then falls back to the built-in table.
+// of harnesses, or a retired one, which is passed over. ok is false, with no
+// error, when there is no file: Resolve then falls back to the built-in
+// table.
 func Load(path string, harnesses harness.Registry) (Table, bool, error) {
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -276,6 +318,7 @@ func parse(raw []byte, harnesses harness.Registry) (Table, error) {
 		return Table{}, err
 	}
 	var t Table
+	c := checker{harnesses: harnesses}
 	for i, r := range rt.Rules {
 		where := fmt.Sprintf("rule %d", i+1)
 		if strings.TrimSpace(r.When) == "" {
@@ -284,7 +327,7 @@ func parse(raw []byte, harnesses harness.Registry) (Table, error) {
 		if len(r.Use) == 0 {
 			return Table{}, fmt.Errorf("%s: `use` is required", where)
 		}
-		use, err := profiles(r.Use, where, harnesses)
+		use, err := c.profiles(r.Use, where)
 		if err != nil {
 			return Table{}, err
 		}
@@ -292,21 +335,22 @@ func parse(raw []byte, harnesses harness.Registry) (Table, error) {
 		if err != nil {
 			return Table{}, err
 		}
-		rotate, err := checkRotation(r.Rotate, where, harnesses)
+		rotate, err := c.rotation(r.Rotate, where, where+" rotate")
 		if err != nil {
 			return Table{}, err
 		}
 		t.Rules = append(t.Rules, Rule{When: strings.TrimSpace(r.When), Use: use, Why: strings.TrimSpace(r.Why), Budget: budget, Rotate: rotate})
 	}
-	if len(rt.Default) > 0 && string(rt.Default) != "null" {
-		def, err := profiles(rt.Default, "default", harnesses)
+	hasDefault := len(rt.Default) > 0 && string(rt.Default) != "null"
+	if hasDefault {
+		def, err := c.profiles(rt.Default, "default")
 		if err != nil {
 			return Table{}, err
 		}
 		t.Default = def
 	}
 	if len(rt.Review) > 0 && string(rt.Review) != "null" {
-		review, err := profiles(rt.Review, "review", harnesses)
+		review, err := c.profiles(rt.Review, "review")
 		if err != nil {
 			return Table{}, err
 		}
@@ -318,7 +362,7 @@ func parse(raw []byte, harnesses harness.Registry) (Table, error) {
 	}
 	t.ReviewBudget = reviewBudget
 	if len(rt.ReviewSmall) > 0 && string(rt.ReviewSmall) != "null" {
-		small, err := profiles(rt.ReviewSmall, "review_small", harnesses)
+		small, err := c.profiles(rt.ReviewSmall, "review_small")
 		if err != nil {
 			return Table{}, err
 		}
@@ -331,12 +375,13 @@ func parse(raw []byte, harnesses harness.Registry) (Table, error) {
 		}
 		t.ReviewSmallMaxLines = *rt.ReviewSmallMaxLines
 	}
-	rotate, err := checkRotation(rt.Rotate, "rotate", harnesses)
+	rotate, err := c.rotation(rt.Rotate, "rotate", "rotate")
 	if err != nil {
 		return Table{}, err
 	}
 	t.Rotate = rotate
-	if len(t.Rules) == 0 && len(t.Default) == 0 {
+	t.PassedOver = c.passed
+	if len(t.Rules) == 0 && !hasDefault {
 		return Table{}, errors.New("no rules and no default")
 	}
 	return t, nil
@@ -355,10 +400,43 @@ func checkBudget(raw *int64, where string) (int64, error) {
 	return *raw, nil
 }
 
-// checkRotation reads an optional `rotate`: absent (or null) is nil, and a
-// value must be a non-empty array of registered harness kinds. An empty
-// array is a typo, not a way to say none.
-func checkRotation(raw json.RawMessage, where string, harnesses harness.Registry) (Rotation, error) {
+// checker checks a table's profiles and rotations against a registry and
+// collects the entries it passes over.
+type checker struct {
+	harnesses harness.Registry
+	passed    []PassedOver
+}
+
+// kind reads a harness name. ok is false, with no error, when the harness
+// is retired: the entry at where is noted, and its caller leaves it out.
+func (c *checker) kind(name, where string) (_ harness.Kind, ok bool, _ error) {
+	kind, err := c.harnesses.Parse(name)
+	if errors.Is(err, harness.ErrRetired) {
+		c.passed = append(c.passed, PassedOver{Where: where, Harnesses: []harness.Kind{kind}})
+		return "", false, nil
+	}
+	return kind, err == nil, err
+}
+
+// emptied turns what was passed over since mark into the one section it was
+// all of.
+func (c *checker) emptied(mark int, section string) {
+	whole := PassedOver{Where: section}
+	for _, p := range c.passed[mark:] {
+		for _, k := range p.Harnesses {
+			if !slices.Contains(whole.Harnesses, k) {
+				whole.Harnesses = append(whole.Harnesses, k)
+			}
+		}
+	}
+	c.passed = append(c.passed[:mark], whole)
+}
+
+// rotation reads an optional `rotate`: absent (or null) is nil, and a value
+// must be a non-empty array of registered harness kinds. An empty array is a
+// typo, not a way to say none; an array of retired kinds alone is nil. where
+// names the rotation in a refusal, entry in PassedOver.
+func (c *checker) rotation(raw json.RawMessage, where, entry string) (Rotation, error) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil, nil
 	}
@@ -369,19 +447,26 @@ func checkRotation(raw json.RawMessage, where string, harnesses harness.Registry
 	if len(names) == 0 {
 		return nil, fmt.Errorf("%s: `rotate` is an empty array", where)
 	}
-	out := make(Rotation, 0, len(names))
+	var out Rotation
+	mark := len(c.passed)
 	for i, name := range names {
-		kind, err := harnesses.Parse(name)
+		kind, ok, err := c.kind(name, fmt.Sprintf("%s entry %d", entry, i+1))
 		if err != nil {
 			return nil, fmt.Errorf("%s: `rotate` entry %d: %v", where, i+1, err)
 		}
-		out = append(out, kind)
+		if ok {
+			out = append(out, kind)
+		}
+	}
+	if len(out) == 0 {
+		c.emptied(mark, entry)
 	}
 	return out, nil
 }
 
-// profiles reads one profile object or a non-empty array of them.
-func profiles(raw json.RawMessage, where string, harnesses harness.Registry) ([]Profile, error) {
+// profiles reads one profile object or a non-empty array of them. It is
+// empty when every one of them names a retired harness.
+func (c *checker) profiles(raw json.RawMessage, where string) ([]Profile, error) {
 	var list []rawProfile
 	if bytes.HasPrefix(bytes.TrimSpace(raw), []byte("[")) {
 		if err := strictUnmarshal(raw, &list); err != nil {
@@ -397,47 +482,54 @@ func profiles(raw json.RawMessage, where string, harnesses harness.Registry) ([]
 		}
 		list = []rawProfile{one}
 	}
-	out := make([]Profile, 0, len(list))
+	var out []Profile
+	mark := len(c.passed)
 	for j, rp := range list {
-		p, err := checkProfile(rp, harnesses)
+		p, ok, err := c.profile(rp, fmt.Sprintf("%s profile %d", where, j+1))
 		if err != nil {
 			if len(list) > 1 {
 				return nil, fmt.Errorf("%s profile %d: %v", where, j+1, err)
 			}
 			return nil, fmt.Errorf("%s: %v", where, err)
 		}
-		out = append(out, p)
+		if ok {
+			out = append(out, p)
+		}
+	}
+	if len(out) == 0 {
+		c.emptied(mark, where)
 	}
 	return out, nil
 }
 
-// checkProfile is every check a spawn would make, made at load: a known
-// harness, one model name, and an effort that harness takes. A harness is
-// known when it is registered.
-func checkProfile(rp rawProfile, harnesses harness.Registry) (Profile, error) {
+// profile is every check a spawn would make, made at load: a known harness,
+// one model name, and an effort that harness takes. A harness is known when
+// it is registered. ok is false, with no error, for the profile of a retired
+// one, whose model and effort nothing is left to judge.
+func (c *checker) profile(rp rawProfile, where string) (_ Profile, ok bool, _ error) {
 	if strings.TrimSpace(rp.Harness) == "" {
-		return Profile{}, errors.New("`harness` is required")
+		return Profile{}, false, errors.New("`harness` is required")
 	}
-	kind, err := harnesses.Parse(strings.TrimSpace(rp.Harness))
-	if err != nil {
-		return Profile{}, err
+	kind, ok, err := c.kind(rp.Harness, where)
+	if err != nil || !ok {
+		return Profile{}, false, err
 	}
 	model, err := harness.ParseModel(rp.Model)
 	if err != nil {
-		return Profile{}, err
+		return Profile{}, false, err
 	}
 	effort, err := harness.ParseEffort(rp.Effort)
 	if err != nil {
-		return Profile{}, err
+		return Profile{}, false, err
 	}
-	profile, err := harnesses.Lookup(kind)
+	profile, err := c.harnesses.Lookup(kind)
 	if err != nil {
-		return Profile{}, err
+		return Profile{}, false, err
 	}
 	if effort != "" && !profile.Info().SupportsEffort(effort) {
-		return Profile{}, fmt.Errorf("%s does not take effort %s", kind, effort)
+		return Profile{}, false, fmt.Errorf("%s does not take effort %s", kind, effort)
 	}
-	return Profile{Harness: kind, Model: model, Effort: effort}, nil
+	return Profile{Harness: kind, Model: model, Effort: effort}, true, nil
 }
 
 // strictUnmarshal refuses unknown fields: a misspelt key is a profile that

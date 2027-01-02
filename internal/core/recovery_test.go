@@ -80,6 +80,7 @@ func TestRecoverySummaryWordsEachOutcome(t *testing.T) {
 	}{
 		{"nothing to do says nothing", recovery.Result{}, "", false},
 		{"two back", recovery.Result{Items: []recovery.Item{{Project: "a"}, {Project: "a", Crew: "k1"}}}, "recovered 2", false},
+		{"back and not whole", recovery.Result{Items: []recovery.Item{{Project: "a", Crew: "k1", Resumed: true, Warning: "may have missed a line"}}}, "recovered 1; crew a/k1 may have missed a line", false},
 		{"links count", recovery.Result{Fixes: []recovery.Fix{{Step: "worktree", What: "x"}, {Step: "root", What: "y"}}}, "recovered 0; repaired 2 links", false},
 		{"herdr would not start", recovery.Result{Err: errors.New("herdr session s could not be started")}, "1 failed: herdr session s could not be started", true},
 	}

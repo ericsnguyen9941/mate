@@ -57,12 +57,8 @@ type ActionRequest struct {
 // Input as a reply's line is and the news in News; the work board's tick
 // is the work sheet's okay_work, with the row in Input. Nothing else a
 // page typed goes on: an assign hands over Line, the server's own.
-//
-// A page cannot show a pane Mate, so every press is HeadlessOnly
-// (CON-205); the sheet's requests are HeadlessOnly only where the console
-// cannot split its terminal.
 func coreRequest(req ActionRequest) coreapi.ActionRequest {
-	out := coreapi.ActionRequest{Action: coreapi.Action(req.Action), Target: req.Project, HeadlessOnly: true}
+	out := coreapi.ActionRequest{Action: coreapi.Action(req.Action), Target: req.Project}
 	switch {
 	case req.Action == actAddProject:
 		// The new-project form's request (newProjectChoice).

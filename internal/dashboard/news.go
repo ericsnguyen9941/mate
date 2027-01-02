@@ -28,8 +28,8 @@ type NewsResponse struct {
 type ProjectNews struct {
 	Project string `json:"project"`
 	// Logged is whether the project's Mate has a news log at all: a Mate
-	// that never opened one (or is not headless) has none, which is not
-	// the same answer as a log with nothing in it.
+	// that never opened one has none, which is not the same answer as a
+	// log with nothing in it.
 	Logged bool        `json:"logged"`
 	News   []NewsEntry `json:"news"`
 	// Error is why the log could not be read; News is empty then.

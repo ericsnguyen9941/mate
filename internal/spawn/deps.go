@@ -2,25 +2,25 @@ package spawn
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/nguyenngocanh94/mate/internal/config"
 	"github.com/nguyenngocanh94/mate/internal/github"
 	"github.com/nguyenngocanh94/mate/internal/gitx"
 	"github.com/nguyenngocanh94/mate/internal/harness"
+	"github.com/nguyenngocanh94/mate/internal/observability"
 	"github.com/nguyenngocanh94/mate/internal/process"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/runtime/herdr"
-	"github.com/nguyenngocanh94/mate/internal/screen"
-	"github.com/nguyenngocanh94/mate/internal/screen/fixture"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/teardown"
 )
 
 // Meta keys written to `mate/mate.meta`. They are spelled once, here, so the
-// CLI, the tests and later tasks cannot drift apart.
+// CLI, the tests and later tasks cannot drift apart. The pane, tab and
+// workspace are of the Herdr pane an older mate ran an agent in.
 const (
 	MetaHarness   = "harness"
 	MetaAgent     = "agent"
@@ -59,26 +59,30 @@ const (
 	// `budget.crew_tokens`, written only when one of them is set. The
 	// observer's budget check reads it before the project's block.
 	MetaBudget = store.MetaBudget
-	// MetaMode is ModeHeadless for a Mate that runs as a headless host
-	// (CON-78). Absent means the harness's TUI runs in the pane. A stop
-	// keeps it, so a restart comes back in the same mode unless the start
-	// or project.yaml's `mate.mode` names one (headlessMode).
+	// MetaMode is ModeHeadless for every Mate started now (CON-78). Absent
+	// or ModePane is what an older mate wrote for one it ran in a pane
+	// (store.MateInPane). A stop keeps it.
 	MetaMode = store.MetaMateMode
-	// MetaPID and MetaSocket are a headless Mate's host of its own
-	// (CON-225): its pid and the socket it answers on. Such a meta has no
-	// pane, tab or workspace; a stop drops both.
+	// MetaVersion is the mate that prepared a Mate's launch (Deps.Version).
+	// A host outlives the mate that started it and keeps the launch it was
+	// given, so a newer mate renews it (RenewMate).
+	MetaVersion = "mate_version"
+	// MetaPID and MetaSocket are a Mate's host (CON-225): its pid and the
+	// socket it answers on. A Mate's meta has no pane, tab or workspace; a
+	// stop drops both.
 	MetaPID    = store.MetaMatePID
 	MetaSocket = store.MetaMateSocket
 )
 
-// Mate modes (StartRequest.Mode, MetaMode).
+// What MetaMode and project.yaml's `mate.mode` can say. A Mate runs headless
+// only; ModePane is still read, and answered with one line (paneModeNote).
 const (
 	ModePane     = "pane"
 	ModeHeadless = store.MateModeHeadless
 )
 
-// AgentNamePrefix is the first half of a Mate's live Herdr agent name; the
-// project name is the second, so a Mate is `mate-<project>`.
+// AgentNamePrefix is the first half of a Mate's agent name; the project name
+// is the second, so a Mate is `mate-<project>`.
 const AgentNamePrefix = "mate"
 
 // cleanupTimeout bounds a compensation that runs after its caller's context
@@ -88,79 +92,46 @@ const cleanupTimeout = 30 * time.Second
 // cleanupContext is the context a compensation runs under: the caller's
 // values without its cancellation, bounded by cleanupTimeout. A start is
 // most often compensated *because* it was cancelled (the Console quit
-// mid-start), and undoing it with the cancelled context would fail every
-// Herdr call at once and leave the agent running unrecorded.
+// mid-start), and undoing it with the cancelled context would fail at once and
+// leave the agent running unrecorded.
 func cleanupContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 }
 
-// MateTabLabel is the Herdr tab label of the Mate pane.
-const MateTabLabel = "mate"
-
-// Defaults for the timeouts a start depends on. They are generous because
-// the cost of being wrong is asymmetric: a slow harness that is still
-// drawing its banner must not be torn down, while a wedged one is reported
-// with the screen in the error either way.
-const (
-	// DefaultReadinessTimeout is how long Herdr may take to report the agent
-	// idle, done or blocked.
-	DefaultReadinessTimeout = 90 * time.Second
-	// DefaultStartTimeout is `agent start --timeout`. A harness held by a
-	// startup dialog never becomes interactive; the Herdr adapter adopts it
-	// after this timeout and the settle answers the dialog
-	// (docs/plans/pane-state-jev-2026-10-13.md section 5). An agent Herdr
-	// has not listed yet by then is polled for up to 50 s more
-	// (herdr.Herdr's adoption window), so a slow harness keeps the 60 s
-	// a start had before. Herdr accepts > 3000 and <= 300000 ms.
-	DefaultStartTimeout = 10 * time.Second
-)
+// DefaultReadinessTimeout is how long a Mate's host may take to answer. It is
+// generous because the cost of being wrong is asymmetric: a slow one must not
+// be torn down, while a wedged one is reported with its log either way.
+const DefaultReadinessTimeout = 90 * time.Second
 
 // Deps are the collaborators a start or stop needs. The zero value is not
-// usable: Runtime and Harnesses are required. Everything else has a default.
+// usable: Harnesses are required. Everything else has a default.
 type Deps struct {
-	// Runtime is the Herdr adapter. Tests pass runtime.NewFake().
-	Runtime runtime.Adapter
-	// DefaultMode is the Mate's mode when neither the start, project.yaml
-	// nor the last run names one. LiveDeps sets ModeHeadless (2026-10-15);
-	// empty is ModePane.
-	DefaultMode string
-	// MateNeedsHeadless refuses a Mate on a harness without headless turns
-	// (harness.HeadlessTurns), pane mode included: a Mate runs only on such
-	// a harness (CON-236, the captain's call of 2026-11-06). LiveDeps sets
-	// it; false lets a test start a Mate on any harness the other rules
-	// take.
-	MateNeedsHeadless bool
-	// HostStopWait bounds how long a stop lets a headless Mate finish its
-	// turn; zero means HostStopWait.
+	// HostStopWait bounds how long a stop lets a Mate finish its turn; zero
+	// means HostStopWait.
 	HostStopWait time.Duration
-	// Hosts starts and signals a headless Mate's host, a process of its
-	// own outside Herdr (CON-225). Nil means ExecHosts.
+	// Hosts starts and signals a Mate's host, a process of its own
+	// (CON-225), and starts a crew's. Nil means ExecHosts.
 	Hosts HostProcesses
+	// Processes runs lsof, which says whether the agent of a Mate or a crew
+	// that an older mate ran in a pane still runs (agentIn). Nil means the
+	// real one.
+	Processes process.Runner
 	// Harnesses are the harnesses a start may launch and a stop may meet.
 	// The zero Registry holds none, so every start is refused; cmd/mate
 	// passes catalog.Default().
 	Harnesses harness.Registry
-	// Names is the live agent-name registry. Nil means a fresh in-process
-	// one, which is what a one-shot CLI invocation wants.
-	Names runtime.LiveNameRegistry
-	// ConfigHome is the Herdr config home used to resolve socket paths.
-	// Empty means the environment's (HERDR_CONFIG_PATH, XDG_CONFIG_HOME,
-	// then $HOME/.config).
-	ConfigHome string
 	// Binary is the absolute path of the mate binary the Mate invokes.
 	// Empty means os.Executable.
 	Binary string
-	// ReadinessTimeout bounds the wait for Herdr to report the agent ready.
+	// Version is the version of this mate, which a Mate's meta records with
+	// its launch (MetaVersion); empty records none, and renews no Mate.
+	Version string
+	// ReadinessTimeout bounds the wait for a Mate's host to answer on its
+	// socket. Zero means DefaultReadinessTimeout.
 	ReadinessTimeout time.Duration
-	// StartupPromptTimeout bounds the startup-screen settle. Zero means the
-	// readiness timeout: the settle runs just before the readiness wait and
-	// gets the same budget.
-	StartupPromptTimeout time.Duration
-	// StartTimeout is passed to `agent start --timeout`.
-	StartTimeout time.Duration
-	// BriefDeliveryTimeout bounds the wait for a crew pane to leave idle
-	// after the brief prompt. Zero means DefaultBriefDeliveryTimeout.
-	BriefDeliveryTimeout time.Duration
+	// CrewHostTimeout bounds the wait for a crew's agent to take its first
+	// message. Zero means DefaultCrewHostTimeout.
+	CrewHostTimeout time.Duration
 	// GitHub is the `gh` pull request delivery merges and checks with
 	// (docs/mvp.md M18). The zero value is the real gh.
 	GitHub github.Client
@@ -174,46 +145,19 @@ type Deps struct {
 	// teardown command; LiveDeps adds the process sweep. What a toolchain
 	// starts is the teardown command's job (CON-146).
 	Cleaner Cleaner
-	// Sleep is the pause between pane polls; tests shorten it.
+	// Sleep is the pause between two looks at a host; tests shorten it.
 	Sleep func(ctx context.Context, d time.Duration) error
 	// Now is the clock the meta's timestamps come from.
 	Now func() time.Time
 	// NewSessionID mints the Claude session uuid; tests make it
 	// deterministic. Nil means uuid.NewString.
 	NewSessionID func() string
-	// Observer reads the pane during the startup settle (settle.go). Nil
-	// means the fixture observer (internal/screen/fixture).
-	Observer screen.Observer
 }
 
-// LiveOption changes what LiveDeps builds.
-type LiveOption func(*liveOptions)
-
-type liveOptions struct {
-	herdrBinary string
-}
-
-// WithHerdrBinary makes the adapter run the herdr executable at path instead
-// of the "herdr" on PATH. The console passes the one its stage column runs,
-// which can be where the console's PATH does not reach (CON-189).
-func WithHerdrBinary(path string) LiveOption {
-	return func(o *liveOptions) { o.herdrBinary = path }
-}
-
-// LiveDeps is what the CLI uses: the real Herdr adapter over os/exec, and
-// the harnesses the binary was built with. The name registry is shared with
-// the adapter, which re-reserves the name at start; without one StartAgent
-// refuses outright. Given no option, the adapter runs the "herdr" on PATH.
-func LiveDeps(harnesses harness.Registry, opts ...LiveOption) Deps {
-	var o liveOptions
-	for _, opt := range opts {
-		opt(&o)
-	}
-	names := runtime.NewMemoryNameRegistry()
-	rt := herdr.NewHerdr(process.ExecRunner{})
-	rt.Binary = o.herdrBinary
-	rt.Names = names
-	return Deps{Runtime: rt, Harnesses: harnesses, Names: names, DefaultMode: ModeHeadless, MateNeedsHeadless: true, Cleaner: teardown.Live()}
+// LiveDeps is what the CLI uses: the harnesses the binary was built with, and
+// this machine's processes.
+func LiveDeps(harnesses harness.Registry) Deps {
+	return Deps{Harnesses: harnesses, Cleaner: teardown.Live(), Version: config.Version}
 }
 
 // Cleaner is what a crew stop asks to tear a worktree's resources down.
@@ -235,14 +179,12 @@ func (d Deps) defaultHarness(recorded string, role harness.AgentRole) (harness.K
 	if strings.TrimSpace(recorded) == "" {
 		return d.Harnesses.Default(role)
 	}
-	return d.Harnesses.Parse(recorded)
-}
-
-func (d Deps) names() runtime.LiveNameRegistry {
-	if d.Names != nil {
-		return d.Names
+	kind, err := d.Harnesses.Parse(recorded)
+	if err != nil {
+		// Nobody typed this name: say which file holds it.
+		return "", observability.WrapError(observability.CodeUsage, fmt.Sprintf("workspace.yaml's default %s harness", role), err)
 	}
-	return runtime.NewMemoryNameRegistry()
+	return kind, nil
 }
 
 func (d Deps) readinessTimeout() time.Duration {
@@ -252,18 +194,11 @@ func (d Deps) readinessTimeout() time.Duration {
 	return DefaultReadinessTimeout
 }
 
-func (d Deps) startupPromptTimeout() time.Duration {
-	if d.StartupPromptTimeout > 0 {
-		return d.StartupPromptTimeout
+func (d Deps) crewHostTimeout() time.Duration {
+	if d.CrewHostTimeout > 0 {
+		return d.CrewHostTimeout
 	}
-	return d.readinessTimeout()
-}
-
-func (d Deps) briefDeliveryTimeout() time.Duration {
-	if d.BriefDeliveryTimeout > 0 {
-		return d.BriefDeliveryTimeout
-	}
-	return DefaultBriefDeliveryTimeout
+	return DefaultCrewHostTimeout
 }
 
 // git is the git command surface the crew saga uses. A Deps with no Git
@@ -285,13 +220,6 @@ func (d Deps) worktrees() Worktrees {
 	return GitWorktrees{Git: d.git()}
 }
 
-func (d Deps) startTimeout() time.Duration {
-	if d.StartTimeout > 0 {
-		return d.StartTimeout
-	}
-	return DefaultStartTimeout
-}
-
 func (d Deps) now() time.Time {
 	if d.Now != nil {
 		return d.Now()
@@ -299,11 +227,18 @@ func (d Deps) now() time.Time {
 	return time.Now().UTC()
 }
 
-func (d Deps) observer() screen.Observer {
-	if d.Observer != nil {
-		return d.Observer
+// sleeper is the wait between two looks; tests shorten it.
+type sleeper func(ctx context.Context, d time.Duration) error
+
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
 	}
-	return fixture.New()
 }
 
 func (d Deps) sleep() sleeper {
@@ -323,52 +258,4 @@ func (d Deps) binary() (string, error) {
 		return "", err
 	}
 	return exe, nil
-}
-
-// configHome resolves the Herdr config home the session socket lives under.
-// It mirrors what the Herdr adapter does for its own default, because
-// SessionSpec requires the caller to name it.
-func (d Deps) configHome() (string, error) {
-	home := strings.TrimSpace(d.ConfigHome)
-	if home == "" {
-		home = herdrConfigHomeFromEnv()
-	}
-	if home == "" {
-		return "", errUsage("cannot resolve the Herdr config home: set HERDR_CONFIG_PATH, XDG_CONFIG_HOME or HOME")
-	}
-	return home, nil
-}
-
-func herdrConfigHomeFromEnv() string {
-	if v := strings.TrimSpace(os.Getenv("HERDR_CONFIG_PATH")); v != "" {
-		return v
-	}
-	if v := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); v != "" {
-		return v
-	}
-	if home := strings.TrimSpace(os.Getenv("HOME")); home != "" {
-		return filepath.Join(home, ".config")
-	}
-	return ""
-}
-
-// sessionSpec names the workspace's Herdr session. The name is the one
-// stored in workspace.yaml at Init, so moving or re-resolving the workspace
-// never renames a live session; the owning id is derived from the resolved
-// root path.
-func (d Deps) sessionSpec(w *store.Workspace) (runtime.SessionSpec, error) {
-	home, err := d.configHome()
-	if err != nil {
-		return runtime.SessionSpec{}, err
-	}
-	id, err := runtime.ParseWorkspaceID(store.SessionName(w.Root()))
-	if err != nil {
-		return runtime.SessionSpec{}, err
-	}
-	return runtime.SessionSpec{
-		WorkspaceID: id,
-		Name:        w.Session(),
-		ConfigHome:  home,
-		Names:       d.names(),
-	}, nil
 }

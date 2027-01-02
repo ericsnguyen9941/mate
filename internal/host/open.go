@@ -48,25 +48,19 @@ func Open(kind Kind, opt Options) Host {
 	}
 }
 
-// AttachArgv is the program a stage column runs to show an agent.
-// --takeover: the stage is where the captain asked to see this agent, so it
-// takes the agent's terminal from any client still holding it - one the
-// captain attached elsewhere, or one left by an earlier console. Without
-// it herdr refuses ("already has an attached client") and the attach exits
-// at once.
-func AttachArgv(herdr, session, agent string) []string {
-	return []string{ResolveExec(orDefault(herdr, "herdr")), "--session", session, "agent", "attach", agent, "--takeover"}
-}
-
-// REPLArgv is the program a stage column runs to show a headless Mate
-// (CON-224): its REPL, as a client of the Mate's host. A headless Mate has
-// no TUI to attach to, and its host is not a pane the stage may lean on
-// (CON-216). The REPL is the column's own process, so a stage that shows
-// another row, or closes, ends it and leaves the host running. --in-pane:
-// ^C never closes it, as it never closed the Mate's pane the stage
-// attached before.
+// REPLArgv is the program a stage column runs to show a Mate (CON-224): its
+// REPL, as a client of the Mate's host. A Mate has no TUI to attach to, and
+// its host is not a pane the stage may lean on (CON-216). The REPL is the
+// column's own process, so a stage that shows another row, or closes, ends it
+// and leaves the host running. --in-pane: ^C never closes it.
 func REPLArgv(mate, workspace, project string) []string {
 	return []string{ResolveExec(orDefault(mate, "mate")), "mate-agent", "repl", project, "--workspace", workspace, "--in-pane"}
+}
+
+// FollowArgv is the program a stage column runs to show a crew that has no
+// terminal of its own: its log as it grows, read only.
+func FollowArgv(mate, workspace, project, crew string) []string {
+	return []string{ResolveExec(orDefault(mate, "mate")), "peek", project, crew, "--follow", "--lines", "200", "--workspace", workspace}
 }
 
 func orDefault(s, def string) string {

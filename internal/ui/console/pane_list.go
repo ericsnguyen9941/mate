@@ -382,7 +382,7 @@ func (m Model) agentRowLines(p framePlan, name gline, bang int, failed bool, wor
 	return []gline{line1, line2}
 }
 
-// mateAgent is the Mate's Herdr agent name, or "".
+// mateAgent is the Mate's agent name, or "".
 func (m Model) mateAgent(mate query.MateNode) string {
 	if mate.AgentName.IsKnown() {
 		return mate.AgentName.Value

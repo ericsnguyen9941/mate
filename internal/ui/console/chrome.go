@@ -177,9 +177,9 @@ func (m Model) footerMessage() footerMsg {
 	if m.msg.text != "" {
 		return m.msg
 	}
-	// Recovery outranks the opening notice and the runtime notice: while it
-	// runs, Herdr being down is the thing it is fixing, and afterwards its
-	// summary is the news.
+	// Recovery outranks the opening notice and the engine's own: while it
+	// runs, agents that are gone are the thing it is fixing, and afterwards
+	// its summary is the news.
 	if r := m.tree.Recovery; r.Line != "" {
 		switch {
 		case r.Failed:
@@ -194,9 +194,9 @@ func (m Model) footerMessage() footerMsg {
 	if m.notice != "" {
 		return warnMsg(m.notice)
 	}
-	// The runtime being down outranks the daemon's and the loader's own
-	// notices: while Herdr cannot be reached, both are describing a picture
-	// nobody can refresh, and the reader's first need is to know that.
+	// The engine's own notice - a host that died, a timeline that is behind -
+	// outranks the daemon's and the loader's: both describe a picture made
+	// from what it could not read.
 	if m.tree.Runtime.Notice != "" {
 		return warnMsg(m.tree.Runtime.Notice)
 	}
@@ -307,10 +307,9 @@ func (m Model) crewByID(id string) (query.CrewNode, bool) {
 }
 
 // daemonFooterMsg is the auto daemon's standing refusal line, taken verbatim
-// from the notice the daemon recorded: internal/send already names which
-// composer state it observed and quotes the screen it read that from, and a
-// reader deciding whether to take the Mate's composer back needs that
-// observation rather than a reworded summary of it.
+// from the notice the daemon recorded: it already says what the Mate does,
+// and a reader deciding whether to take the chat back needs that rather than a
+// reworded summary of it.
 //
 // The newest notice wins when more than one Project has one, and its Project
 // is named, because the reader is looking at one Project's rows and the line

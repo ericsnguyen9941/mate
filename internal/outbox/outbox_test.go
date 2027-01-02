@@ -2,7 +2,6 @@ package outbox_test
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,21 +9,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/harness/catalog"
-	"github.com/nguyenngocanh94/mate/internal/harness/claude"
+	"github.com/nguyenngocanh94/mate/internal/matehost"
+	"github.com/nguyenngocanh94/mate/internal/matehost/matehosttest"
 	"github.com/nguyenngocanh94/mate/internal/outbox"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/screen"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
-// The rules of docs/mvp.md task 30, each against runtime.Fake panes and a
-// fake clock: busy then empty sends exactly once, a composer the captain is
-// typing into never receives anything, a restart mid-queue resumes and still
-// sends once, a duplicate is not queued again, and five minutes of waiting is
-// a `wedged` incident on the Mate that the next delivery resolves.
+// The rules of docs/mvp.md task 30, each against a host whose state the test
+// sets and a fake clock: busy then idle sends exactly once, a Mate with the
+// captain's own message waiting receives nothing, a restart mid-queue resumes
+// and still sends once, a duplicate is not queued again, and five minutes of
+// waiting is a `wedged` incident on the Mate that the next delivery resolves.
 
 const project = "shop"
 
@@ -52,19 +50,27 @@ type instant struct{}
 func (instant) Sleep(ctx context.Context, _ time.Duration) error { return ctx.Err() }
 
 type fixture struct {
-	t         *testing.T
-	ws        *store.Workspace
-	rt        *runtime.Fake
-	clock     *fakeClock
-	handle    runtime.AgentHandle
-	handleErr error
+	t     *testing.T
+	ws    *store.Workspace
+	host  *matehosttest.Host
+	clock *fakeClock
 	// harnesses is what deps registers: the catalog, unless a test swaps it.
 	harnesses harness.Registry
 }
 
+// newFixture is a workspace whose Mate runs and is idle.
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	ws, err := store.Init(t.TempDir(), store.Defaults{})
+	f := workspaceFixture(t)
+	f.mate("claude", "")
+	f.host = matehosttest.Start(t, f.ws.MateDir(project))
+	return f
+}
+
+// workspaceFixture is a workspace with a project and no Mate.
+func workspaceFixture(t *testing.T) *fixture {
+	t.Helper()
+	ws, err := store.Init(matehosttest.Dir(t), store.Defaults{})
 	if err != nil {
 		t.Fatalf("store.Init: %v", err)
 	}
@@ -75,32 +81,28 @@ func newFixture(t *testing.T) *fixture {
 	if err := ws.AddProject(project, store.ProjectConfig{Repos: []store.RepoConfig{{Path: repo, DefaultBranch: "main"}}}); err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	rt := runtime.NewFake()
-	handle := runtime.AgentHandle{
-		Session: runtime.SessionHandle{Name: "fm-lab-test"},
-		Name:    "mate-" + project,
-		RawID:   project,
-		Kind:    claude.KindClaude,
-		Tab:     runtime.TabHandle{PaneID: "w1:p1"},
-	}
-	rt.PutAgent(handle, runtime.AgentIdle)
-	rt.SetReadOutput(handle, claudeScreen(""))
-	return &fixture{t: t, ws: ws, rt: rt, clock: &fakeClock{now: start}, handle: handle, harnesses: catalog.Default()}
+	return &fixture{t: t, ws: ws, clock: &fakeClock{now: start}, harnesses: catalog.Default()}
 }
 
-func (f *fixture) deps() outbox.Deps {
-	return outbox.Deps{
-		Harnesses: f.harnesses,
-		Runtime:   f.rt,
-		Handle: func(context.Context, string) (runtime.AgentHandle, harness.Kind, error) {
-			if f.handleErr != nil {
-				return runtime.AgentHandle{}, "", f.handleErr
-			}
-			return f.handle, claude.KindClaude, nil
-		},
-		Clock:   f.clock,
-		Sleeper: instant{},
+// mate records a running Mate on the harness, with its transcript when it is
+// known.
+func (f *fixture) mate(kind, transcript string) {
+	f.t.Helper()
+	meta := map[string]string{"harness": kind, "agent": "mate-" + project, store.MetaMateMode: store.MateModeHeadless}
+	if transcript != "" {
+		meta[outbox.MateMetaTranscript] = transcript
 	}
+	if err := f.ws.WriteMateMeta(project, meta); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// busy and idle are the Mate in a turn and between turns.
+func (f *fixture) busy() { f.host.Set(matehost.State{Busy: true}) }
+func (f *fixture) idle() { f.host.Set(matehost.State{}) }
+
+func (f *fixture) deps() outbox.Deps {
+	return outbox.Deps{Harnesses: f.harnesses, Clock: f.clock, Sleeper: instant{}}
 }
 
 // sender is a sender over its own workspace handle, the way each console
@@ -130,13 +132,8 @@ func (f *fixture) drain(s *outbox.Sender) {
 	}
 }
 
-func (f *fixture) typed() []string {
-	var out []string
-	for _, s := range f.rt.SentText {
-		out = append(out, s.Text)
-	}
-	return out
-}
+// delivered are the lines the Mate's host took.
+func (f *fixture) delivered() []string { return f.host.Lines() }
 
 func (f *fixture) items() []store.OutboxItem {
 	f.t.Helper()
@@ -165,24 +162,14 @@ func (f *fixture) incidents() []store.IncidentEntry {
 	return entries
 }
 
-const rule = "─────────────────────────────────────────"
-
-func claudeScreen(content string) string {
-	return "some transcript\n" + rule + "\n❯ " + content + "\n" + rule + "\n  Sonnet 5 · medium\n"
-}
-
-func claudeBusyScreen() string {
-	return "some transcript\n✶ Pollinating…\n" + rule + "\n❯ \n" + rule + "\n"
-}
-
 const resolveLine = `resolve: k3 asked: "pick A or B" — read /w/crews/k3.status, decide, and answer with mate send shop k3 "<one line>"`
 
-// Busy, then empty: the line waits, is typed once on the first empty
-// composer, and is recorded in sent.log exactly as the old synchronous
-// [assign] recorded it.
-func TestABusyMateGetsTheLineOnceItsComposerEmpties(t *testing.T) {
+// Busy, then idle: the line waits, is delivered once on the first idle pass,
+// and is recorded in sent.log exactly as the old synchronous [assign] recorded
+// it.
+func TestABusyMateGetsTheLineOnceItsTurnEnds(t *testing.T) {
 	f := newFixture(t)
-	f.rt.SetReadOutput(f.handle, claudeBusyScreen())
+	f.busy()
 	s := f.sender()
 	f.assign(s, "crews/k3.status@0", resolveLine)
 
@@ -190,50 +177,45 @@ func TestABusyMateGetsTheLineOnceItsComposerEmpties(t *testing.T) {
 		f.drain(s)
 		f.clock.Advance(outbox.DefaultInterval)
 	}
-	if typed := f.typed(); len(typed) != 0 {
-		t.Fatalf("typed %#v into a Mate mid-turn", typed)
+	if lines := f.delivered(); len(lines) != 0 {
+		t.Fatalf("delivered %#v to a Mate mid-turn", lines)
 	}
 	items := f.items()
 	if len(items) != 1 || !items[0].Queued() || items[0].Attempts != 3 {
 		t.Fatalf("outbox = %+v, want one queued item tried three times", items)
 	}
-	if !strings.Contains(items[0].LastRefusal, "mid-turn") {
-		t.Fatalf("last refusal = %q, want internal/send's own busy observation", items[0].LastRefusal)
+	if !strings.Contains(items[0].LastRefusal, matehost.ErrBusy.Error()) {
+		t.Fatalf("last refusal = %q, want the host's busy answer", items[0].LastRefusal)
 	}
 	if sent := f.sent(); len(sent) != 0 {
 		t.Fatalf("sent.log = %+v before anything was delivered", sent)
 	}
 
-	f.rt.SetReadOutput(f.handle, claudeScreen(""))
+	f.idle()
 	for i := 0; i < 3; i++ {
 		f.drain(s)
 		f.clock.Advance(outbox.DefaultInterval)
 	}
 
-	typed := f.typed()
-	if len(typed) != 1 || typed[0] != send.Marker+resolveLine {
-		t.Fatalf("typed %#v, want the marked line exactly once", typed)
+	lines := f.delivered()
+	if len(lines) != 1 || lines[0] != deliver.Marker+resolveLine {
+		t.Fatalf("delivered %#v, want the marked line exactly once", lines)
 	}
 	items = f.items()
 	if items[0].State != store.OutboxSent || !items[0].SentAt.Equal(start.Add(3*outbox.DefaultInterval)) {
-		t.Fatalf("outbox = %+v, want it sent on the first empty pass", items)
+		t.Fatalf("outbox = %+v, want it sent on the first idle pass", items)
 	}
 	sent := f.sent()
 	if len(sent) != 1 || sent[0].Source != store.SourceApp || sent[0].Target != store.TargetMate || sent[0].Text != resolveLine {
 		t.Fatalf("sent.log = %+v, want one app -> mate line without the marker", sent)
 	}
-	for _, call := range f.rt.Calls {
-		if call == "PromptAgent" {
-			t.Fatalf("the outbox used herdr agent prompt; calls = %v", f.rt.Calls)
-		}
-	}
 }
 
-// The captain typing into the Mate's composer is Pending, and Pending is
-// theirs: however long it lasts, nothing is typed over it.
-func TestAComposerTheCaptainIsTypingIntoNeverReceivesTheLine(t *testing.T) {
+// A message the captain sent that waits for its turn is theirs, and goes
+// first: however long it waits, no line is delivered over it.
+func TestACaptainsMessageWaitingKeepsTheLineQueued(t *testing.T) {
 	f := newFixture(t)
-	f.rt.SetReadOutput(f.handle, claudeScreen("let me think about th"))
+	f.host.Set(matehost.State{Queued: 1})
 	s := f.sender()
 	f.assign(s, "crews/k3.status@0", resolveLine)
 
@@ -241,15 +223,12 @@ func TestAComposerTheCaptainIsTypingIntoNeverReceivesTheLine(t *testing.T) {
 		f.drain(s)
 		f.clock.Advance(outbox.DefaultInterval)
 	}
-	if typed := f.typed(); len(typed) != 0 {
-		t.Fatalf("typed %#v over the captain's own text", typed)
-	}
-	if keys := f.rt.SentKeys; len(keys) != 0 {
-		t.Fatalf("pressed %+v into a composer holding the captain's text", keys)
+	if lines := f.delivered(); len(lines) != 0 {
+		t.Fatalf("delivered %#v ahead of the captain's own message", lines)
 	}
 	items := f.items()
-	if !items[0].Queued() || !strings.Contains(items[0].LastRefusal, "unsubmitted text") {
-		t.Fatalf("outbox = %+v, want it queued with the pending refusal", items)
+	if !items[0].Queued() || !strings.Contains(items[0].LastRefusal, matehost.ErrQueued.Error()) {
+		t.Fatalf("outbox = %+v, want it queued with the host's refusal", items)
 	}
 }
 
@@ -258,19 +237,19 @@ func TestAComposerTheCaptainIsTypingIntoNeverReceivesTheLine(t *testing.T) {
 // running - finds nothing left to send.
 func TestARestartMidQueueResumesAndSendsOnce(t *testing.T) {
 	f := newFixture(t)
-	f.rt.SetReadOutput(f.handle, claudeBusyScreen())
+	f.busy()
 	before := f.sender()
 	f.assign(before, "crews/k3.status@0", resolveLine)
 	f.drain(before)
 
-	f.rt.SetReadOutput(f.handle, claudeScreen(""))
+	f.idle()
 	after := f.sender()
 	f.drain(after)
 	f.drain(after)
 	f.drain(before)
 
-	if typed := f.typed(); len(typed) != 1 {
-		t.Fatalf("typed %#v across a restart, want exactly one line", typed)
+	if lines := f.delivered(); len(lines) != 1 {
+		t.Fatalf("delivered %#v across a restart, want exactly one line", lines)
 	}
 	if sent := f.sent(); len(sent) != 1 {
 		t.Fatalf("sent.log = %+v, want one line", sent)
@@ -278,9 +257,9 @@ func TestARestartMidQueueResumesAndSendsOnce(t *testing.T) {
 }
 
 // Two senders racing for the same item - the console's loop and an
-// [assign]'s immediate attempt - still type it once: the attempt runs under
+// [assign]'s immediate attempt - still deliver it once: the attempt runs under
 // the outbox's writers' lock.
-func TestTwoSendersRacingTypeOneItemOnce(t *testing.T) {
+func TestTwoSendersRacingDeliverOneItemOnce(t *testing.T) {
 	f := newFixture(t)
 	f.assign(f.sender(), "crews/k3.status@0", resolveLine)
 
@@ -296,19 +275,19 @@ func TestTwoSendersRacingTypeOneItemOnce(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if typed := f.typed(); len(typed) != 1 {
-		t.Fatalf("typed %#v from four racing senders, want one line", typed)
+	if lines := f.delivered(); len(lines) != 1 {
+		t.Fatalf("delivered %#v from four racing senders, want one line", lines)
 	}
 }
 
 // The crash window: sent.log is written right after a verified send and the
 // outbox is rewritten after that. A sender that dies between the two leaves
 // the item queued with its line already in sent.log; the next sender marks it
-// sent from that record instead of typing it again.
-func TestALineAlreadyInSentLogIsNotTypedAgain(t *testing.T) {
+// sent from that record instead of delivering it again.
+func TestALineAlreadyInSentLogIsNotDeliveredAgain(t *testing.T) {
 	f := newFixture(t)
 	s := f.sender()
-	f.rt.SetReadOutput(f.handle, claudeBusyScreen())
+	f.busy()
 	f.assign(s, "crews/k3.status@0", resolveLine)
 	if err := f.ws.AppendSent(project, store.SentEntry{
 		Time: start, Source: store.SourceApp, Target: store.TargetMate, Text: resolveLine,
@@ -316,7 +295,7 @@ func TestALineAlreadyInSentLogIsNotTypedAgain(t *testing.T) {
 		t.Fatalf("AppendSent: %v", err)
 	}
 
-	f.rt.SetReadOutput(f.handle, claudeScreen(""))
+	f.idle()
 	got, err := s.Attempt(context.Background(), project)
 	if err != nil {
 		t.Fatalf("Attempt: %v", err)
@@ -324,8 +303,8 @@ func TestALineAlreadyInSentLogIsNotTypedAgain(t *testing.T) {
 	if !got.Delivered {
 		t.Fatalf("attempt = %+v, want the item found delivered", got)
 	}
-	if typed := f.typed(); len(typed) != 0 {
-		t.Fatalf("typed %#v although sent.log already holds the line", typed)
+	if lines := f.delivered(); len(lines) != 0 {
+		t.Fatalf("delivered %#v although sent.log already holds the line", lines)
 	}
 	if items := f.items(); items[0].State != store.OutboxSent {
 		t.Fatalf("outbox = %+v, want the item marked sent", items)
@@ -336,7 +315,7 @@ func TestALineAlreadyInSentLogIsNotTypedAgain(t *testing.T) {
 // was sent; the earlier item comes back so the caller can say when.
 func TestADuplicateAssignIsNotQueuedAgain(t *testing.T) {
 	f := newFixture(t)
-	f.rt.SetReadOutput(f.handle, claudeBusyScreen())
+	f.busy()
 	s := f.sender()
 	first := f.assign(s, "crews/k3.status@0", resolveLine)
 	if first.Duplicate {
@@ -349,15 +328,15 @@ func TestADuplicateAssignIsNotQueuedAgain(t *testing.T) {
 		t.Fatalf("second enqueue = %+v, want the first item back as a duplicate", again)
 	}
 
-	f.rt.SetReadOutput(f.handle, claudeScreen(""))
+	f.idle()
 	f.drain(s)
 	third := f.assign(s, "crews/k3.status@0", resolveLine)
 	if !third.Duplicate || third.Item.State != store.OutboxSent {
 		t.Fatalf("enqueue after the send = %+v, want the sent item back as a duplicate", third)
 	}
 	f.drain(s)
-	if typed := f.typed(); len(typed) != 1 {
-		t.Fatalf("typed %#v, want the one line", typed)
+	if lines := f.delivered(); len(lines) != 1 {
+		t.Fatalf("delivered %#v, want the one line", lines)
 	}
 	if items := f.items(); len(items) != 1 {
 		t.Fatalf("outbox = %+v, want one item", items)
@@ -373,7 +352,7 @@ func TestADuplicateAssignIsNotQueuedAgain(t *testing.T) {
 // delivery resolves it.
 func TestFiveMinutesQueuedWedgesTheMateAndTheNextSendResolvesIt(t *testing.T) {
 	f := newFixture(t)
-	f.rt.SetReadOutput(f.handle, claudeBusyScreen())
+	f.busy()
 	s := f.sender()
 	f.assign(s, "crews/k3.status@0", resolveLine)
 
@@ -395,45 +374,58 @@ func TestFiveMinutesQueuedWedgesTheMateAndTheNextSendResolvesIt(t *testing.T) {
 		opened[0].State != store.IncidentOpen {
 		t.Fatalf("incidents = %+v, want one open wedged incident on the Mate", opened)
 	}
-	if !strings.Contains(opened[0].Text, "5m0s") || !strings.Contains(opened[0].Text, "mid-turn") {
+	if !strings.Contains(opened[0].Text, "5m0s") || !strings.Contains(opened[0].Text, matehost.ErrBusy.Error()) {
 		t.Fatalf("incident text = %q, want how long and why", opened[0].Text)
 	}
 
-	f.rt.SetReadOutput(f.handle, claudeScreen(""))
+	f.idle()
 	f.drain(s)
 	resolved := f.incidents()
 	if len(resolved) != 2 || resolved[1].State != store.IncidentResolved ||
 		resolved[1].Crew != outbox.MateCrew || resolved[1].Kind != outbox.WedgedKind {
 		t.Fatalf("incidents = %+v, want the wedge resolved by the delivery", resolved)
 	}
-	if typed := f.typed(); len(typed) != 1 {
-		t.Fatalf("typed %#v, want the one line", typed)
+	if lines := f.delivered(); len(lines) != 1 {
+		t.Fatalf("delivered %#v, want the one line", lines)
 	}
 }
 
 // A Mate that is not running is the other way a line fails to arrive, and it
-// waits on the same clock and wedges the same way, naming the cause.
+// waits on the same clock and wedges the same way, naming the cause. One an
+// older mate left in a pane counts as not running: nothing reaches it.
 func TestAMissingMateKeepsTheLineQueuedAndWedges(t *testing.T) {
-	f := newFixture(t)
-	f.handleErr = errors.New("the Mate of shop is not running")
-	s := f.sender()
-	f.assign(s, "crews/k3.status@0", resolveLine)
-	f.drain(s)
-	f.clock.Advance(outbox.DefaultWedgedAfter)
-	f.drain(s)
+	for _, tc := range []struct {
+		name, cause string
+		meta        map[string]string
+	}{
+		{"none started", "not running", map[string]string{"harness": "claude"}},
+		{"in a pane", "start it again", map[string]string{"harness": "claude", "agent": "mate-" + project, "pane": "w1:p1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			if err := f.ws.WriteMateMeta(project, tc.meta); err != nil {
+				t.Fatal(err)
+			}
+			s := f.sender()
+			f.assign(s, "crews/k3.status@0", resolveLine)
+			f.drain(s)
+			f.clock.Advance(outbox.DefaultWedgedAfter)
+			f.drain(s)
 
-	if items := f.items(); !items[0].Queued() || !strings.Contains(items[0].LastRefusal, "not running") {
-		t.Fatalf("outbox = %+v, want the line still queued with the cause", items)
-	}
-	got := f.incidents()
-	if len(got) != 1 || !strings.Contains(got[0].Text, "not running") {
-		t.Fatalf("incidents = %+v, want a wedged incident naming the cause", got)
-	}
+			if items := f.items(); !items[0].Queued() || !strings.Contains(items[0].LastRefusal, tc.cause) {
+				t.Fatalf("outbox = %+v, want the line still queued with the cause", items)
+			}
+			got := f.incidents()
+			if len(got) != 1 || !strings.Contains(got[0].Text, tc.cause) {
+				t.Fatalf("incidents = %+v, want a wedged incident naming the cause", got)
+			}
 
-	f.handleErr = nil
-	f.drain(s)
-	if typed := f.typed(); len(typed) != 1 {
-		t.Fatalf("typed %#v once the Mate was back, want the line", typed)
+			f.mate("claude", "")
+			f.drain(s)
+			if lines := f.delivered(); len(lines) != 1 {
+				t.Fatalf("delivered %#v once the Mate was back, want the line", lines)
+			}
+		})
 	}
 }
 
@@ -446,12 +438,12 @@ func TestOnePassTriesOnlyTheOldestItem(t *testing.T) {
 	f.assign(s, "crews/k9.status@0", "resolve: second")
 
 	f.drain(s)
-	if typed := f.typed(); len(typed) != 1 || typed[0] != send.Marker+"resolve: first" {
-		t.Fatalf("typed %#v, want the oldest line alone", typed)
+	if lines := f.delivered(); len(lines) != 1 || lines[0] != deliver.Marker+"resolve: first" {
+		t.Fatalf("delivered %#v, want the oldest line alone", lines)
 	}
 	f.drain(s)
-	if typed := f.typed(); len(typed) != 2 || typed[1] != send.Marker+"resolve: second" {
-		t.Fatalf("typed %#v, want the second line on the next pass", typed)
+	if lines := f.delivered(); len(lines) != 2 || lines[1] != deliver.Marker+"resolve: second" {
+		t.Fatalf("delivered %#v, want the second line on the next pass", lines)
 	}
 }
 
@@ -465,8 +457,8 @@ func TestAnAssignIsDeliveredInManualMode(t *testing.T) {
 	s := f.sender()
 	f.assign(s, "crews/k3.status@0", resolveLine)
 	f.drain(s)
-	if typed := f.typed(); len(typed) != 1 {
-		t.Fatalf("typed %#v, want the assign delivered in manual mode", typed)
+	if lines := f.delivered(); len(lines) != 1 {
+		t.Fatalf("delivered %#v, want the assign delivered in manual mode", lines)
 	}
 }
 
@@ -505,8 +497,8 @@ func TestStartDeliversAndStopEndsIt(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	s.Stop()
-	if typed := f.typed(); len(typed) != 1 {
-		t.Fatalf("typed %#v, want the running loop to deliver once", typed)
+	if lines := f.delivered(); len(lines) != 1 {
+		t.Fatalf("delivered %#v, want the running loop to deliver once", lines)
 	}
 }
 
@@ -523,7 +515,7 @@ func TestMaintenanceHoldsQueuedDeliveryUntilRefreshEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := sender.Attempt(context.Background(), project)
-	if err != nil || got.Delivered || len(f.rt.SentText) != 0 {
+	if err != nil || got.Delivered || len(f.delivered()) != 0 {
 		t.Fatalf("sent during refresh: %+v %v", got, err)
 	}
 	release()
@@ -533,45 +525,18 @@ func TestMaintenanceHoldsQueuedDeliveryUntilRefreshEnds(t *testing.T) {
 	}
 }
 
-// seesBusy reads every pane as a turn in flight, whatever is on it.
-type seesBusy struct{ calls int }
-
-func (o *seesBusy) Observe(context.Context, harness.ScreenProfile, string) (screen.Observation, error) {
-	o.calls++
-	return screen.Observation{Composer: screen.ComposerBusy, Evidence: "the observer says busy", Dialog: screen.DialogNone,
-		Highlight: -1, Confidence: 1, Source: "jev"}, nil
-}
-
-// A delivery reads the Mate's pane through Deps.Observer: an observer that
-// says busy holds the line back from a pane that shows an empty composer.
-func TestADeliveryReadsThePaneThroughTheObserver(t *testing.T) {
-	f := newFixture(t)
-	observer := &seesBusy{}
-	deps := f.deps()
-	deps.Observer = observer
-	s := outbox.New(f.ws, deps)
-	f.assign(s, "crews/k3.status@0", resolveLine)
-	f.drain(s)
-	if typed := f.typed(); len(typed) != 0 || observer.calls != 1 {
-		t.Fatalf("typed %#v after %d observations, want the observer's busy to hold the line", typed, observer.calls)
-	}
-	if items := f.items(); len(items) != 1 || !strings.Contains(items[0].LastRefusal, "the observer says busy") {
-		t.Fatalf("outbox = %+v, want the refusal to quote the observer", items)
-	}
-}
-
-// A digest whose words repeat one already delivered is still typed: the
-// sent.log check that stops a dead sender's line being typed twice only
+// A digest whose words repeat one already delivered is still delivered: the
+// sent.log check that stops a dead sender's line going out twice only
 // looks past the offset the item was queued at, so an earlier identical
 // line - acknowledged or not - never swallows a new one (CON-75).
-func TestARepeatedDigestTextIsTypedAgain(t *testing.T) {
+func TestARepeatedDigestTextIsDeliveredAgain(t *testing.T) {
 	f := newFixture(t)
 	s := f.sender()
-	f.rt.SetReadOutput(f.handle, claudeScreen(""))
+	f.idle()
 	f.assign(s, "crews/k3.status@0", resolveLine)
 	f.drain(s)
-	if typed := f.typed(); len(typed) != 1 {
-		t.Fatalf("typed %#v, want the first line once", typed)
+	if lines := f.delivered(); len(lines) != 1 {
+		t.Fatalf("delivered %#v, want the first line once", lines)
 	}
 
 	f.assign(s, "crews/k3.status@40", resolveLine)
@@ -579,8 +544,8 @@ func TestARepeatedDigestTextIsTypedAgain(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Attempt: %v", err)
 	}
-	if !got.Delivered || len(f.typed()) != 2 {
-		t.Fatalf("attempt = %+v, typed %#v; want the repeated line typed a second time", got, f.typed())
+	if !got.Delivered || len(f.delivered()) != 2 {
+		t.Fatalf("attempt = %+v, delivered %#v; want the repeated line a second time", got, f.delivered())
 	}
 }
 

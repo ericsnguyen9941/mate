@@ -20,15 +20,13 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/matehost"
 	"github.com/nguyenngocanh94/mate/internal/observability"
 	"github.com/nguyenngocanh94/mate/internal/platform"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
-// A headless Mate's host runs as a background process of its own, outside
-// Herdr (CON-225): no tab, no pane, no Herdr agent. Its socket says whether
-// it is alive, its host lock (matehost.HostLock) whether its process is
-// still there, and its pid in mate.meta is what a stop signals when the
-// socket's stop op does not end it.
+// A Mate's host runs as a background process of its own (CON-225). Its
+// socket says whether it is alive, its host lock (matehost.HostLock) whether
+// its process is still there, and its pid in mate.meta is what a stop signals
+// when the socket's stop op does not end it.
 
 // HostSpec is one start of a host process.
 type HostSpec struct {
@@ -80,7 +78,7 @@ const HostLogMax = 1 << 20
 
 // ExecHosts starts the host with os/exec as the leader of a session of its
 // own, with no terminal (platform.StartNewSession): it outlives the
-// console, the CLI command or the Herdr pane that started it, and their
+// console, the CLI command or the terminal that started it, and their
 // hangup does not reach it.
 type ExecHosts struct{}
 
@@ -126,11 +124,10 @@ func rotateHostLog(path string, max int64) error {
 }
 
 // hostEnv is the host's environment: this process's, less what named
-// another agent or a pane, plus the Mate's own (mateEnv). A host in its
-// Herdr pane got the Mate's identity from the pane; one started from the
-// console must not take the console's caller, a Crew's identity when a
-// Crew ran the start, or the pane id of a Herdr pane it does not run in.
-func hostEnv(base []string, mate []runtime.EnvVar) []string {
+// another agent or a pane, plus the Mate's own (mateEnv). A host must not
+// take the console's caller, a Crew's identity when a Crew ran the start, or
+// the id of a terminal pane it does not run in.
+func hostEnv(base []string, mate []harness.EnvVar) []string {
 	set := map[string]bool{}
 	for _, v := range mate {
 		set[v.Key] = true
@@ -163,10 +160,9 @@ func hostEnv(base []string, mate []runtime.EnvVar) []string {
 }
 
 // hostPath is the host's PATH: its starter's, then where installers put a
-// CLI that PATH may not reach (the console's toolDirs). A pane's shell
-// read the captain's profile; a host started from a console opened from
-// the Dock has only login's PATH, and its turns must still find the
-// harness and mate's tools.
+// CLI that PATH may not reach (the console's toolDirs). A host started from
+// a console opened from the Dock has only login's PATH, and its turns must
+// still find the harness and mate's tools.
 func hostPath(path, home, xdgBin string) string {
 	dirs := filepath.SplitList(path)
 	extra := []string{xdgBin}
@@ -181,9 +177,8 @@ func hostPath(path, home, xdgBin string) string {
 	return strings.Join(dirs, string(filepath.ListSeparator))
 }
 
-// refusedHostEnvKey is a variable the host is not given: every MATE_ one
-// (the Herdr server refuses them for its panes too), Herdr's per-pane
-// ones, and a parent Claude Code session's.
+// refusedHostEnvKey is a variable the host is not given: every MATE_ one,
+// the ones a Herdr pane sets for what runs in it, and a parent Claude Code session's.
 func refusedHostEnvKey(key string) bool {
 	switch {
 	case strings.HasPrefix(key, "MATE_"):
@@ -211,18 +206,17 @@ func (d Deps) hostStopWait() time.Duration {
 // hostPingTimeout bounds one liveness question to a host.
 const hostPingTimeout = time.Second
 
-// HostLiveness asks the host of every headless Mate that runs as a process
-// of its own (store.MateHostDetached) whether it is alive, all at once:
-// project -> alive (hostAlive). A project whose Mate is not such a host,
-// or whose question ctx cut short, is left out, which query.Liveness
-// reads as not asked.
+// HostLiveness asks the host of every Mate that mate.meta records in one
+// (store.MateHosted) whether it is alive, all at once: project -> alive
+// (hostAlive). A project with no such Mate, or whose question ctx cut short,
+// is left out, which query.Liveness reads as not asked.
 func HostLiveness(ctx context.Context, w *store.Workspace) map[string]bool {
 	out := map[string]bool{}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for _, ref := range w.Projects() {
 		meta, err := w.ReadMateMeta(ref.Name)
-		if err != nil || !store.MateHostDetached(meta) {
+		if err != nil || !store.MateHosted(meta) {
 			continue
 		}
 		wg.Add(1)

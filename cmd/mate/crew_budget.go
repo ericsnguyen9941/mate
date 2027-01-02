@@ -15,7 +15,6 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/node"
 	"github.com/nguyenngocanh94/mate/internal/observability"
 	"github.com/nguyenngocanh94/mate/internal/query"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/usage/why"
@@ -162,15 +161,14 @@ func extendCrewBudget(w *store.Workspace, project, crew string, ceiling int64, r
 }
 
 // consoleBudgetActions is the daemon's budget enforcement over the live
-// runtime (CON-94): the "budget reached" line goes through the same
-// verified send as `mate send`, from the app, queued behind a running turn;
+// runtime (CON-94): the "budget reached" line goes to the crew's host as
+// `mate send`'s does, from the app, and waits there behind a running turn;
 // the hard ceiling is `crew stop`, and where that refuses because the work
 // is not landed, the agent alone is stopped and the work kept.
 func consoleBudgetActions(ws *store.Workspace, deps spawn.Deps) *autopilot.BudgetActions {
 	return &autopilot.BudgetActions{
 		Line: func(ctx context.Context, project, crew, text string) error {
-			_, err := sendToCrew(ctx, ws, deps, project, crew, text, store.SourceApp,
-				send.Options{Marker: true, QueueWhileBusy: true})
+			_, err := sendToCrew(ctx, ws, project, crew, text, store.SourceApp, true)
 			return err
 		},
 		Stop: func(ctx context.Context, project, crew string) (string, error) {
@@ -185,7 +183,7 @@ func consoleBudgetActions(ws *store.Workspace, deps spawn.Deps) *autopilot.Budge
 func budgetStop(ctx context.Context, ws *store.Workspace, deps spawn.Deps, project, crew string) (string, error) {
 	res, err := spawn.StopCrew(ctx, ws, deps, project, crew, false)
 	if err == nil {
-		return "crew stopped, state " + res.State + "; " + why.RecordAtClose(ctx, ws, project, crew, "budget stop"), nil
+		return "crew stopped, state " + res.State + res.UntakenNote() + "; " + why.RecordAtClose(ctx, ws, project, crew, "budget stop"), nil
 	}
 	if !errors.Is(err, spawn.ErrUnlandedWork) {
 		return "", err

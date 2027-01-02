@@ -31,9 +31,10 @@ import (
 // wake never disagrees with the digest that caused it. Part 2's cursor is
 // its own (`mate/.wake-cursor`), moved by every run but a --peek, so a
 // captain who looks at a wake does not take its lines from the Mate's next
-// one, nor opens part 4's news; part 1 has none, so an item stays listed until it is dealt with,
-// whatever was shown before. It asks Herdr nothing: a pane's health is `mate state`'s, and `mate peek`
-// is still how a Mate looks at a blocked Crew.
+// one, nor opens part 4's news; part 1 has none, so an item stays listed
+// until it is dealt with, whatever was shown before. It asks no host: a
+// Crew's health is `mate state`'s, and `mate peek` is still how a Mate looks
+// at a blocked Crew.
 //
 // internal/wake builds the text (CON-169); this reads the flags, hands it
 // git and part 4's frictionCheck, and prints what it returns.

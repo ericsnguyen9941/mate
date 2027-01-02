@@ -8,8 +8,8 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/autopilot"
 	"github.com/nguyenngocanh94/mate/internal/db"
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/query"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/timeline"
@@ -18,42 +18,32 @@ import (
 )
 
 // What a snapshot is assembled from (CON-208): query.LoadLive reads files and
-// Herdr's word about which agents are up, and the functions below put in
-// what only the engine's loops know - recovery, the observer's readings, the
-// timeline's staleness, the daemon's state - and the token ledger. They
-// lived beside the console in cmd/mate until the engine computed the one
-// snapshot every UI reads.
+// what each host said of itself, and the functions below put in what only the
+// engine's loops know - recovery, the observer's readings, the timeline's
+// staleness, the daemon's state - and the token ledger. They lived beside the
+// console in cmd/mate until the engine computed the one snapshot every UI
+// reads.
 
-// livenessBound caps the Herdr question a snapshot asks, so a wedged server
-// slows one read and never freezes the UIs.
+// livenessBound caps the questions a snapshot asks, so a wedged host slows
+// one read and never freezes the UIs.
 const livenessBound = 3 * time.Second
 
-// liveness asks Herdr which agents are up, and each headless Mate's host of
-// its own whether it answers on its socket (CON-225), for query.LoadLive.
-// It never starts a server; a question that cannot be asked is left
-// unasked and the rows keep their recorded state. It was the console's
-// consoleLiveness.
+// liveness asks each Mate's host (CON-225) and each Crew's whether it is
+// alive, for query.LoadLive. It never starts one; a question that cannot be
+// asked is left unasked and the rows keep their recorded state.
 //
-// The two are asked side by side, each within its own bound: a Herdr that
-// is slow to answer must not use up the hosts' time, or every headless
-// Mate would read as stopped.
-func liveness(ctx context.Context, ws *store.Workspace, deps spawn.Deps) query.Liveness {
-	hosts := make(chan map[string]bool, 1)
+// They are asked side by side, each within its own bound: the Crews' hosts
+// must not use up the Mates' time, or every Mate would read as stopped.
+func liveness(ctx context.Context, ws *store.Workspace) query.Liveness {
+	crewHosts := make(chan map[query.CrewKey]bool, 1)
 	go func() {
 		hctx, cancel := context.WithTimeout(ctx, livenessBound)
 		defer cancel()
-		hosts <- spawn.HostLiveness(hctx, ws)
+		crewHosts <- spawn.CrewHostLiveness(hctx, ws)
 	}()
-	var live query.Liveness
-	if deps.Runtime != nil {
-		if spec, err := spawn.SessionSpec(deps, ws); err == nil {
-			hctx, cancel := context.WithTimeout(ctx, livenessBound)
-			live = query.ReadLiveness(hctx, deps.Runtime, spec)
-			cancel()
-		}
-	}
-	live.Hosts = <-hosts
-	return live
+	hctx, cancel := context.WithTimeout(ctx, livenessBound)
+	defer cancel()
+	return query.Liveness{Hosts: spawn.HostLiveness(hctx, ws), CrewHosts: <-crewHosts}
 }
 
 // withCrewHealth puts the observer's latest readings into a snapshot
@@ -98,23 +88,6 @@ func withTimelineStale(snap query.Snapshot, ingest *timeline.Ingester) query.Sna
 	return snap
 }
 
-// withRuntimeNotice puts the observer's standing word about the terminal
-// runtime into a snapshot query.Load built out of files alone. A UI cannot
-// ask Herdr itself, so an empty notice is the only way it can tell "nothing
-// was observed" apart from "nothing could be observed"; without it every
-// file-read row keeps looking fresh while Herdr is down.
-func withRuntimeNotice(snap query.Snapshot, watcher CrewHealth) query.Snapshot {
-	if watcher == nil {
-		return snap
-	}
-	notice, at := watcher.RuntimeNotice()
-	if notice == "" {
-		return snap
-	}
-	snap.Runtime = query.RuntimeStatus{Notice: notice, At: at}
-	return snap
-}
-
 // withAutoStatus puts the daemon's own state into a snapshot query.Load built
 // out of files alone.
 //
@@ -143,7 +116,7 @@ func withAutoStatus(snap query.Snapshot, status map[string]autopilot.Status) que
 
 // crewHealth converts one observation into the read model's DTO. The
 // composer word travels as itself: internal/ui/console may not import
-// internal/send, and an unmeasured harness's state must render as whatever
+// internal/deliver, and an unmeasured harness's state must render as whatever
 // it was called rather than as a blank.
 func crewHealth(h watch.Health) query.CrewHealth {
 	return query.CrewHealth{
@@ -156,13 +129,13 @@ func crewHealth(h watch.Health) query.CrewHealth {
 	}
 }
 
-func composerDTO(state send.ComposerState) query.CrewComposer {
+func composerDTO(state deliver.Activity) query.CrewComposer {
 	switch state {
-	case send.StateEmpty:
+	case deliver.Idle:
 		return query.ComposerEmpty
-	case send.StatePending:
+	case deliver.Draft:
 		return query.ComposerPending
-	case send.StateBusy:
+	case deliver.Busy:
 		return query.ComposerBusy
 	default:
 		return query.ComposerUnknown

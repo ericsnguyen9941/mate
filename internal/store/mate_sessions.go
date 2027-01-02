@@ -58,9 +58,10 @@ func (w *Workspace) MateSessionArchives(project string) ([]map[string]string, er
 	return out, nil
 }
 
-// FreezeMateSession must be called only after the runtime confirmed the agent
-// gone (spawn.StopResult.Confirmed), never on an absence inferred from Herdr
-// not reporting the session running. Its immutable transcript snapshot lets
+// FreezeMateSession must be called only once nothing writes the session's
+// transcript any more: the Mate's host changed session (spawn.ReloadMate), or
+// a stop confirmed it gone (spawn.StopResult.Confirmed), never on an absence
+// that was only inferred. Its immutable transcript snapshot lets
 // the ledger count the final message group without guessing whether a live
 // writer has finished it.
 func (w *Workspace) FreezeMateSession(project string, meta map[string]string) error {

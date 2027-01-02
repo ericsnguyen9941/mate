@@ -11,8 +11,8 @@ import (
 
 // Bubble Tea v1 reads input in chunks and parses each chunk on its own: a
 // chunk that ends inside an escape sequence has its head read as Alt+[ and
-// its tail typed into the composer. A Mate pane gets its input through
-// Herdr's pty, where a burst of wheel notches is split anywhere, so
+// its tail typed into the composer. Behind a pty in between (Herdr's, when
+// this was measured) a burst of wheel notches is split anywhere, so
 // `<64;35;39M` landed in the composer (2026-10-17). seqInput hands Bubble
 // Tea only chunks that end on a sequence boundary.
 

@@ -12,23 +12,21 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
-// PromptMarker is the sentinel the app prefixes onto every line it types
-// into Mate's own pane (docs/mvp.md section 4), so Mate - and this hook -
-// can tell an app-injected line apart from the user's own typing. It must
-// stay equal to send.Marker; internal/send cannot be imported here (it pulls
-// in the runtime/harness stack this pure hook package must not depend on),
-// so the two are kept in sync by hook_test.go's TestPromptMarkerMatchesSend.
+// PromptMarker is the sentinel the app prefixes onto every line it gives
+// Mate (docs/mvp.md section 4), so Mate - and this hook -
+// can tell an app-injected line apart from the user's own typing.
 //
 // This used to be the single control byte 0x1f: a task 15 live run found
 // that byte never reached Claude Code's own UserPromptSubmit payload
-// (send.Marker's doc comment has the measurement). legacyPromptMarker is
+// (deliver.Marker's doc comment has the measurement). legacyPromptMarker is
 // still recognised for one release so an in-flight digest sent with the old
 // byte, from a Mate started before this change, is still read as the app's.
-const PromptMarker = "⟦mate⟧ "
+const PromptMarker = deliver.Marker
 
 // legacyPromptMarker is the abandoned 0x1f byte, tolerated as a leading
 // marker for one release (see PromptMarker's doc comment). Remove this once

@@ -1,0 +1,14 @@
+{"open":null}
+{"write":{"id":1,"method":"initialize","params":{"capabilities":{"experimentalApi":true,"requestAttestation":false},"clientInfo":{"name":"mate","title":"mate","version":"1"}}}}
+{"say":{"ID":"11111111-0000-4000-8000-000000000001","Text":"SAY one","Again":true}}
+{"read":{"id":1,"result":{}}}
+{"write":{"method":"initialized"}}
+{"write":{"id":2,"method":"thread/resume","params":{"approvalPolicy":"never","config":{"model_reasoning_effort":"low"},"cwd":"/repo","excludeTurns":true,"model":"gpt-6.3-astra","sandbox":"danger-full-access","threadId":"01a2c6bd-0000-7bc0-b1ff-0ee17bed07e6"}}}
+{"read":{"error":{"code":-32600,"message":"no rollout found for thread id 01a2c6bd-0000-7bc0-b1ff-0ee17bed07e6"},"id":2}}
+{"write":{"id":3,"method":"thread/turns/list","params":{"itemsView":"full","limit":1,"threadId":""}}}
+{"read":{"error":{"code":-32600,"message":"invalid thread id: invalid length: expected length 32 for simple format, found 0"},"id":3}}
+{"write":{"id":4,"method":"turn/start","params":{"clientUserMessageId":"11111111-0000-4000-8000-000000000001","input":[{"text":"SAY one","text_elements":[],"type":"text"}],"threadId":""}}}
+{"read":{"error":{"code":-32600,"message":"invalid thread id: invalid length: expected length 32 for simple format, found 0"},"id":4}}
+{"say":{"ID":"11111111-0000-4000-8000-000000000002","Text":"SAY two","Again":false}}
+{"write":{"id":5,"method":"turn/start","params":{"clientUserMessageId":"11111111-0000-4000-8000-000000000002","input":[{"text":"SAY two","text_elements":[],"type":"text"}],"threadId":""}}}
+{"read":{"error":{"code":-32600,"message":"invalid thread id: invalid length: expected length 32 for simple format, found 0"},"id":5}}

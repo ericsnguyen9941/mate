@@ -28,9 +28,9 @@
   C      Clear composer                 
   ·      Copy agent id     no clipboard 
                                         
-  Tells the host to run herdr agent     
-  attach payments-api.mate in the next  
-  pane. mate stays on this tree;        
-  nothing opens here.                   
+  Tells the host to run the REPL of     
+  payments-api.mate in the next pane.   
+  mate stays on this tree; nothing      
+  opens here.                           
 → next pane  👨‍💻 payments-api            
  ↑↓ move  enter run  or its key  esc    

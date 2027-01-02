@@ -14,11 +14,9 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/autopilot"
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/query"
 	"github.com/nguyenngocanh94/mate/internal/recovery"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/send"
-	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/timeline"
 	"github.com/nguyenngocanh94/mate/internal/watch"
@@ -423,12 +421,12 @@ func TestTheConsoleAndBothGETRoutesShareOneSnapshot(t *testing.T) {
 
 // On the same files, the engine's snapshot with the console's keys put in is
 // what the console's loadFrom built before CON-208: query.LoadLive with the
-// keys and Herdr's word, then recovery, the crews' health, the runtime
-// notice, the stale timelines, the daemon's state and the tokens, in that
-// order. The reference below is that function's body as it was.
+// keys and the hosts' word, then recovery, the crews' health, the stale
+// timelines, the daemon's state and the tokens, in that order. The reference
+// below is that function's body as it was.
 func TestSnapshotWithTheConsolesKeysIsWhatTheConsoleLoadedBefore(t *testing.T) {
 	w := shopWorkspace(t)
-	if err := w.WriteMateMeta("shop", map[string]string{"harness": "claude", "agent": "mate-shop", "pane": "p1"}); err != nil {
+	if err := w.WriteMateMeta("shop", map[string]string{"harness": "claude", "agent": "mate-shop", store.MetaMateMode: store.MateModeHeadless}); err != nil {
 		t.Fatal(err)
 	}
 	for _, crew := range []string{"k1", "k3"} {
@@ -442,16 +440,13 @@ func TestSnapshotWithTheConsolesKeysIsWhatTheConsoleLoadedBefore(t *testing.T) {
 
 	rec := &recorder{}
 	watcher := &fakeWatcher{fakeLoop: fakeLoop{name: "watcher", rec: rec},
-		health: map[watch.CrewRef]watch.Health{{Project: "shop", Crew: "k3"}: {AgentPresent: true, Composer: send.StateBusy}},
-		notice: "herdr is not running", at: time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC)}
+		health: map[watch.CrewRef]watch.Health{{Project: "shop", Crew: "k3"}: {AgentPresent: true, Composer: deliver.Busy}}}
 	pilot := &fakePilot{fakeLoop: fakeLoop{name: "pilot", rec: rec},
 		status: map[string]autopilot.Status{"shop": {Sends: 2, Notice: "not delivered"}}}
-	rt := runtime.NewFake()
-	deps := spawn.Deps{Runtime: rt, Names: rt.Names, ConfigHome: t.TempDir()}
 	ingest := staleIngester(t)
 	e := New(Options{
 		Workspace: w, Watcher: watcher, Pilot: pilot, Ingest: ingest,
-		Spawn: deps, Harnesses: testHarnesses,
+		Harnesses: testHarnesses,
 		Recover: func(context.Context, *store.Workspace, func(recovery.Progress)) recovery.Result {
 			return recovery.Result{Items: []recovery.Item{{Project: "shop", Crew: "k1", Err: errors.New("the worktree of crew k1 is gone")}}}
 		},
@@ -471,13 +466,12 @@ func TestSnapshotWithTheConsolesKeysIsWhatTheConsoleLoadedBefore(t *testing.T) {
 	loadFrom := func(ws *store.Workspace) coreapi.LoadFunc {
 		return func(loadCtx context.Context) (query.Snapshot, error) {
 			bindings := commands
-			snap, err := query.LoadLive(loadCtx, ws, testHarnesses, bindings, liveness(loadCtx, ws, deps))
+			snap, err := query.LoadLive(loadCtx, ws, testHarnesses, bindings, liveness(loadCtx, ws))
 			if err != nil {
 				return snap, err
 			}
 			snap = withRecovery(snap, e.Recovery(), now)
 			snap = withCrewHealth(snap, e.CrewHealth().Snapshot())
-			snap = withRuntimeNotice(snap, e.CrewHealth())
 			snap = withTimelineStale(snap, e.Ingest())
 			snap = withAutoStatus(snap, e.AutoStatus().Snapshot())
 			return withTokens(snap, ws), nil
@@ -505,10 +499,8 @@ func TestSnapshotWithTheConsolesKeysIsWhatTheConsoleLoadedBefore(t *testing.T) {
 		got.Projects[0].Daemon.Sends != 2 || !crews[1].Tokens.IsKnown() || !got.Projects[0].Mate.Tokens.IsKnown() || got.Recovery.Line == "" {
 		t.Fatalf("a part put nothing in: %+v", got)
 	}
-	// The observer's word about Herdr replaces the runtime line, and the
-	// stale timelines are added to it: both stand only in that order.
-	if notice := got.Runtime.Notice; !strings.HasPrefix(notice, "herdr is not running; timeline shop stale since ") {
-		t.Fatalf("runtime line %q, want the observer's notice and then the stale timeline", notice)
+	if notice := got.Runtime.Notice; !strings.HasPrefix(notice, "timeline shop stale since ") {
+		t.Fatalf("status line %q, want the stale timeline", notice)
 	}
 }
 

@@ -85,7 +85,7 @@ A parent the harness names is never replaced.
 Steps and skills.
 A prompt's `overview.steps` are its model calls in order, consecutive calls of one work type folded into one step with their tokens, tool calls and elapsed time.
 A step's kind is the kind its calls are charged to in `categories`, so steps add up to the prompt and the two readings cannot disagree; a mixed step lists what it mixed in `parts`.
-`performance.skills` lists every recorded skill load by name: Claude Code's `Skill` tool call, or a `SKILL.md` read by a file tool or a shell command (Codex, pi), named by the directory that holds it.
+`performance.skills` lists every recorded skill load by name: Claude Code's `Skill` tool call, or a `SKILL.md` read by a file tool or a shell command (Codex), named by the directory that holds it.
 A load is not evidence that the skill was followed.
 A search over a skills directory, an edit of a `SKILL.md` and a file written to one are not loads.
 
@@ -114,18 +114,20 @@ A harness whose `Transcript` capability is not verified has no rules and no read
    A Mate running Claude Code has it from the Stop hook's `transcript_path` (docs/mvp.md decision 9), which is exact.
 2. `claude.projects` - `session_id=` plus Claude's own naming rule, `~/.claude/projects/<slug of cwd>/<session-id>.jsonl`.
    This is what finds a Claude agent before its first Stop hook has run.
-3. `herdr.agent_session` - the runtime's `agent_session.value`, which for Codex is the rollout's session uuid, and Codex puts that uuid in the rollout's file name.
-   Measured 2026-09-20 on Herdr 0.8.2: `agent_session` is present and correct for every Codex agent and **null for every Claude agent**, so this is a Codex rule and only a Codex rule.
+3. `herdr.agent_session` - the `session_id` of a Codex agent, which is the rollout's session uuid, and Codex puts that uuid in the rollout's file name.
+   This is a Codex rule and only a Codex rule; its name is older than where the id comes from, and the sessions already recorded carry it.
 4. `codex.adopt` - `harness.AdoptCodexRollout` over the rollout directory, matching on the canonical cwd and a `session_meta` timestamp at or after the recorded launch.
-   This is the fallback for a crew whose agent Herdr no longer has, and it is deliberately conservative: two crews launched in the same worktree are genuinely ambiguous, and an ambiguous match is no match.
-   The recorded launch is `launched_at=`, which `crew spawn` and `mate start` take just before `agent start`.
+   This is the rule for a crew an older mate ran in a pane, whose id may be in no file, and it is deliberately conservative: two crews launched in the same worktree are genuinely ambiguous, and an ambiguous match is no match.
+   The recorded launch is `launched_at=`, which `crew spawn` and `mate start` take just before they start the agent.
    It is not `started_at=`: that is written once the agent is ready and has its first prompt, and Codex has opened its rollout by then (measured 2026-09-24, task 34: a rollout's first record 0.2s before `started_at`, so every rebuild after the crew was gone lost its transcript, and whether a crew was affected was a sub-second race).
    A record written before `launched_at` existed uses `started_at` less five minutes, which spawn's own timeouts bound; the exact cwd still has to match, and a crew's worktree path is its own.
 
-A crew's binding does not move while one agent runs - a crew is never resumed (docs/mvp.md section 4b) - so once one of those rules has answered, a later pass reuses the path the `session` row already carries (`session.recorded`) instead of asking the runtime again.
+A crew that has a host is located from the `session_id` its meta records, which the host said, and from the host's own answer while meta has none; with neither nothing is adopted (the reason is `no_session_id`).
+
+A crew's binding does not move while one agent runs - a crew is never resumed (docs/mvp.md section 4b) - so once one of those rules has answered, a later pass reuses the path the `session` row already carries (`session.recorded`) instead of asking again.
 `mate crew relaunch` starts a fresh session under the same actor, so a recorded path is reused only when it belongs to the current launch: its session id matches the meta's `session_id=` when both are known, and the file was written at or after `launched_at`.
 A dead agent's transcript fails one of the two and the rules are tried again from the top.
-Without that, every Codex crew would cost two more `herdr` calls every five seconds on top of the observer's three.
+Without that, every crew's transcript would be looked for again every five seconds.
 A rebuild starts without the cache and runs the rules again.
 
 A transcript nothing finds is an `ingest.unresolved` event, written once per `(actor, reason)`.
@@ -192,7 +194,7 @@ For Claude that is one assistant message group (one `message.id`), which is the 
 {"cache_read_tokens":57690,"cache_write_tokens":739,"context_tokens_after":58461,"harness_turn":"e6114c69-5e7a-4d34-b35d-ef6c74677ed2","input_tokens":32,"model":"claude-fable-5-1","outcome":"tool_use","output_tokens":911,"thinking_tokens":73,"tool_count":1}
 ```
 
-`turn.ended` carries the same payload plus `duration_ms`. Schema v5 (CON-75) adds `effort` to the payload and to `turn`: the harness's telemetry state when it records one (Codex, pi), else the actor's launch profile (`effort=` in `.meta`, which is a Claude turn's only source); `model` takes the same fallback when the transcript names none.
+`turn.ended` carries the same payload plus `duration_ms`. Schema v5 (CON-75) adds `effort` to the payload and to `turn`: the harness's telemetry state when it records one (Codex), else the actor's launch profile (`effort=` in `.meta`, which is a Claude turn's only source); `model` takes the same fallback when the transcript names none.
 
 `context_tokens_after` is what the context held when the call returned.
 For Claude it is the message's `input_tokens + cache_read_input_tokens + cache_creation_input_tokens`.
@@ -272,7 +274,7 @@ The comparison truncates the question's time to the second, because `sent.log` w
 A crew that asked twice without being answered is answered in the order it asked.
 
 Schema v4 (CON-75) gives `question` a `kind`: `decision` for a `needs-decision` line, as above, and `handback` for a `wait-mate` line (the watcher's `pr-merged`/`pr-closed` excepted).
-A hand-back row is asked by its `status.appended` event and answered by the next `message.sent` into the crew's pane, with no `question.asked`/`question.answered` of its own, so `task.question_count` still counts decisions while `waited_ms` and the dashboard's `decision_wait` findings cover both - e0-components' 93 hours on hellovietnam were a hand-back nobody picked up.
+A hand-back row is asked by its `status.appended` event and answered by the next `message.sent` to the crew, with no `question.asked`/`question.answered` of its own, so `task.question_count` still counts decisions while `waited_ms` and the dashboard's `decision_wait` findings cover both - e0-components' 93 hours on hellovietnam were a hand-back nobody picked up.
 The holding-line rule: a line the Mate or the captain sends a crew that has no open question, when the crew has written no status line since its last answer, is that answer arriving - the earlier reply was "hold on" and the crew could do nothing with it - so the answer moves to the later line and `waited_ms` grows with it (`question.answered_event_id` then names a `message.sent`). A crew that wrote any status line in between acted on the first reply, and nothing moves.
 
 ### `message.sent`, `digest.sent`, `assign.clicked`
@@ -284,11 +286,11 @@ Three kinds rather than one event plus two duplicates, because a line is one thi
 {"channel":"pane","crew":"buybtn","from":"mate","marked":false,"text":"Use pages/checkout-express.html.","to":"crew:buybtn"}
 ```
 
-The channel is read off the line's shape, not off the sentinel: `sent.log` holds the text with `send.Marker` already stripped, both because the daemon writes the line it built and because the Mate's `UserPromptSubmit` hook strips the marker before appending.
+The channel is read off the line's shape - `pane`, an old name, is a plain line between the captain, the Mate and a crew - and not off the sentinel: `sent.log` holds the text with `deliver.Marker` already stripped, both because the daemon writes the line it built and because the Mate's `UserPromptSubmit` hook strips the marker before appending.
 `marked` records that mate typed the line itself.
-An app line into the Mate's pane whose text is neither a digest nor a resolve is `hook` - the hook's own note that an unmarked prompt ended auto mode, which was typed into no pane at all.
+An app line to the Mate whose text is neither a digest nor a resolve is `hook` - the hook's own note that an unmarked prompt ended auto mode, which nobody sent.
 
-A digest and an `[assign]` line reach `sent.log` **twice**: once written by the sender after the composer cleared, and once by the Mate's own hook when the model read it.
+A digest and an `[assign]` line reach `sent.log` **twice**: once written by the sender after the Mate's host took it, and once by the Mate's own hook when the model read it.
 That pair is the evidence the sentinel survived to the model, and docs/mvp.md section 7 names it as the proof to look for - but it is one handover, so the second copy is recorded as the reading of the line rather than as a second handover: its channel is `hook`, its payload carries `"confirms": true`, and it narrates as `the Mate reads it`.
 The rule is that an app line to the Mate repeating the previous app line to the Mate verbatim, within ten minutes, is the hook's.
 A rejected digest is never written at all - the daemon writes `sent.log` only after a verified send - so a verbatim repeat is always the hook and never a re-offer.
@@ -299,7 +301,7 @@ Measured 2026-09-20 in `TestLiveTimelineExplainsTheAcceptance`: without this rul
 From `incidents.log`, whose writer is the observer alone.
 
 ```json
-{"crew":"k9","incident":"stale","text":"no status line and no pane change for 3m0s; composer empty"}
+{"crew":"k9","incident":"stale","text":"no status line and no turn for 3m0s; its last turn ended"}
 ```
 
 A `resolved` line closes the newest still-open incident of the same `(crew, kind)`, which is the only pairing the file supports.
@@ -308,7 +310,7 @@ The daemon files its own `wedged` finding under the crew name `mate`, and that o
 ### `merge.done`
 
 From git: the crew is closed `finished` and its branch tip is now an ancestor of the default branch.
-Nothing else records a merge - `mate merge` types into no pane, so `sent.log` is silent about it (docs/mvp.md section 7) - which is also why this survives a rebuild.
+Nothing else records a merge - `mate merge` says nothing to an agent, so `sent.log` is silent about it (docs/mvp.md section 7) - which is also why this survives a rebuild.
 
 `mate merge` deletes the branch on its way out, so by the next poll there is no branch to ask about.
 The tip that is tested is then the last `git.committed` this ingest recorded for the crew - which is why a crew's commits are read from its transcript as well as from `git log`, so the merge does not depend on a poll having fallen inside the window between the commit and the merge.
@@ -329,7 +331,7 @@ The triggers are `claude.compact_summary` (a user record carrying `isCompactSumm
 
 ### `health.changed`
 
-Only when the observer's composer classification for an agent changes, never once per poll.
+Only when what the observer hears an agent doing changes - `busy`, `empty` between turns, `unknown` - never once per poll.
 
 ```json
 {"agent_present":true,"from":"empty","to":"busy"}
@@ -355,6 +357,10 @@ The scene machine has the edge for it (`mate.reviews`) and, until something emit
 
 The reasons are `no_session_id`, `transcript_not_found`, `rollout_not_adopted`, `unknown_harness`, `transcript_unobservable` and `no_worktree_recorded`.
 
+`unknown_harness` is also what a harness mate has removed gives (pi and grok, 2026-12-31): nothing reads its transcripts any more.
+The turns, tokens and prices the database already holds of such a crew stay and still show; a pass that meets the crew again adds this one event and goes on.
+`mate reindex` is the exception: it empties those tables, and that crew's turns cannot be read back into them.
+
 ## 5. Causality rules
 
 `event.cause_event_id` is filled by these rules and by no others.
@@ -366,7 +372,7 @@ An event with no cause keeps `NULL`, which is a fact and not a gap to be filled 
 | --- | --- |
 | `question.asked` | the crew's own `turn.ended`: the turn it asked in. |
 | `digest.sent`, `assign.clicked` | the first `question.asked` the line carries; the crews it names are read out of its text, and the payload of each question event says which crew. |
-| `turn.started` of the Mate | the `message.sent` / `digest.sent` / `assign.clicked` addressed to the Mate that reached its composer. |
+| `turn.started` of the Mate | the `message.sent` / `digest.sent` / `assign.clicked` addressed to the Mate that reached it. |
 | `question.answered` | the Mate turn that sent it - the turn holding the `mate send <project> <crew>` the answer came out of, within ten minutes. An answer the captain typed has no such turn and keeps `NULL`. |
 | `turn.started` of a crew | the `question.answered` addressed to it, when there is one: a crew takes an answer as an ordinary new prompt. |
 | `crew.spawned` | the Mate turn that ran `mate crew spawn` for that crew id, within thirty minutes. |
@@ -441,7 +447,7 @@ Anything else is read whole: a file whose first 4 KiB changed, one that shrank, 
 The estimate this section used to give, "a few hundred kilobytes" per live transcript, was wrong by two orders of magnitude: Claude crews reach 12-25 MB, and a Mate session 37 MB.
 Re-read whole, a growing pass over a 25 MB Claude transcript took about 250 ms and one over 37 MB about 355 ms (2026-10-14, Apple Silicon, one growing pass every five seconds); tailed, they take about 45 ms and 60 ms, against about 20 ms for a pass over an unchanged file.
 What a growing pass still spends is the timeline's own walk over the whole batch - usage turns, actions and their targets are derived again for every call and only then filtered to what lies past the cursor - not parsing.
-Telemetry follows the same cursor: Claude's and pi's normalised facts are emitted only from the telemetry cursor on, so a pass no longer decodes every prompt of the session again, and pi's model and thinking-level facts come from the batch its read already parsed rather than from a second parse of the file.
+Telemetry follows the same cursor: Claude's normalised facts are emitted only from the telemetry cursor on, so a pass no longer decodes every prompt of the session again.
 
 A crew closed more than an hour ago is left unread when the timeline holds its transcript at its size and mtime on disk and its status file has no undated line; a finalized Mate session is left unread on the same check, without the hour. Git is not asked about a crew closed over an hour ago whose merge is decided: recorded, or never coming because it did not close `finished` (CON-140). The hour is the window in which a pass whose git did not answer still re-asks about the commits a transcript shows.
 Before that, a console start decoded every transcript a project ever had and asked git about every closed crew: measured 2026-10-30, mihuv2's closed crews alone were 421 MB of transcript, and a cold pass over the workspace took about 16 s against about 4 s after.
@@ -472,7 +478,7 @@ A parameterised state - `walking_to_ceo(question)`, `leaving(merged)`, `reading(
 | `leaving` | crew | on its way out, `detail` `merged`, `closed` or `failed` |
 | `gone` | crew, Mate | out of the building |
 | `idle` | Mate | alone in its office |
-| `on_phone` | Mate | the captain typed into its pane |
+| `on_phone` | Mate | the captain is talking to it |
 | `receiving_digest` | Mate | mate walked a note in, `detail` `digest` or `assign`; it is on the desk, unread |
 | `reading` | Mate | reading the note, `target_actor_id` the crew it is about |
 | `deciding` | Mate | working at its desk |
@@ -534,7 +540,7 @@ Rows are tried in order and the first match wins.
 | `crew.turn.ended` | anywhere | `turn.ended` | | - | |
 | `crew.tool.finished` | anywhere | `tool.finished` | | - | |
 | `crew.compacted` | anywhere | `context.compacted` | | - | its memory, not its position |
-| `crew.health` | anywhere | `health.changed` | | - | an observation of a pane, which a rebuild cannot read back |
+| `crew.health` | anywhere | `health.changed` | | - | an observation, which a rebuild cannot read back |
 | `crew.unresolved` | anywhere | `ingest.unresolved` | | - | mate's problem, not a move |
 | `crew.review` | anywhere | `review.started` | | - | being reviewed is where it already is |
 | `crew.mate.started` | anywhere | `mate.started` | | - | |
@@ -576,7 +582,7 @@ Rows are tried in order and the first match wins.
 | `mate.merges.captain` | anywhere | `merge.done` | | - | the captain merged from the console: the crew leaves, the Mate did nothing |
 | `mate.hires` | anywhere | `crew.spawned` | | - | hiring happens inside a turn it is already in |
 | `mate.status` | anywhere | `status.appended` | | - | |
-| `mate.asked` | anywhere | `question.asked` | | - | a crew at the door does not move the Mate; the note reaching its pane does |
+| `mate.asked` | anywhere | `question.asked` | | - | a crew at the door does not move the Mate; the note reaching it does |
 | `mate.crew.finished` | anywhere | `crew.finished` | | - | |
 | `mate.crew.failed` | anywhere | `crew.failed` | | - | |
 | `mate.commit` | anywhere | `git.committed` | | - | |
@@ -590,7 +596,7 @@ Four of these edges deserve their reason spelled out.
 
 `mate.reads` fires only from `receiving_digest`, and it does not look at what caused the turn.
 Both halves of that are measurements rather than taste.
-The causality rule of section 5 gives *every* Mate turn the last line that reached its composer as its cause, so a Mate that works through six model calls after one `[assign]` would read the same note six times if the cause were the trigger; the note is instead picked up once, by the first turn that starts after it landed on the desk.
+The causality rule of section 5 gives *every* Mate turn the last line that reached it as its cause, so a Mate that works through six model calls after one `[assign]` would read the same note six times if the cause were the trigger; the note is instead picked up once, by the first turn that starts after it landed on the desk.
 And the line the cause rule finds is usually not the `[assign]` at all: a Claude Mate's `UserPromptSubmit` hook writes the same line back to `sent.log` when the model reads it, and that echo is the newest line to the Mate when the turn starts.
 Measured 2026-09-20 in `TestLiveTimelineExplainsTheAcceptance`: the `[assign]` and its echo both at 16:47:57, the turn at 16:48:05, and a `mate.reads` that demanded an `[assign]` as the cause never fired at all, so the Mate never read anything in a run where it plainly did.
 
@@ -723,11 +729,11 @@ Against that limit `CheckBudgets` files a second, earlier incident: at half of i
 `internal/timeline.Ingester.CheckNoTurn` is the observer's second ledger check, wired in as `watch.Deps.Turns` beside `Budget` and run after it with `watch.Deps.NoTurnAfter` (zero means `watch.DefaultNoTurnAfter`, 5 minutes - the same place `StaleAfter` lives).
 For every open crew whose last status verb is `working`, or that has written no status at all, launched (`launched_at`, else `started_at`) more than that long ago, and whose actor has no row in `turn`, it appends one `no_turn` `open` line to `incidents.log` with the text `"no turn in the ledger <d> after launch"`; a crew already carrying an open one is left alone. The case it is for is hellovietnam's `e1-auth-signin-rev` (2026-10-14): a Codex reviewer that sat at a sign-in screen with 0 calls and no incident.
 Unlike `budget` it resolves: the poll after the ledger first records a turn for the crew appends a `resolved` line (`"the ledger now records N turn(s)"`), and a crew that closes first is resolved by the observer's sweep of closed crews like every other kind. A crew that asked a question or handed back is never filed, whatever the ledger says: it has spoken, and a ledger behind it is the ingest's problem.
-`box.IncidentNoTurn` is excluded from `box.BlockingIncidents` like `budget`: the crew is not `blocked`, it never started, and `crew list` keeps saying `working` or `spawned`. `internal/autopilot.Gather` gives it its own `ItemNoTurn` kind; the digest line is `<crew> no turn: <text>`; `mate wake` ranks it with `blocked` in part 1 as `no turn <crew>: <text>, open for <age>` with `next: mate peek <crew>; if the pane is empty or at a sign-in screen, mate crew relaunch <crew>`; the console inbox, `mate recall` and the dashboard read it as "no turn yet"; the Office scene leaves the crew where it is (`crew.incident.other`).
+`box.IncidentNoTurn` is excluded from `box.BlockingIncidents` like `budget`: the crew is not `blocked`, it never started, and `crew list` keeps saying `working` or `spawned`. `internal/autopilot.Gather` gives it its own `ItemNoTurn` kind; the digest line is `<crew> no turn: <text>`; `mate wake` ranks it with `blocked` in part 1 as `no turn <crew>: <text>, open for <age>` with `next: mate peek <crew>; if it shows nothing or only a sign-in, mate crew relaunch <crew>`; the console inbox, `mate recall` and the dashboard read it as "no turn yet"; the Office scene leaves the crew where it is (`crew.incident.other`).
 
 ### Context (`workspace.yaml`'s `crew.context_high`)
 
-`CheckBudgets` also runs CON-73's context check (`internal/timeline/context.go`) on every project, budget or not: a crew that is open, whose latest status line is not a hand-back, and whose latest `turn.context_tokens_after` is above `store.Workspace.CrewContextHigh()` (`crew.context_high`, default 180000, negative off) gets one `context_high` incident (`box.IncidentContextHigh`), text `"<latest> tokens of context, over <threshold>"`, filed once per crew (an open one is left alone). It is resolved - unlike `budget` - once the crew's latest context is back under the threshold, which is what a fresh session does, or the crew is closed. The digest renders it as `<crew> context high: <text>` (`autopilot.ItemContextHigh`), `mate wake` as `context high <crew>: <text>` with a `next:` line that says not to cut the crew mid-turn and to open a fresh session at its next hand-back, and the console, `mate recall` and the dashboard as "context high". Nothing ever cuts a crew: `mate send` to a crew that has handed back opens the fresh session itself (`cmd/mate/send_fresh.go`).
+`CheckBudgets` also runs CON-73's context check (`internal/timeline/context.go`) on every project, budget or not: a crew that is open, whose latest status line is not a hand-back, and whose latest `turn.context_tokens_after` is above `store.Workspace.CrewContextHigh()` (`crew.context_high`, default 180000, negative off), or above the crew's own compaction threshold (`autocompact=` in its `.meta`) where that is larger, gets one `context_high` incident (`box.IncidentContextHigh`), text `"<latest> tokens of context, over <threshold>"`, filed once per crew (an open one is left alone). It is resolved - unlike `budget` - once the crew's latest context is back under the threshold, which is what a fresh session does, or the crew is closed. The digest renders it as `<crew> context high: <text>` (`autopilot.ItemContextHigh`), `mate wake` as `context high <crew>: <text>` with a `next:` line that says not to cut the crew mid-turn and to open a fresh session at its next hand-back, and the console, `mate recall` and the dashboard as "context high". Nothing ever cuts a crew: `mate send` to a crew that has handed back opens the fresh session itself (`cmd/mate/send_fresh.go`).
 
 ### Sessions (`session.crew_session`, schema 6)
 

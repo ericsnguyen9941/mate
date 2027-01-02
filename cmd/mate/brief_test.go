@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/nguyenngocanh94/mate/internal/brief/brieftest"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
+	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
@@ -91,93 +91,33 @@ func TestBriefCheckUsage(t *testing.T) {
 	}
 }
 
-// TestBriefAppendAppendsAndTellsTheCrew: the words land at the end of
-// ## Captain's words in the app's own copy of the brief, and the crew gets
-// one verified line naming that file.
-func TestBriefAppendAppendsAndTellsTheCrew(t *testing.T) {
+// TestBriefAppendRefusesACrewNobodyCanTell: there is nobody to tell, so the
+// brief must not start disagreeing with the work.
+func TestBriefAppendRefusesACrewNobodyCanTell(t *testing.T) {
 	t.Parallel()
 	w := liveCrewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeSpawnDeps(t, rt)
-	res := spawnFakeCrew(t, w, deps, "shop", "k3")
-	handle := runtime.AgentHandle{Session: runtime.SessionHandle{Name: res.Session}, Name: res.Agent}
-	rt.SetReadOutput(handle, codexEmptyScreen)
-	var typed []string
-	rt.OnSendText = func(h runtime.AgentHandle, text string) {
-		typed = append(typed, text)
-		rt.SetReadOutput(h, codexPendingScreen(text))
-	}
-	rt.OnSendKeys = func(h runtime.AgentHandle, keys []string) { rt.SetReadOutput(h, codexBusyScreen) }
-
-	at := time.Date(2026, 9, 24, 9, 30, 0, 0, time.UTC)
-	got, err := briefAppend(context.Background(), w, deps, "shop", "k3", "Cả trang liên hệ nữa.\n", store.SourceMate, at, false)
-	if err != nil {
-		t.Fatalf("briefAppend: %v", err)
-	}
-	if !got.Appended || !got.Report.Delivered() {
-		t.Fatalf("result = %+v", got)
-	}
-	data, err := os.ReadFile(w.CrewBrief("shop", "k3"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(data), "do the thing\n\n(added 2026-09-24 09:30 UTC)\nCả trang liên hệ nữa.\n\n## What we already know") {
-		t.Fatalf("words not appended under ## Captain's words:\n%s", data)
-	}
-	if len(typed) != 1 || typed[0] != got.Line || !strings.Contains(got.Line, w.CrewBrief("shop", "k3")) || strings.Contains(got.Line, "\n") {
-		t.Fatalf("crew was sent %q, want the one pointer line %q", typed, got.Line)
-	}
-	entries, _, err := w.ReadSent("shop", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entries) != 1 || entries[0].Target != store.CrewTarget("k3") || entries[0].Text != got.Line {
-		t.Fatalf("sent.log = %+v", entries)
-	}
-}
-
-// TestBriefAppendRefusesAStoppedCrewWithoutChangingTheBrief: there is
-// nobody to tell, so the brief must not start disagreeing with the work.
-func TestBriefAppendRefusesAStoppedCrewWithoutChangingTheBrief(t *testing.T) {
-	t.Parallel()
-	w := liveCrewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeSpawnDeps(t, rt)
-	spawnFakeCrew(t, w, deps, "shop", "k3")
-	if _, err := stopFakeCrew(t, w, deps, "shop", "k3"); err != nil {
-		t.Fatalf("stop: %v", err)
-	}
-	before, err := os.ReadFile(w.CrewBrief("shop", "k3"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := briefAppend(context.Background(), w, deps, "shop", "k3", "more", store.SourceMate, time.Now(), false)
-	if err == nil || got.Appended {
-		t.Fatalf("appended to a stopped crew: %+v, %v", got, err)
-	}
-	after, _ := os.ReadFile(w.CrewBrief("shop", "k3"))
-	if !bytes.Equal(before, after) {
-		t.Fatal("the brief changed although the crew could not be told")
-	}
-}
-
-// TestBriefAppendKeepsTheWordsWhenTheSendIsRefused: a busy crew refuses the
-// line; the words stay appended and the result carries the exact line to
-// send by hand, so a retry never appends twice.
-func TestBriefAppendKeepsTheWordsWhenTheSendIsRefused(t *testing.T) {
-	t.Parallel()
-	w := liveCrewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeSpawnDeps(t, rt)
-	res := spawnFakeCrew(t, w, deps, "shop", "k3")
-	rt.SetReadOutput(runtime.AgentHandle{Session: runtime.SessionHandle{Name: res.Session}, Name: res.Agent}, codexBusyScreen)
-
-	got, err := briefAppend(context.Background(), w, deps, "shop", "k3", "more", store.SourceMate, time.Now(), false)
-	if err == nil {
-		t.Fatal("a busy crew accepted the line")
-	}
-	if !got.Appended || got.Line == "" || got.Report.Delivered() {
-		t.Fatalf("result = %+v", got)
+	recordCrew(t, w, "shop", "gone", nil)
+	recordCrew(t, w, "shop", "stopped", map[string]string{spawn.MetaAgent: ""})
+	recordPaneCrew(t, w, "shop", "pane")
+	text := []byte(brieftest.Ship("do the thing"))
+	for crew, want := range map[string]string{
+		"gone":    "crew shop/gone has no live agent to tell",
+		"stopped": "crew shop/stopped has no live agent to tell",
+		"pane":    "`mate crew relaunch shop pane` ends it there and goes on without a terminal",
+	} {
+		if err := os.WriteFile(w.CrewBrief("shop", crew), text, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		// --fresh opens no session past the refusal.
+		for _, fresh := range []bool{false, true} {
+			got, err := briefAppend(context.Background(), w, spawn.Deps{}, "shop", crew, "more", store.SourceMate, time.Now(), fresh)
+			if err == nil || got.Appended || !strings.Contains(err.Error(), want) || !strings.HasSuffix(err.Error(), "; the brief was not changed") {
+				t.Errorf("%s: %+v, %v; want %q", crew, got, err, want)
+			}
+		}
+		if after, _ := os.ReadFile(w.CrewBrief("shop", crew)); !bytes.Equal(text, after) {
+			t.Errorf("%s: the brief changed although the crew could not be told", crew)
+		}
 	}
 }
 
@@ -241,18 +181,13 @@ func TestProjectFactsCLI(t *testing.T) {
 }
 
 // A crew that has handed back gets its appended words through a fresh
-// session (CON-73): the brief is appended, the pane is not typed into, and
-// the session input's third part is the words.
-func TestBriefAppendOnARestingCrewOpensAFreshSession(t *testing.T) {
+// session (CON-73): the brief is appended, the resting agent is told nothing,
+// and the session input's third part is the words. --fresh does the same for a
+// crew still working.
+func TestBriefAppendOpensAFreshSession(t *testing.T) {
 	t.Parallel()
-	w := liveCrewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeSpawnDeps(t, rt)
-	res := restingShip(t, w, deps, "pr-open: https://github.com/x/shop/pull/7")
-	typed := false
-	rt.OnSendText = func(runtime.AgentHandle, string) { typed = true }
-	rec := &promptRecorder{Fake: rt}
-	deps.Runtime = rec
+	w, deps, hosts := restingShip(t, "pr-open: https://github.com/x/shop/pull/7")
+	heard := len(hosts.Told())
 
 	at := time.Date(2026, 10, 15, 9, 30, 0, 0, time.UTC)
 	got, err := briefAppend(context.Background(), w, deps, "shop", "k3", "Also the contact page.\n", store.SourceMate, at, false)
@@ -261,9 +196,6 @@ func TestBriefAppendOnARestingCrewOpensAFreshSession(t *testing.T) {
 	}
 	if !got.Appended || got.Fresh == nil || got.Verb != "pr-open" {
 		t.Fatalf("result = %+v, want appended with a fresh session for a pr-open crew", got)
-	}
-	if typed {
-		t.Fatal("the resting pane was typed into")
 	}
 	brief, _ := os.ReadFile(w.CrewBrief("shop", "k3"))
 	if !strings.Contains(string(brief), "Also the contact page.") {
@@ -280,35 +212,23 @@ func TestBriefAppendOnARestingCrewOpensAFreshSession(t *testing.T) {
 	if i, j := strings.Index(string(input), "Also the contact page."), strings.Index(string(input), "# Part 2"); i < 0 || i > j {
 		t.Fatalf("session input's first part is not the appended brief:\n%s", input)
 	}
-	if res.Pane == got.Fresh.Pane || len(rec.prompts) != 1 || !strings.Contains(rec.prompts[0], got.Fresh.InputPath) {
-		t.Fatalf("fresh pane %q (was %q), prompts %q", got.Fresh.Pane, res.Pane, rec.prompts)
+	if prompts := hosts.Told()[heard:]; len(hosts.Ran()) != 2 || len(prompts) != 1 || !strings.Contains(prompts[0], got.Fresh.InputPath) {
+		t.Fatalf("agents %q, prompts %q; want a second one told of the input alone", hosts.Ran(), prompts)
 	}
-}
 
-// --fresh forces a fresh session on a crew still working; without it the
-// working crew gets the plain line.
-func TestBriefAppendFreshOnAWorkingCrew(t *testing.T) {
-	t.Parallel()
-	w := liveCrewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeSpawnDeps(t, rt)
-	res := spawnFakeCrew(t, w, deps, "shop", "k3")
 	if err := w.AppendStatus("shop", "k3", "working: on it"); err != nil {
 		t.Fatal(err)
 	}
-	rec := &promptRecorder{Fake: rt}
-	deps.Runtime = rec
-
-	got, err := briefAppend(context.Background(), w, deps, "shop", "k3", "Change of plan: ship it as a draft.", store.SourceMate, time.Now(), true)
+	got, err = briefAppend(context.Background(), w, deps, "shop", "k3", "Change of plan: ship it as a draft.", store.SourceMate, time.Now(), true)
 	if err != nil {
 		t.Fatalf("briefAppend --fresh: %v", err)
 	}
-	if got.Fresh == nil || got.Verb != "spec change" || got.Fresh.Pane == res.Pane {
+	if got.Fresh == nil || got.Verb != "spec change" || len(hosts.Ran()) != 3 {
 		t.Fatalf("result = %+v, want a fresh session for a spec change", got)
 	}
 	var out bytes.Buffer
 	writeFreshSessionReport(&out, "shop", "k3", got.Verb, store.SourceUser, *got.Fresh)
-	if first := strings.SplitN(out.String(), "\n", 2)[0]; first != "fresh session 2 for shop/k3: it had handed back (spec change), so the message opens a new session instead of typing into the old one" {
+	if first := strings.SplitN(out.String(), "\n", 2)[0]; first != "fresh session 3 for shop/k3: it had handed back (spec change), so the message opens a new session instead of going on in the old one" {
 		t.Fatalf("first line = %q", first)
 	}
 }

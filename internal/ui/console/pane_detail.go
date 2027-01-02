@@ -452,7 +452,7 @@ func (m Model) crewDetailFields(c query.CrewNode, vw int) []detailField {
 		out = append(out, f)
 	}
 	if c.Health.IsKnown() {
-		out = append(out, detailField{label: "pane", lines: one(m.healthLine(c.Health.Value))})
+		out = append(out, detailField{label: "health", lines: one(m.healthLine(c.Health.Value))})
 	}
 	out = append(out, detailField{label: "mate", lines: one(kindName(m.g.Mate, m.currentProject().Name))})
 	if c.Worktree.IsKnown() && c.Worktree.Value.Branch != "" {
@@ -488,9 +488,7 @@ func attentionWhy(c query.CrewNode) string {
 	return strings.TrimPrefix(why, "crew "+c.CrewID+" ")
 }
 
-// healthLine is what the observer last saw in the crew's pane, followed by
-// ` · via jev` when Jev's answer is in that reading, as `mate state` says
-// it. The fixture's reading, the default, is not named.
+// healthLine is what the observer last saw of the crew's agent.
 func (m Model) healthLine(h query.CrewHealth) gline {
 	if !h.AgentPresent {
 		return gl().add("agent gone", tRed)
@@ -504,15 +502,8 @@ func (m Model) healthLine(h query.CrewHealth) gline {
 	default:
 		line = gl().add("idle "+age(h.QuietFor), tFg)
 	}
-	if h.Source == jevSource {
-		line = line.add(" · via "+h.Source, tDim)
-	}
 	return line
 }
-
-// jevSource is the Source of a reading Jev's answer is in
-// (internal/screen/jev; this package imports neither).
-const jevSource = "jev"
 
 // ---------- the Completed group ----------
 

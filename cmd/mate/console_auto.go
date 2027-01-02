@@ -24,14 +24,14 @@ import (
 // which hands it, the observer and recovery to internal/core's engine
 // (CON-207). They sit beside the observer's wiring in console_watch.go, and
 // for the same reason: internal/query is file-only and internal/ui/console
-// may reach neither Herdr, internal/outbox nor internal/autopilot (its
-// boundary test), so this package is the one place that can hold both a
-// live runtime and a snapshot.
+// may reach neither a host, internal/outbox nor internal/autopilot (its
+// boundary test), so this package is the one place that can hold both the
+// live hosts and a snapshot.
 
 // engineOptions builds the parts internal/core's engine runs for an open
 // workspace (CON-207): the observer with the timeline it records, the outbox
-// sender and the auto daemon, and recovery; and what its snapshot asks Herdr
-// through (CON-208). The console runs them under an engine for as long as
+// sender and the auto daemon, and recovery; and what its snapshot asks the
+// hosts through (CON-208). The console runs them under an engine for as long as
 // it is open, and `mate core run` for as long as it runs (CON-211); each
 // adds the dashboard and the notifications. consolePresent is
 // core.Options.ConsolePresent, which the outbox loop asks before it types
@@ -82,8 +82,8 @@ func engineOptions(ws *store.Workspace, deps spawn.Deps, consolePresent func() b
 		Recover: func(ctx context.Context, ws *store.Workspace, progress func(recovery.Progress)) recovery.Result {
 			return recovery.Run(ctx, ws, deps, progress)
 		},
-		// The snapshot every UI reads asks the same Herdr which agents are
-		// up, and carries the harnesses this binary launches (CON-208).
+		// The snapshot every UI reads asks the hosts which agents are up,
+		// and carries the harnesses this binary launches (CON-208).
 		Spawn:          deps,
 		Harnesses:      consoleHarnesses(),
 		ConsolePresent: consolePresent,
@@ -135,7 +135,7 @@ func (d *consoleDelivery) Snapshot() map[string]autopilot.Status { return d.pilo
 // consolePilot builds the delivery for an open workspace.
 //
 // The sender loop and the daemon each open their own *store.Workspace over
-// the same directory, exactly as consoleWatcher does: a Workspace caches
+// the same directory, exactly as consoleWatcherWithTimeline does: a Workspace caches
 // workspace.yaml and rewrites that cache on LoadConfig, which both loops and
 // query.Load (on the UI goroutine) call on their own schedules. The files
 // themselves are coordinated by the outbox's own lock and by flock on the
@@ -159,7 +159,7 @@ func engineDelivery(dir string, deps spawn.Deps, consolePresent func() bool, sta
 	if err != nil {
 		return nil, err
 	}
-	od := spawn.MateOutboxDeps(senderWS, deps)
+	od := spawn.MateOutboxDeps(deps)
 	od.ConsolePresent = consolePresent
 	od.Pass = stats.Loop(core.LoopOutbox)
 	return &consoleDelivery{
@@ -172,7 +172,7 @@ func engineDelivery(dir string, deps spawn.Deps, consolePresent func() bool, sta
 // the sender loop and the daemon share with it (CON-270): neither reads
 // workspace.yaml each pass, the engine keeps it current.
 func sharedDelivery(ws *store.Workspace, deps spawn.Deps, consolePresent func() bool, stats *loopstat.Recorder) *consoleDelivery {
-	od := spawn.MateOutboxDeps(ws, deps)
+	od := spawn.MateOutboxDeps(deps)
 	od.ConsolePresent = consolePresent
 	od.Pass = stats.Loop(core.LoopOutbox)
 	od.SharedConfig = true
@@ -243,7 +243,7 @@ func mateRefresher(ws *store.Workspace, deps spawn.Deps) *refresh.Refresher {
 // it only with `autoroute: shadow|on` in project.yaml.
 func engineRouter(ws *store.Workspace) *route.Router {
 	var judge route.Judge
-	if env, mode, err := jevSettings(ws); err == nil && mode != jevOff {
+	if env, on, err := jevSettings(ws); err == nil && on {
 		if client, err := jevClient(ws, env); err == nil {
 			judge = client
 		}

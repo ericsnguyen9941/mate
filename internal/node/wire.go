@@ -8,7 +8,7 @@ import (
 
 // Protocol is the version of everything in this file. Hub and node must
 // speak the same one; it goes up with any change either could misread.
-const Protocol = 2
+const Protocol = 3
 
 // marker starts every line a node means for its hub. A login shell may print
 // lines of its own before mate runs.
@@ -50,7 +50,8 @@ type Info struct {
 	Root    string `json:"root"`
 	Version string `json:"version"`
 	OS      string `json:"os"`
-	// Harnesses are the ones whose program the node finds.
+	// Harnesses are the ones that run a Crew without a terminal and whose
+	// program the node finds.
 	Harnesses []string `json:"harnesses"`
 	// Missing are the programs a Crew needs and the node does not find.
 	Missing []string `json:"missing,omitempty"`
@@ -103,11 +104,13 @@ type SpawnReply struct {
 	Worktree        string `json:"worktree"`
 	BriefDelivered  bool   `json:"brief_delivered"`
 	DeliveryWarning string `json:"delivery_warning,omitempty"`
-	PaneTail        string `json:"pane_tail,omitempty"`
-	TrustDialog     bool   `json:"trust_dialog,omitempty"`
-	UpdateDialog    bool   `json:"update_dialog,omitempty"`
-	EffortOmitted   bool   `json:"effort_omitted,omitempty"`
-	// Note is a problem that did not stop the spawn.
+	// Tail is what the agent and its host last said, behind a
+	// DeliveryWarning.
+	Tail          string `json:"tail,omitempty"`
+	EffortOmitted bool   `json:"effort_omitted,omitempty"`
+	// Omitted names what of the launch the Crew runs without.
+	Omitted []string `json:"omitted,omitempty"`
+	// Note is a problem that did not stop the start.
 	Note string `json:"note,omitempty"`
 }
 
@@ -128,6 +131,8 @@ type StopReply struct {
 	Forced          string `json:"forced,omitempty"`
 	WorktreeRemoved bool   `json:"worktree_removed"`
 	Cleanup         string `json:"cleanup,omitempty"`
+	// Untaken are the lines the Crew's agent never took.
+	Untaken []string `json:"untaken,omitempty"`
 }
 
 // RelaunchRequest is a `mate crew relaunch`.
@@ -136,17 +141,22 @@ type RelaunchRequest struct {
 	Crew    string `json:"crew"`
 	Note    string `json:"note,omitempty"`
 	Resume  bool   `json:"resume,omitempty"`
+	// Keep is spawn.RelaunchOptions.Keep.
+	Keep bool `json:"keep,omitempty"`
 }
 
 // RelaunchReply is what the relaunch established.
 type RelaunchReply struct {
-	Stopped         bool   `json:"stopped"`
-	Worktree        string `json:"worktree"`
-	DeliveryWarning string `json:"delivery_warning,omitempty"`
-	PaneTail        string `json:"pane_tail,omitempty"`
+	Stopped  bool   `json:"stopped"`
+	Worktree string `json:"worktree"`
+	// DeliveryWarning, Tail, Omitted and Note are as in SpawnReply.
+	DeliveryWarning string   `json:"delivery_warning,omitempty"`
+	Tail            string   `json:"tail,omitempty"`
+	Omitted         []string `json:"omitted,omitempty"`
+	Note            string   `json:"note,omitempty"`
 }
 
-// CLIRequest runs one of the mate commands that act on a Crew's pane, on the
+// CLIRequest runs one of the mate commands that act on a Crew's agent, on the
 // node. Files replaces the arguments at its keys by files with that text.
 type CLIRequest struct {
 	Args  []string       `json:"args"`

@@ -22,10 +22,10 @@ is not a launch-at-login service.
   outstanding news, Mate sends one workspace report every ten minutes, starting
   ten minutes after monitoring starts or the last poll with outstanding news.
   Reports summarize recorded Mate/Crew states and the latest recorded activity;
-  headless Mate state is queried with a one-second bound. Silence alone never
+  a Mate's state is queried with a one-second bound. Silence alone never
   means an agent is stuck. No model is called to write a report.
-- Open the Mate and press **Ctrl+T** to check and answer news. Backlog questions
-  from pane Mates also alert, but are answered in their conversation.
+- Open the Mate and press **Ctrl+T** to check and answer news. A backlog question
+  that a Mate asked with no news also alerts, but is answered in the conversation.
 - Receipts, the report clock and when work alerts began are in
   `.mate/notifications.json`, serialized by
   `.mate/notifications.json.lock`. Restarting or opening another console does

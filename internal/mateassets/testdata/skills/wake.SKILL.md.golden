@@ -55,7 +55,7 @@ Complex work the captain asked for stays in scope; it does not escalate merely b
 
 ## Escalating
 
-Until the captain answers, send the Crew nothing that guesses: a line typed into a Crew's pane is acted on at once and cannot be recalled.
+Until the captain answers, send the Crew nothing that guesses: a line sent to a Crew is acted on and cannot be recalled.
 An expansion question to the captain states five things, evidence first and briefly:
 
 1. the original requirement or acceptance line;

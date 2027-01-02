@@ -29,7 +29,7 @@ import (
 // run it is ssh's question; the cluster id only keeps two hubs, or a hub and
 // somebody's own workspace, from being mixed up.
 type nodeServer struct {
-	deps func(w *store.Workspace, stderr io.Writer) spawn.Deps
+	deps func() spawn.Deps
 	// startCore makes sure the node's core runs: its observer and its
 	// budget daemon are what watch the crews here.
 	startCore func(w *store.Workspace) error
@@ -39,8 +39,8 @@ type nodeServer struct {
 
 func liveNodeServer() nodeServer {
 	return nodeServer{
-		deps:      liveDeps,
-		startCore: func(w *store.Workspace) error { return liveCoreControl().start(w, io.Discard) },
+		deps:      baseDeps,
+		startCore: func(w *store.Workspace) error { return liveCoreControl().startCurrent(w, io.Discard) },
 		self:      os.Executable,
 	}
 }
@@ -56,6 +56,11 @@ func (s nodeServer) serve(args []string, stdin io.Reader, stdout, stderr io.Writ
 		return newUsageError("mate node serve is run by a hub over ssh")
 	}
 	op := fs.Arg(0)
+	// They name the hub's connection, which the core and the crews' hosts
+	// started here outlive.
+	for _, key := range []string{"SSH_CLIENT", "SSH_CONNECTION", "SSH_TTY"} {
+		_ = os.Unsetenv(key)
+	}
 	ctx := context.Background()
 	if op == node.OpStream {
 		return s.stream(ctx, *root, stdin, stdout, stderr)
@@ -79,7 +84,7 @@ func (s nodeServer) answer(ctx context.Context, root, op string, stdin io.Reader
 	case node.OpStop:
 		return serveOp(s, ctx, root, stdin, stderr, spawn.ServeStop)
 	case node.OpRelaunch:
-		return serveOp(s, ctx, root, stdin, stderr, serveRelaunch)
+		return serveOp(s, ctx, root, stdin, stderr, s.relaunch)
 	case node.OpCLI:
 		return serveOp(s, ctx, root, stdin, stderr, s.cli)
 	case node.OpSync:
@@ -97,7 +102,7 @@ func serveOp[Req, Reply any](s nodeServer, ctx context.Context, root string, std
 	if err != nil {
 		return nil, err
 	}
-	return fn(ctx, w, s.deps(w, stderr), body)
+	return fn(ctx, w, s.deps(), body)
 }
 
 func openNode(root string, stdin io.Reader, body any) (*store.Workspace, error) {
@@ -143,16 +148,14 @@ func (s nodeServer) prepare(ctx context.Context, root, cluster string) (node.Inf
 	}
 	info := node.Info{Root: w.Root(), Version: config.Version, OS: platform.System()}
 	for _, kind := range harnesses.Kinds() {
-		if p, err := harnesses.Lookup(kind); err == nil {
-			if _, err := exec.LookPath(p.Info().RuntimeKind); err == nil {
+		if p, err := harnesses.Lookup(kind); err == nil && p.Capabilities().Direct.Verified() {
+			if _, err := exec.LookPath(p.Info().Program); err == nil {
 				info.Harnesses = append(info.Harnesses, string(kind))
 			}
 		}
 	}
-	for _, tool := range []string{"git", "herdr"} {
-		if _, err := exec.LookPath(tool); err != nil {
-			info.Missing = append(info.Missing, tool)
-		}
+	if _, err := exec.LookPath("git"); err != nil {
+		info.Missing = append(info.Missing, "git")
 	}
 	ghCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -205,21 +208,29 @@ func (s nodeServer) spawn(ctx context.Context, w *store.Workspace, deps spawn.De
 		return node.SpawnReply{}, err
 	}
 	reply := node.SpawnReply{
-		Worktree: res.Worktree, BriefDelivered: res.BriefDelivered, DeliveryWarning: res.DeliveryWarning, PaneTail: res.PaneTail,
-		TrustDialog: res.TrustDialog, UpdateDialog: res.UpdateDialog, EffortOmitted: res.EffortOmitted,
+		Worktree: res.Worktree, BriefDelivered: res.BriefDelivered, DeliveryWarning: res.DeliveryWarning, Tail: res.PaneTail,
+		EffortOmitted: res.EffortOmitted, Omitted: res.Omitted,
 	}
-	if err := s.startCore(w); err != nil {
-		reply.Note = "the node's core did not start, so nothing watches the crew there: " + err.Error()
-	}
+	reply.Note = s.coreNote(w)
 	return reply, nil
 }
 
-func serveRelaunch(ctx context.Context, w *store.Workspace, deps spawn.Deps, req node.RelaunchRequest) (node.RelaunchReply, error) {
-	res, err := spawn.RelaunchCrew(ctx, w, deps, req.Project, req.Crew, req.Note, spawn.RelaunchOptions{Resume: req.Resume})
+// coreNote starts the node's core for an agent that has just started, and is
+// what the hub's reader is told when that fails.
+func (s nodeServer) coreNote(w *store.Workspace) string {
+	if err := s.startCore(w); err != nil {
+		return "the node's core did not start, so nothing watches the crew there: " + err.Error()
+	}
+	return ""
+}
+
+func (s nodeServer) relaunch(ctx context.Context, w *store.Workspace, deps spawn.Deps, req node.RelaunchRequest) (node.RelaunchReply, error) {
+	res, err := spawn.RelaunchCrew(ctx, w, deps, req.Project, req.Crew, req.Note, spawn.RelaunchOptions{Resume: req.Resume, Keep: req.Keep})
 	if err != nil {
 		return node.RelaunchReply{}, err
 	}
-	return node.RelaunchReply{Stopped: res.Stopped, Worktree: res.Worktree, DeliveryWarning: res.DeliveryWarning, PaneTail: res.PaneTail}, nil
+	return node.RelaunchReply{Stopped: res.Stopped, Worktree: res.Worktree, DeliveryWarning: res.DeliveryWarning, Tail: res.PaneTail,
+		Omitted: res.Omitted, Note: s.coreNote(w)}, nil
 }
 
 func serveSync(ctx context.Context, w *store.Workspace, _ spawn.Deps, req node.SyncRequest) (node.SyncReply, error) {
@@ -227,7 +238,7 @@ func serveSync(ctx context.Context, w *store.Workspace, _ spawn.Deps, req node.S
 }
 
 // nodeCommands are the commands a hub may run by CLIRequest: those that act
-// on one crew's pane or brief.
+// on one crew's agent or brief.
 var nodeCommands = []string{"send", "peek", "state", "brief append", "brief revise", "crew budget"}
 
 func (s nodeServer) cli(ctx context.Context, w *store.Workspace, _ spawn.Deps, req node.CLIRequest) (node.CLIReply, error) {

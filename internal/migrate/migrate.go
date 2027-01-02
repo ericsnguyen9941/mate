@@ -28,22 +28,12 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/query"
 	"github.com/nguyenngocanh94/mate/internal/recovery"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
 // Deps is what a migrate needs from outside the workspace.
 type Deps struct {
-	// Runtime is asked whether each project's Mate is running
-	// (query.ReadLiveness). Nil, or a Herdr that cannot be asked, leaves
-	// the question open, and a Mate whose meta records a pane is then
-	// taken as running.
-	Runtime runtime.ReadAdapter
-	// Session is the workspace's Herdr session (spawn.SessionSpec). Its
-	// ConfigHome holds the session owner marker the link repair of a moved
-	// workspace settles.
-	Session runtime.SessionSpec
 	// Harnesses and Binary are what the link repair of a moved workspace
 	// repoints the Mates' hooks with (recovery.Env). An empty Binary
 	// leaves the hooks alone.
@@ -180,9 +170,8 @@ func movedFrom(ws *store.Workspace) (string, bool) {
 
 // repairLinks makes the link repair the console makes on layout 2
 // (recovery.RepairLinks), under `.mate/recover.lock`, and says what it did.
-// The session may be renamed by it, so deps follows. A root or owner
-// repair that failed is a refusal: nothing is moved over a workspace.yaml,
-// a brief or a session that still names the old root. Any other failed
+// A root repair that failed is a refusal: nothing is moved over a
+// workspace.yaml or a brief that still names the old root. Any other failed
 // repair (a worktree re-attach, a Mate's hooks) is a warning, printed at
 // once and returned: the root is recorded by then, so a rerun would not
 // try it again, and a refusal that vanishes on rerun says nothing useful.
@@ -192,15 +181,14 @@ func repairLinks(ctx context.Context, ws *store.Workspace, deps *Deps, out io.Wr
 		return nil, nil, fmt.Errorf("recovery lock: %w", err)
 	}
 	defer unlock()
-	fixes := recovery.RepairLinks(ctx, recovery.Env{WS: ws, Git: deps.Git, Harnesses: deps.Harnesses, Binary: deps.Binary, ConfigHome: deps.Session.ConfigHome})
-	deps.Session.Name = ws.Session()
+	fixes := recovery.RepairLinks(ctx, recovery.Env{WS: ws, Git: deps.Git, Harnesses: deps.Harnesses, Binary: deps.Binary})
 	var failed []Refusal
 	var warnings []string
 	for _, f := range fixes {
 		switch {
 		case f.Err == nil:
 			fmt.Fprintf(out, "repaired %s: %s\n", f.Step, f.What)
-		case f.Step == "root" || f.Step == "owner":
+		case f.Step == "root":
 			failed = append(failed, Refusal{Reason: fmt.Sprintf("link repair: %s: %v", f.What, f.Err)})
 		default:
 			w := fmt.Sprintf("link repair: %s: %v", f.What, oneLine(f.Err))
@@ -216,8 +204,8 @@ func repairLinks(ctx context.Context, ws *store.Workspace, deps *Deps, out io.Wr
 
 const (
 	lockHeld = "another mate migrate is running on this workspace"
-	// livenessBound caps the question to Herdr, so a wedged server makes
-	// a migrate refuse rather than hang.
+	// livenessBound caps the question to the hosts, so a wedged one makes a
+	// migrate refuse rather than hang.
 	livenessBound = 5 * time.Second
 	// stagingInfix is in the name a repo named like its project is moved
 	// aside to: `<root>/<p>.migrating-<nonce>`.
@@ -235,12 +223,7 @@ func Plan(ctx context.Context, ws *store.Workspace, deps Deps) ([]Move, []Refusa
 		return nil, nil, fmt.Errorf("read %s: %w", ws.MigrateLog(), err)
 	}
 	lctx, cancel := context.WithTimeout(ctx, livenessBound)
-	live := query.ReadLiveness(lctx, deps.Runtime, deps.Session)
-	cancel()
-	// A host is asked within a bound of its own: a slow Herdr must not
-	// make a live headless Mate read as stopped.
-	hctx, cancel := context.WithTimeout(ctx, livenessBound)
-	live.Hosts = spawn.HostLiveness(hctx, ws)
+	live := query.Liveness{Hosts: spawn.HostLiveness(lctx, ws), CrewHosts: spawn.CrewHostLiveness(lctx, ws)}
 	cancel()
 	snap, err := query.LoadLive(ctx, ws, query.Harnesses{}, nil, live)
 	if err != nil {
@@ -273,7 +256,7 @@ func Plan(ctx context.Context, ws *store.Workspace, deps Deps) ([]Move, []Refusa
 		if !ok {
 			continue
 		}
-		pl := planner{ctx: ctx, ws: ws, deps: deps, project: ref.Name, journal: journal, owners: owners, live: live}
+		pl := planner{ctx: ctx, ws: ws, deps: deps, project: ref.Name, journal: journal, owners: owners}
 		pm := pl.plan(cfg, nodes[ref.Name])
 		moves = append(moves, pm...)
 		refusals = append(refusals, pl.refusals...)
@@ -318,7 +301,6 @@ type planner struct {
 	project  string
 	journal  []store.MigrateEntry
 	owners   map[string]string
-	live     query.Liveness
 	refusals []Refusal
 }
 
@@ -411,18 +393,17 @@ func (pl *planner) plan(cfg store.ProjectConfig, node query.ProjectNode) []Move 
 			pl.refuse("crew %s/%s is %s in repo %s, which would move; close it with mate crew stop before migrating", p, c.CrewID, c.Status, c.RepoID)
 		}
 	}
+	// A mate.meta that cannot be read is Unknown to the snapshot.
+	meta, _ := pl.ws.ReadMateMeta(p)
 	switch mate := node.Mate.Designated; {
+	case store.MateInPane(meta):
+		// Its agent may still run in the pane. A stop finds out, and clears
+		// the record once it runs no more.
+		pl.refuse("an older mate ran the Mate of %s in a Herdr pane; stop it with mate mate-agent stop %s before migrating", p, p)
 	case mate.State == query.Unknown:
 		pl.refuse("the Mate of %s cannot be read (%s); stop it before migrating", p, mate.Reason)
 	case mate.State == query.Known && mate.Value.Status.OccupiesActiveSlot():
-		if _, hostAsked := pl.live.Host(p); pl.live.Asked || hostAsked {
-			pl.refuse("the Mate of %s is running; stop it with mate mate-agent stop %s before migrating", p, p)
-		} else {
-			// mate mate-agent stop asks Herdr too, so the way out is Herdr
-			// first: once it can be asked, a Mate that is gone no
-			// longer counts.
-			pl.refuse("the Mate of %s may be running: mate.meta records a pane and Herdr could not be asked; with herdr on PATH, run mate migrate again, or stop it with mate mate-agent stop %s", p, p)
-		}
+		pl.refuse("the Mate of %s is running; stop it with mate mate-agent stop %s before migrating", p, p)
 	}
 	return moves
 }

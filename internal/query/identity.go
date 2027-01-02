@@ -87,7 +87,7 @@ type CommandBinding struct {
 }
 
 // Mode is a Project's communication mode (mvp.md section 5). Manual is
-// the default and means no byte is ever sent to the Mate's pane without the
+// the default and means no line is ever sent to the Mate without the
 // reader pressing a key; auto means the Console's digest daemon may. The
 // durable form of this is the presence of `mate/.auto`; this type is only
 // how the two are named on screen.
@@ -134,8 +134,8 @@ type AutoDaemon struct {
 // which is what puts its indicator in the MODE cell.
 func (d AutoDaemon) Sent() bool { return d.Sends > 0 }
 
-// MateStatus is the Mate lifecycle. Herdr's blocked/idle/done are runtime
-// observations, not Mate statuses (mvp.md §2 decision 8).
+// MateStatus is the Mate lifecycle. What its agent does at the moment is an
+// observation, not a Mate status (mvp.md §2 decision 8).
 type MateStatus string
 
 const (

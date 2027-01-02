@@ -19,7 +19,6 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/matehost"
 	"github.com/nguyenngocanh94/mate/internal/notifications"
 	"github.com/nguyenngocanh94/mate/internal/recovery"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
@@ -112,6 +111,23 @@ func TestHostWatchRestartsAHostFoundDeadTwiceInARow(t *testing.T) {
 	}
 }
 
+func TestHostWatchSaysWhatARestartMayHaveLost(t *testing.T) {
+	w := shopWorkspace(t)
+	recordHost(t, w, "shop", 100)
+	f, h := newFakeHosts(t, w)
+	restart := h.restart
+	h.restart = func(ctx context.Context, project, pid string) (recovery.Item, bool) {
+		it, acted := restart(ctx, project, pid)
+		it.Warning = "may have missed a line"
+		return it, acted
+	}
+	h.check(context.Background())
+	h.check(context.Background())
+	if !strings.Contains(f.log.String(), "resumed its session; it may have missed a line") {
+		t.Fatalf("log = %q", f.log.String())
+	}
+}
+
 // A stop drops the host from mate.meta (spawn.StopMate): a host whose
 // record went between the two looks is not started again, nor is one that
 // was never a host of its own, nor one a question could not reach.
@@ -131,8 +147,8 @@ func TestHostWatchLeavesAStoppedMateAlone(t *testing.T) {
 		t.Fatalf("restarts = %v, watched = %v; want a stopped Mate left alone", f.restarts, h.mates)
 	}
 
-	// A Mate in a Herdr pane is Herdr's to report.
-	if err := w.WriteMateMeta("shop", map[string]string{spawn.MetaHarness: "claude", spawn.MetaAgent: "mate-shop", spawn.MetaPane: "w1:p1", spawn.MetaMode: spawn.ModeHeadless}); err != nil {
+	// A Mate an older mate ran in a pane has no host to watch.
+	if err := w.WriteMateMeta("shop", map[string]string{spawn.MetaHarness: "claude", spawn.MetaAgent: "mate-shop", spawn.MetaPane: "w1:p1"}); err != nil {
 		t.Fatal(err)
 	}
 	h.check(ctx)
@@ -203,9 +219,8 @@ func TestHostWatchGivesUpAfterThreeRestartsInTenMinutes(t *testing.T) {
 	if f.changed == 0 {
 		t.Fatal("the cached snapshot was never dropped")
 	}
-	// The snapshot every UI reads says it, beside the observer's word
-	// about Herdr, which replaces the status line before it.
-	e := New(Options{Workspace: w, Harnesses: testHarnesses, Watcher: &fakeWatcher{notice: "herdr is down", at: time.Now()}})
+	// The snapshot every UI reads says it.
+	e := New(Options{Workspace: w, Harnesses: testHarnesses, Watcher: &fakeWatcher{}})
 	defer e.Stop()
 	e.hosts = h
 	snap, err := e.FreshSnapshot(ctx)
@@ -215,7 +230,7 @@ func TestHostWatchGivesUpAfterThreeRestartsInTenMinutes(t *testing.T) {
 	if e := snap.Projects[0].Mate.Error; !e.IsKnown() || string(e.Value) != want {
 		t.Fatalf("Mate error = %+v, want %q", e, want)
 	}
-	if snap.Runtime.Notice != "herdr is down; "+want {
+	if snap.Runtime.Notice != want {
 		t.Fatalf("status line = %q", snap.Runtime.Notice)
 	}
 	if got := e.Status().Notices; len(got) != 1 || got[0] != want {
@@ -333,18 +348,12 @@ func newLiveHosts(t *testing.T) *liveHosts {
 	if err := w.AddProject("shop", store.ProjectConfig{}); err != nil {
 		t.Fatal(err)
 	}
-	fake := runtime.NewFake()
 	l := &liveHosts{t: t, w: w}
 	l.deps = spawn.Deps{
-		Harnesses:            catalog.Default(),
-		Runtime:              fake,
-		Names:                fake.Names,
-		ConfigHome:           t.TempDir(),
-		Binary:               filepath.Join(t.TempDir(), "mate"),
-		ReadinessTimeout:     2 * time.Second,
-		StartupPromptTimeout: 50 * time.Millisecond,
-		StartTimeout:         10 * time.Second,
-		NewSessionID:         func() string { return "99999999-8888-7777-6666-555555555555" },
+		Harnesses:        catalog.Default(),
+		Binary:           filepath.Join(t.TempDir(), "mate"),
+		ReadinessTimeout: 2 * time.Second,
+		NewSessionID:     func() string { return "99999999-8888-7777-6666-555555555555" },
 	}
 	l.deps.Hosts = spawn.HostFuncs{
 		Start: func(spec spawn.HostSpec) (int, <-chan struct{}, error) {
@@ -466,6 +475,81 @@ func TestTheCoreRestartsAKilledHostOnItsSession(t *testing.T) {
 	}
 	if starts, _ := l.counts(); starts != 1 {
 		t.Fatalf("starts = %d, want 1", starts)
+	}
+}
+
+// A host that another mate started takes this one's launch between two turns,
+// once, in its own process and conversation, which then drops the tools it was
+// sent in full.
+func TestTheCoreRenewsAMateAnotherMateStarted(t *testing.T) {
+	l := newLiveHosts(t)
+	l.deps.Version = "v2"
+	recordHost(t, l.w, "shop", 4242)
+	bin := t.TempDir()
+	program := filepath.Join(bin, "claude")
+	if err := os.WriteFile(program, []byte(slowTurn), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	const session = "11111111-2222-3333-4444-555555555555"
+	projects, err := claude.ClaudeProjectsDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	transcript := claude.ClaudeTranscriptPath(projects, l.w.MateDir("shop"), session)
+	if err := os.MkdirAll(filepath.Dir(transcript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sent := `{"type":"api-request-shape","shape":{"tools":[{"name":"mcp__big__t","description":"` + strings.Repeat("x", 60_000) + `"}]}}`
+	if err := os.WriteFile(transcript, []byte(sent+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l.serve(matehost.Launch{Project: "shop", Agent: "mate-shop", Dir: l.w.MateDir("shop"), Program: program, Harness: "claude", SessionID: session}, 4242)
+	if err := matehost.Dial(l.w.MateDir("shop")).Deliver(context.Background(), "a line for the Mate"); err != nil {
+		t.Fatal(err)
+	}
+	e := l.engine(t)
+	defer e.Stop()
+	renewed := func() map[string]string {
+		meta, err := l.w.ReadMateMeta("shop")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if meta[spawn.MetaVersion] == "" {
+			return nil
+		}
+		return meta
+	}
+	time.Sleep(150 * time.Millisecond)
+	if meta := renewed(); meta != nil {
+		t.Fatalf("renewed in the middle of a turn: %v", meta)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "release"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); renewed() == nil; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("never renewed: %s", e.o.Stderr)
+		}
+	}
+	launch, err := matehost.ReadLaunch(l.w.MateDir("shop"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := renewed()
+	if meta[spawn.MetaVersion] != "v2" || meta[spawn.MetaPID] != "4242" || meta[spawn.MetaSessionID] != session || launch.SessionID != session || len(launch.Args) == 0 {
+		t.Errorf("meta %v, launch %+v", meta, launch)
+	}
+	time.Sleep(300 * time.Millisecond)
+	var told []string
+	for _, it := range matehost.History(matehost.HistoryPath(l.w.MateDir("shop")), 0) {
+		told = append(told, it.Text)
+	}
+	if got := strings.Join(told, ", "); got != "a line for the Mate, /compact" {
+		t.Errorf("the Mate was told %s", got)
+	}
+	if starts, signals := l.counts(); starts != 0 || signals != 0 {
+		t.Errorf("starts = %d, signals = %d", starts, signals)
 	}
 }
 

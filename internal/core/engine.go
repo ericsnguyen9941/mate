@@ -17,6 +17,7 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/loopstat"
 	"github.com/nguyenngocanh94/mate/internal/node"
 	"github.com/nguyenngocanh94/mate/internal/notifications"
+	"github.com/nguyenngocanh94/mate/internal/platform"
 	"github.com/nguyenngocanh94/mate/internal/query"
 	"github.com/nguyenngocanh94/mate/internal/recovery"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
@@ -38,9 +39,6 @@ type Loop interface {
 type CrewHealth interface {
 	// Snapshot is the latest reading of every crew it has observed.
 	Snapshot() map[watch.CrewRef]watch.Health
-	// RuntimeNotice is its standing word about a Herdr it could not reach,
-	// and when it last failed to; empty once Herdr answers again.
-	RuntimeNotice() (string, time.Time)
 }
 
 // Watcher is the observer of mvp.md section 4b (internal/watch) as the
@@ -73,7 +71,7 @@ type Options struct {
 	// Workspace is the open workspace the engine runs for. Recovery
 	// repairs it.
 	Workspace *store.Workspace
-	// Watcher is the observer: it reads every open crew's pane, appends
+	// Watcher is the observer: it asks every open crew's host, appends
 	// what it concludes to incidents.log and, while it has the timeline,
 	// records the timeline at the end of each poll.
 	Watcher Watcher
@@ -98,11 +96,9 @@ type Options struct {
 	// copied workspace left behind, put right once in the background.
 	Recover RecoverFunc
 
-	// Spawn is the live dependencies a snapshot asks Herdr through, for
-	// which agents are up (query.LoadLive). With no Runtime it asks nothing
-	// and every row keeps its recorded state. The engine's own actions
-	// start, stop and read agents through it, and parse a harness against
-	// its Harnesses; with no Runtime they refuse in spawn's words.
+	// Spawn is the live dependencies the engine's own actions start, stop and
+	// read agents through, and parse a harness against its Harnesses; and
+	// what its watches over the hosts start a dead one again with.
 	Spawn spawn.Deps
 	// Harnesses is the binary's harness catalog, which every snapshot and
 	// every notification read carries.
@@ -187,7 +183,8 @@ const StopWait = 45 * time.Second
 // Start starts the reading of workspace.yaml, the watch on the files
 // written past the change feed (CON-266), the watcher, then the sender,
 // then the pilot - so the daemon never queues a digest no sender would type
-// - then recovery and the watch over the headless hosts (CON-226), and last
+// - then recovery and the watch over the headless hosts (CON-226) and the
+// direct Crews' hosts, and last
 // what serves the captain: the dashboard, then the notifications, which
 // link to it. The order is the one runConsole kept in its own body before
 // CON-207 and CON-208, with the host watch added after recovery. Stop
@@ -196,9 +193,11 @@ const StopWait = 45 * time.Second
 type Engine struct {
 	o        Options
 	recovery *recoveryRun
-	// hosts watches each headless Mate's host of its own (CON-226); nil
-	// without a workspace or a Herdr runtime to start a Mate through.
+	// hosts watches each Mate's host (CON-226); nil without a workspace or
+	// a runtime in the spawn deps.
 	hosts *hostWatch
+	// crewHosts watches each direct Crew's host, under the same condition.
+	crewHosts *hostWatch
 	// nodes keeps the copy of the crews on other machines current.
 	nodes  *node.Loop
 	reload *configReloader
@@ -208,6 +207,7 @@ type Engine struct {
 	dashboard *dashboardPart
 	notify    *notifyLoop
 	snaps     *snapshotCache
+	paneCrews paneCrews
 	// changes is the change feed the writers' notices land in (CON-260).
 	changes *Changes
 	// acted is set by an action that may have written what no notice
@@ -218,6 +218,8 @@ type Engine struct {
 	// holds is every restart held for the captain's second press, from
 	// whichever UI (restartMate).
 	holds restartHolds
+	// trash puts what it is given in the system's Trash (platform.Trash).
+	trash string
 	now   func() time.Time
 	// stopWait is StopWait; a test shortens it.
 	stopWait time.Duration
@@ -281,7 +283,7 @@ var (
 // New builds an engine over its parts. It starts nothing until Start, and
 // from here on it owns the parts: Stop, or a failed Start, releases them.
 func New(o Options) *Engine {
-	e := &Engine{o: o, now: time.Now, stopWait: StopWait, changes: &Changes{}, stats: o.Stats}
+	e := &Engine{o: o, trash: platform.Trash(), now: time.Now, stopWait: StopWait, changes: &Changes{}, stats: o.Stats}
 	if e.stats == nil {
 		e.stats = loopstat.New()
 	}
@@ -300,16 +302,13 @@ func New(o Options) *Engine {
 				e.files.live = o.Ingest
 			}
 		}
-		if o.Spawn.Runtime != nil {
-			// spawn.StartMate, which the restart runs, refuses without one.
-			e.hosts = e.newHostWatch()
-			e.hosts.stat = e.stats.Loop(LoopHostWatch)
-		}
-		if o.Spawn.Runtime != nil {
-			e.nodes = &node.Loop{WS: o.Workspace, Git: gitx.New(), Changed: func(project, crew string) {
-				e.Changed(coreapi.Change{Project: project, Crew: crew, Kind: string(store.ChangeCrew)})
-			}}
-		}
+		e.hosts = e.newHostWatch()
+		e.hosts.stat = e.stats.Loop(LoopHostWatch)
+		e.crewHosts = e.newCrewHostWatch()
+		e.crewHosts.stat = e.stats.Loop(LoopCrewHostWatch)
+		e.nodes = &node.Loop{WS: o.Workspace, Git: gitx.New(), Changed: func(project, crew string) {
+			e.Changed(coreapi.Change{Project: project, Crew: crew, Kind: string(store.ChangeCrew)})
+		}}
 		if o.Dashboard != nil {
 			e.dashboard = &dashboardPart{ws: o.Workspace, o: *o.Dashboard, deps: e.dashboardDeps}
 		}
@@ -398,7 +397,7 @@ func (e *Engine) parts() []part {
 		out = append(out, part{"recovery", e.recovery})
 	}
 	if e.hosts != nil {
-		out = append(out, part{"host watch", e.hosts})
+		out = append(out, part{"host watch", e.hosts}, part{"crew host watch", e.crewHosts})
 	}
 	if e.nodes != nil {
 		out = append(out, part{"nodes", e.nodes})
@@ -543,8 +542,7 @@ func awaitAll(waits []stopping, bound time.Duration) []string {
 	return late
 }
 
-// CrewHealth is the observer's readings: each crew's health, and its word
-// about a Herdr it could not reach.
+// CrewHealth is the observer's readings: each crew's health.
 func (e *Engine) CrewHealth() CrewHealth { return e.o.Watcher }
 
 // AutoStatus is the auto daemon's per-project state: when it last sent, and

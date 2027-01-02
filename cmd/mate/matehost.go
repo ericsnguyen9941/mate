@@ -6,12 +6,9 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"os/signal"
 	"syscall"
 	"time"
-
-	"github.com/charmbracelet/x/term"
 
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/matehost"
@@ -22,28 +19,22 @@ import (
 // newsPoll is how often the host looks for news the Mate wrote.
 const newsPoll = 700 * time.Millisecond
 
-// replQuitWait is how long a REPL the host runs has to end once told to,
-// before it is killed.
-const replQuitWait = 2 * time.Second
-
-// cmdMateHost implements `mate mate-agent host <project>` (CON-78): the headless
-// Mate. spawn.StartMate starts it as a background process of its own,
-// outside Herdr, with no terminal and its output in host.log (CON-225);
-// run by hand in a terminal it works the same.
+// cmdMateHost implements `mate mate-agent host <project>` (CON-78): the Mate's
+// host. spawn.StartMate starts it as a background process of its own, with no
+// terminal and its output in host.log (CON-225); run by hand in a terminal it
+// works the same.
 //
 // The host runs until it is told to stop: the socket's stop op, SIGTERM or
-// SIGHUP. In a terminal it runs the REPL in the foreground as a process of
-// its own (`mate mate-agent repl --in-pane`), a client of its socket like any
-// other (CON-223): a REPL that ends, or crashes, is started again and the
-// Mate's turn goes on.
+// SIGHUP. A REPL is a client of its socket (CON-223), in a process of its own
+// (`mate mate-agent repl`).
 func cmdMateHost(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("mate-agent host", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: mate mate-agent host <project> [--workspace <dir>] [--no-repl]")
+		fmt.Fprintln(stderr, "usage: mate mate-agent host <project> [--workspace <dir>]")
 	}
 	workspaceFlag := fs.String("workspace", "", "workspace directory")
-	noREPL := fs.Bool("no-repl", false, "run no REPL in this terminal; open one with `mate mate-agent repl <project>`")
+	fs.Bool("no-repl", false, "changes nothing: a host runs no REPL; an older mate passes it")
 	if err := fs.Parse(reorderArgs(fs, args)); err != nil {
 		return &usageError{err}
 	}
@@ -91,9 +82,9 @@ func cmdMateHost(args []string, stdout, stderr io.Writer) error {
 		opts.Forks, opts.MateBin, opts.Allow = forks, bin, matehost.ForkAllow(bin, project)
 	}
 	host := matehost.New(runner, opts)
-	// spawn starts the host as a process of its own, outside Herdr, with
-	// this output in host.log (CON-225): a line per start says which run
-	// the lines below it belong to.
+	// spawn starts the host as a process of its own with this output in
+	// host.log (CON-225): a line per start says which run the lines below it
+	// belong to.
 	fmt.Fprintf(stderr, "%s mate mate-agent host %s: pid %d, session %s, socket %s\n",
 		time.Now().UTC().Format(time.RFC3339), project, os.Getpid(), launch.SessionID, matehost.SocketPath(mateDir))
 
@@ -101,18 +92,7 @@ func cmdMateHost(args []string, stdout, stderr io.Writer) error {
 	defer cancel()
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGTERM, syscall.SIGHUP)
-	// ^C belongs to the REPL, which reads it as a key. One typed while no
-	// REPL holds the terminal (between two) reaches this process too, and
-	// must not end the host: it is taken here and dropped.
-	signal.Notify(make(chan os.Signal, 1), os.Interrupt)
-
-	live := matehost.LiveOptions{Socket: matehost.SocketPath(mateDir), NewsPoll: newsPoll, Signals: sigs, Log: stderr}
-	if !*noREPL && term.IsTerminal(os.Stdin.Fd()) && bin != "" {
-		live.REPL = func(ctx context.Context) error {
-			return runREPLProcess(ctx, bin, project, w.Root())
-		}
-	}
-	return host.Live(ctx, live)
+	return host.Live(ctx, matehost.LiveOptions{Socket: matehost.SocketPath(mateDir), NewsPoll: newsPoll, Signals: sigs})
 }
 
 // hostPaused is a host's Options.Paused: true while this Mate's session is
@@ -142,21 +122,10 @@ func tryHostLock(w *store.Workspace, project string) (func(), bool, error) {
 	}
 }
 
-// runREPLProcess runs `mate mate-agent repl --in-pane` on this terminal until it
-// ends or ctx does; then it is told to quit, and killed if it will not.
-func runREPLProcess(ctx context.Context, bin, project, root string) error {
-	cmd := exec.CommandContext(ctx, bin, "mate-agent", "repl", project, "--workspace", root, "--in-pane")
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
-	cmd.WaitDelay = replQuitWait
-	return cmd.Run()
-}
-
 // cmdMateREPL implements `mate mate-agent repl <project>` (CON-223): the Mate's
-// REPL as a client of its host's socket, in this terminal. The host runs
-// one in its own pane, and the console's stage one in its column (both
-// --in-pane, CON-224); another terminal can open one beside them, and
-// all show the same chat and the same draft.
+// REPL as a client of its host's socket, in this terminal. The console's
+// stage runs one in its column (--in-pane, CON-224); another terminal can
+// open one beside it, and all show the same chat and the same draft.
 func cmdMateREPL(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("mate-agent repl", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -164,7 +133,7 @@ func cmdMateREPL(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintln(stderr, "usage: mate mate-agent repl <project> [--workspace <dir>]")
 	}
 	workspaceFlag := fs.String("workspace", "", "workspace directory")
-	inPane := fs.Bool("in-pane", false, "run in a pane mate keeps open, which ^C never closes (mate mate-agent host and the console's stage pass it)")
+	inPane := fs.Bool("in-pane", false, "run in a pane mate keeps open, which ^C never closes (the console's stage passes it)")
 	if err := fs.Parse(reorderArgs(fs, args)); err != nil {
 		return &usageError{err}
 	}

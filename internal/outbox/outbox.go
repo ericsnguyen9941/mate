@@ -1,30 +1,29 @@
-// Package outbox is the one sender into a Mate's composer (docs/mvp.md task
-// 30): every line mate types into a Mate on its own initiative - an
+// Package outbox is the one sender of mate's own lines to a Mate (docs/mvp.md
+// task 30): every line mate gives a Mate on its own initiative - an
 // `[assign]` the captain pressed, a digest the auto daemon built - is queued
-// in `mate/.outbox` (internal/store/outbox.go) and delivered from here.
+// in `mate/.outbox` (internal/store/outbox.go) and delivered from here, to
+// the Mate's host over its socket (internal/matehost). The Mate's composer is
+// what the host says is before it: the captain's draft, a turn in flight and
+// messages queued behind one.
 //
 // # Why a queue
 //
 // The Mate's composer is shared with the captain and is busy most of the
 // time. Task 24 measured `[assign]` on a supervising Mate refused four or
-// five times in a row with `agent is mid-turn`, because section 9's poll
-// loop keeps the Mate inside a tool call for most of every cycle; the
-// captain was left pressing the button again until it went through. The
-// auto daemon had the same problem and its own private retry and `wedged`
-// stopwatch for it. Both now enqueue here and return, and this package
-// retries every DefaultInterval until the composer is empty.
+// five times in a row with `agent is mid-turn`; the captain was left pressing
+// the button again until it went through. The auto daemon had the same
+// problem and its own private retry and `wedged` stopwatch for it. Both now
+// enqueue here and return, and this package retries every DefaultInterval
+// until the composer is empty.
 //
 // # What it never does
 //
-// It never hands a line to the harness's own queue (`herdr agent prompt`,
-// send.Options.QueueWhileBusy): a line queued behind a running turn is one
-// nobody can prove was read, which is the failure mvp.md section 7 records.
-// It never types into a composer that is not empty: send.Send classifies
-// first and refuses Busy, Pending and Unknown. And it never types one item
+// It never delivers beside a turn or a message of the captain's: the host
+// refuses the line then, and it stays queued. And it never delivers one item
 // twice: an item is attempted only under the outbox's writers' lock, marked
 // sent in the same critical section that delivered it, and - for the one
 // window a crash can leave open, between sent.log and the outbox rewrite -
-// looked for in sent.log before it is typed again.
+// looked for in sent.log before it is delivered again.
 //
 // # Wedged
 //
@@ -46,21 +45,18 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/loopstat"
 	"github.com/nguyenngocanh94/mate/internal/matehost"
 	"github.com/nguyenngocanh94/mate/internal/observability"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/screen"
-	"github.com/nguyenngocanh94/mate/internal/screen/fixture"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
 // MateCrew is the crew field of the `wedged` incident this package opens.
 // The Mate is not a crew, but `incidents.log` has one identity per line - a
-// (crew, kind) pair - and a wedged composer is a finding about the Mate's
-// pane, so this is the name it is filed under.
+// (crew, kind) pair - and a wedged composer is a finding about the Mate, so
+// this is the name it is filed under.
 const MateCrew = "mate"
 
 // WedgedKind is the incident kind (box.IncidentWedged's spelling; this
@@ -83,26 +79,9 @@ const (
 )
 
 // DefaultDeliverTimeout bounds one delivery. A delivery holds the outbox's
-// writers' lock from the handle lookup to the verified enter, so a Herdr
-// that never answers would otherwise hold every sender and enqueuer of the
-// project with it. A healthy delivery is well inside it: Jev's own deadline
-// (notice.Timeout, 8s) plus the reads, the settle and the enter retries of
-// send.Send.
+// writers' lock until the host answered, so a host that never answers would
+// otherwise hold every sender and enqueuer of the project with it.
 const DefaultDeliverTimeout = 20 * time.Second
-
-// Runtime is send.Runtime: read a pane, type, press keys, wait. It
-// structurally cannot start, stop or prompt anything.
-type Runtime interface {
-	send.Runtime
-}
-
-var _ Runtime = runtime.Adapter(nil)
-
-// HandleFunc resolves the Herdr handle and harness of one project's Mate.
-// spawn.MateOutbox wires spawn.MateHandle into it, so this package imports
-// nothing that can start or stop an agent. An error means the line has
-// nowhere to go yet: the Mate is not running, or Herdr is not answering.
-type HandleFunc func(ctx context.Context, project string) (runtime.AgentHandle, harness.Kind, error)
 
 // Clock is where the sender reads the time; tests pass a fake one.
 type Clock interface {
@@ -114,21 +93,16 @@ type Sleeper interface {
 	Sleep(ctx context.Context, d time.Duration) error
 }
 
-// Deps are the sender's collaborators. Runtime, Handle and Harnesses are
-// needed to deliver; Enqueue and Offer need none of them.
+// Deps are the sender's collaborators. All have a default but Harnesses,
+// which a stow needs.
 type Deps struct {
-	Runtime Runtime
-	Handle  HandleFunc
-	// Harnesses are the harnesses the Mate may run; a delivery to one that
-	// is not registered is refused (send.Deps.Harnesses).
+	// Harnesses are the harnesses the Mate may run: a stow asks the Mate's
+	// for its turn-end evidence.
 	Harnesses   harness.Registry
 	Clock       Clock
 	Sleeper     Sleeper
 	Interval    time.Duration
 	WedgedAfter time.Duration
-	// Observer reads the Mate's pane before a delivery is typed
-	// (send.Deps.Observer). Nil means the fixture observer.
-	Observer screen.Observer
 	// DeliverTimeout bounds one delivery; zero means DefaultDeliverTimeout.
 	DeliverTimeout time.Duration
 	// ConsolePresent says whether a console is open on the workspace. The
@@ -180,13 +154,6 @@ func (d Deps) deliverTimeout() time.Duration {
 		return d.DeliverTimeout
 	}
 	return DefaultDeliverTimeout
-}
-
-func (d Deps) observer() screen.Observer {
-	if d.Observer != nil {
-		return d.Observer
-	}
-	return fixture.New()
 }
 
 func (d Deps) interval() time.Duration {
@@ -488,7 +455,7 @@ func (s *Sender) Attempt(ctx context.Context, project string) (Attempt, error) {
 			out = Attempt{Item: *item, Refusal: matehost.ErrTUI}
 			return items, false, nil
 		}
-		report, err := s.deliver(ctx, project, *item)
+		agent, err := s.deliver(ctx, project, *item)
 		if errors.Is(err, errWithdrawn) {
 			item.State = store.OutboxDropped
 			item.LastRefusal = "auto mode was turned off before the digest could be typed"
@@ -520,8 +487,8 @@ func (s *Sender) Attempt(ctx context.Context, project string) (Attempt, error) {
 			Target: store.TargetMate,
 			Text:   item.Text,
 		})
-		postErr = errors.Join(recordErr, s.settle(project, item, delivered, report.Agent))
-		out = Attempt{Item: *item, Delivered: true, Agent: report.Agent}
+		postErr = errors.Join(recordErr, s.settle(project, item, delivered, agent))
+		out = Attempt{Item: *item, Delivered: true, Agent: agent}
 		return items, true, nil
 	})
 	return out, errors.Join(err, postErr)
@@ -563,63 +530,60 @@ func (s *Sender) withdrawn(project string, item store.OutboxItem) bool {
 	return item.Source == store.OutboxSourceDigest && !s.ws.Auto(project)
 }
 
-// deliver resolves the Mate's pane and types the line into it, verified,
-// within DeliverTimeout. Running out of it is a refusal like any other: the
-// caller keeps the item queued, and the lock it holds is released.
-func (s *Sender) deliver(ctx context.Context, project string, item store.OutboxItem) (send.Report, error) {
-	if s.deps.Runtime == nil || s.deps.Handle == nil {
-		return send.Report{}, errors.New("outbox: no runtime is wired to deliver with")
-	}
+// deliver hands the line to the Mate's host within DeliverTimeout. Running
+// out of it is a refusal like any other: the caller keeps the item queued,
+// and the lock it holds is released.
+func (s *Sender) deliver(ctx context.Context, project string, item store.OutboxItem) (agent string, err error) {
 	bound := s.deps.deliverTimeout()
 	dctx, cancel := context.WithTimeout(ctx, bound)
 	defer cancel()
-	report, err := s.deliverWithin(dctx, project, item)
+	agent, err = s.deliverToHost(dctx, project, item)
 	if err != nil && errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
-		return report, fmt.Errorf("the delivery did not finish within %s: %w", bound, err)
+		return agent, fmt.Errorf("the delivery did not finish within %s: %w", bound, err)
 	}
-	return report, err
+	return agent, err
 }
 
-func (s *Sender) deliverWithin(ctx context.Context, project string, item store.OutboxItem) (send.Report, error) {
-	if s.ws.MateHeadless(project) {
-		return s.deliverHeadless(ctx, project, item)
+// Running is the mate.meta of project's Mate, or why nothing can reach it:
+// none is started, or an older mate ran it in a pane.
+func Running(ws interface {
+	MateMeta(project string) string
+	ReadMateMeta(project string) (map[string]string, error)
+}, project string) (map[string]string, error) {
+	meta, err := ws.ReadMateMeta(project)
+	switch {
+	case err != nil:
+		return nil, err
+	case store.MateHosted(meta):
+		return meta, nil
+	case store.MateInPane(meta):
+		return nil, observability.NewError(observability.CodeStateConflict,
+			fmt.Sprintf("an older mate ran the Mate of %s in a Herdr pane, where nothing reaches it; start it again", project))
 	}
-	handle, kind, err := s.deps.Handle(ctx, project)
-	if err != nil {
-		return send.Report{}, err
-	}
-	// Read again as late as it can be read: the handle lookup touches Herdr,
-	// and a captain who typed into the Mate meanwhile has already had
-	// `.auto` deleted by the Mate's own hook. Answering them a moment later
-	// is the takeover auto mode promises not to fight.
-	if s.withdrawn(project, item) {
-		return send.Report{}, errWithdrawn
-	}
-	deps := send.Deps{Runtime: s.deps.Runtime, Harnesses: s.deps.Harnesses, Observer: s.deps.Observer}
-	if s.deps.Sleeper != nil {
-		deps.Sleep = s.deps.sleep
-	}
-	return send.Send(ctx, deps, handle, kind, item.Text, send.Options{Marker: true})
+	return nil, observability.NewError(observability.CodeStateConflict,
+		fmt.Sprintf("the Mate of %s is not running; %s names no agent", project, ws.MateMeta(project)))
 }
 
-// deliverHeadless hands the line to a headless Mate's host (CON-78). The
-// host refuses it while a turn runs or the captain has messages waiting,
-// which is the same refusal a busy composer gives: the item stays queued.
-// The marker goes with it, so the Mate's prompt hook records it as the
-// app's line exactly as it does for a typed one.
-func (s *Sender) deliverHeadless(ctx context.Context, project string, item store.OutboxItem) (send.Report, error) {
-	if s.withdrawn(project, item) {
-		return send.Report{}, errWithdrawn
-	}
-	meta, err := s.ws.ReadMateMeta(project)
+// deliverToHost hands the line to the Mate's host (CON-78). The host refuses
+// it while a turn runs or the captain has messages waiting: the item stays
+// queued. The marker goes with it, so the Mate's prompt hook records it as
+// the app's line. agent is the Mate's name.
+func (s *Sender) deliverToHost(ctx context.Context, project string, item store.OutboxItem) (agent string, err error) {
+	meta, err := Running(s.ws, project)
 	if err != nil {
-		return send.Report{}, err
+		return "", err
 	}
-	text := send.Marker + item.Text
-	if err := matehost.Dial(s.ws.MateDir(project)).Deliver(ctx, text); err != nil {
-		return send.Report{}, err
+	// Read again as late as it can be read: a captain who wrote to the Mate
+	// meanwhile has already had `.auto` deleted by the Mate's own hook.
+	// Answering them a moment later is the takeover auto mode promises not
+	// to fight.
+	if s.withdrawn(project, item) {
+		return "", errWithdrawn
 	}
-	return send.Report{Agent: meta["agent"], Text: text, Typed: true}, nil
+	if err := matehost.Dial(s.ws.MateDir(project)).Deliver(ctx, deliver.Marker+item.Text); err != nil {
+		return "", err
+	}
+	return meta["agent"], nil
 }
 
 // recorded looks for the item's own line in sent.log after it was queued.
@@ -798,7 +762,7 @@ func (s *Sender) Stop() {
 func (s *Sender) run(ctx context.Context, done chan struct{}) {
 	defer close(done)
 	for {
-		// A failed pass is not fatal: Herdr may be restarting, a file may
+		// A failed pass is not fatal: a host may be restarting, a file may
 		// be mid-write. Nothing queued was lost, and the next pass asks
 		// again.
 		start := s.deps.Pass.Begin()

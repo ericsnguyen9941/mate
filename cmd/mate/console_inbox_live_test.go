@@ -10,12 +10,8 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/brief/brieftest"
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
-	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/harness/codex"
-	"github.com/nguyenngocanh94/mate/internal/process"
 	"github.com/nguyenngocanh94/mate/internal/query"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/runtime/herdr"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/ui/console"
@@ -36,25 +32,25 @@ import (
 //  4. the resolve action hands the Mate the `resolve:` line through the same
 //     ActionFunc the `[assign]` button uses
 //  5. the Mate answers the crew with `mate send`, which records
-//     `Source: mate` because spawn puts MATE_AGENT_ROLE=mate in its pane
+//     `Source: mate` because its host runs it with MATE_AGENT_ROLE=mate
 //  6. the crew takes that as a new prompt and reaches `wait-mate: chose <A|B>`
 //  7. the inbox is empty again - by the rules in internal/box/inbox.go, from
 //     the Mate's own reply and from the crew moving on
 //
-// Everything runs through the seams cmdConsole wires (the engine's Act over the
-// real Herdr adapter). The Bubble Tea Program is not run - it needs a
-// terminal - but no part of the path being proved lives inside it.
-// Not parallel: a live test drives this machine's Herdr and harness CLIs.
+// Everything runs through the seams cmdConsole wires (the engine's Act).
+// The Bubble Tea Program is not run - it needs a terminal - but no part of the
+// path being proved lives inside it.
+// Not parallel: a live test drives this machine's harness CLIs.
 func TestLiveConsoleInboxResolve(t *testing.T) {
 	requireConsoleLive(t)
-	session, configHome := consoleLiveLab(t)
+	consoleLiveLab(t)
 
-	root := t.TempDir()
+	root := liveWorkspaceRoot(t)
 	w, err := store.Init(root, workspaceDefaults())
 	if err != nil {
 		t.Fatalf("store.Init: %v", err)
 	}
-	consoleUseLabSession(t, w, session)
+	crewsInHosts(t, w)
 	if w, err = store.Open(root); err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -68,26 +64,7 @@ func TestLiveConsoleInboxResolve(t *testing.T) {
 		t.Fatalf("AddProject: %v", err)
 	}
 
-	names := runtime.NewMemoryNameRegistry()
-	rt := herdr.NewHerdr(process.ExecRunner{})
-	rt.Names = names
-	rt.StartServer = func(context.Context, string) error {
-		t.Fatal("the lab session is provisioned by the runner; this test must not start a Herdr server")
-		return nil
-	}
-	deps := spawn.Deps{
-		Harnesses:            harnesses,
-		Runtime:              rt,
-		Names:                names,
-		ConfigHome:           configHome,
-		Binary:               consoleBinaryPath(t),
-		ReadinessTimeout:     90 * time.Second,
-		StartupPromptTimeout: 60 * time.Second,
-		StartTimeout:         60 * time.Second,
-	}
-	marker := filepath.Join(configHome, "mate", "session-owners", session)
-	_ = os.Remove(marker)
-	t.Cleanup(func() { _ = os.Remove(marker) })
+	deps := labDeps(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 13*time.Minute)
 	defer cancel()
@@ -119,26 +96,13 @@ func TestLiveConsoleInboxResolve(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SpawnCrew: %v", err)
 	}
-	t.Logf("spawned crew %s in pane %s (branch %s)", crewRes.Agent, crewRes.Pane, crewRes.Branch)
-	if crewRes.DeliveryWarning != "" {
-		t.Logf("brief delivery warning: %s\n%s", crewRes.DeliveryWarning, crewRes.PaneTail)
-	}
+	t.Logf("spawned crew %s (branch %s)", crewRes.Agent, crewRes.Branch)
 
-	crewHandle := runtime.AgentHandle{
-		Session: runtime.SessionHandle{Name: session, ConfigHome: configHome},
-		Name:    crewRes.Agent, RawID: "k3", Kind: codex.KindCodex,
-	}
-	paneTail := func() string {
-		screen, readErr := rt.ReadAgent(ctx, crewHandle, harness.ReadRecentUnwrapped, 40)
-		if readErr != nil {
-			return "(pane not readable: " + readErr.Error() + ")"
-		}
-		return harness.StartupScreenTail(screen, 20)
-	}
+	crewTail := crewTail(ctx, w, "shop", "k3")
 
 	// 3. The inbox, not the log: this is what the rail draws, and an item
 	// that does not reach it is one the reader can never act on.
-	ask := waitForInboxItem(t, ctx, w, "shop", 180*time.Second, paneTail)
+	ask := waitForInboxItem(t, ctx, w, "shop", 180*time.Second, crewTail)
 	t.Logf("inbox item: %s %s %s", ask.Crew, ask.Verb, ask.Text)
 	if ask.Verb != "needs-decision" {
 		t.Fatalf("inbox item = %+v, want the needs-decision question", ask)
@@ -146,7 +110,7 @@ func TestLiveConsoleInboxResolve(t *testing.T) {
 
 	// And the row is legible in the rail a reader would be looking at: the
 	// crew and what it needs, in the words the inbox uses (2026-09-19 - the
-	// crew's own text is not on the row any more; the row opens its pane).
+	// crew's own text is not on the row any more; the row opens it).
 	// Asserting on the DTO instead would pass while the rail showed a row
 	// cut at "need…".
 	rail := console.RenderBox("shop", query.LoadBox(w, "shop"), 40, 12)
@@ -166,14 +130,14 @@ func TestLiveConsoleInboxResolve(t *testing.T) {
 		Action: coreapi.ActionResolve, Target: "shop", TargetKind: "project",
 		Crew: ask.Crew, Input: ask.Resolve})
 	if err != nil {
-		t.Fatalf("resolve action: %v\ncrew pane:\n%s", err, paneTail())
+		t.Fatalf("resolve action: %v\ncrew:\n%s", err, crewTail())
 	}
 	t.Logf("resolve action: %s", resolveOut)
 	t.Logf("resolve line: %s", ask.Resolve)
 	assertSentLine(t, w, "shop", store.SourceApp, store.TargetMate, ask.Resolve)
 
 	// 5. The Mate answers the crew itself. `mate send` records Source:
-	// mate because the Mate's pane carries MATE_AGENT_ROLE=mate
+	// mate because the Mate's turns carry MATE_AGENT_ROLE=mate
 	// (internal/spawn/start.go), so this line is proof the Mate - not the
 	// test, not the console - decided and replied.
 	mate := waitForSent(t, ctx, w, "shop", 300*time.Second, func(e store.SentEntry) bool {
@@ -182,7 +146,7 @@ func TestLiveConsoleInboxResolve(t *testing.T) {
 	t.Logf("mate -> crew:k3 %q", mate.Text)
 
 	// 6. The crew takes it as a new prompt and finishes.
-	done := waitForBoxEntry(t, ctx, w, "shop", 300*time.Second, paneTail, func(e query.BoxEntry) bool {
+	done := waitForBoxEntry(t, ctx, w, "shop", 300*time.Second, crewTail, func(e query.BoxEntry) bool {
 		return e.Kind == query.BoxStatus && e.Verb == "wait-mate" && strings.Contains(strings.ToLower(e.Text), "chose")
 	})
 	t.Logf("crew finished: %s: %s", done.Verb, done.Text)
@@ -245,10 +209,10 @@ func waitForInboxItem(t *testing.T, ctx context.Context, w *store.Workspace, pro
 		}
 		select {
 		case <-ctx.Done():
-			t.Fatalf("context ended waiting for an inbox item; %s\npane:\n%s", last, tail())
+			t.Fatalf("context ended waiting for an inbox item; %s\nagent:\n%s", last, tail())
 		case <-time.After(3 * time.Second):
 		}
 	}
-	t.Fatalf("no single inbox item within %s; %s\npane:\n%s", within, last, tail())
+	t.Fatalf("no single inbox item within %s; %s\nagent:\n%s", within, last, tail())
 	return query.BoxEntry{}
 }

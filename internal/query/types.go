@@ -41,11 +41,11 @@ type Snapshot struct {
 	// means every field either read successfully or is legitimately absent -
 	// it does not mean the snapshot is fresh.
 	Warnings []FieldWarning
-	// Runtime is the observer's standing word about the terminal runtime
-	// the files on screen were read from. cmd/mate merges it after Load, the
-	// way it merges crew health and the auto daemon's state: internal/query
-	// reads files only, so it cannot ask whether Herdr is up. An empty
-	// Notice is the ordinary state - the last poll that asked got an answer.
+	// Runtime is what the loops of the core say of the workspace as a whole:
+	// a host given up on, a timeline that is no longer recorded. The core
+	// merges it after Load, the way it merges crew health and the auto
+	// daemon's state: internal/query reads files only. An empty Notice is the
+	// ordinary state.
 	Runtime RuntimeStatus
 	// Recovery is what the console's recovery of this workspace is saying
 	// about itself (M17). cmd/mate merges it after Load; the zero value is a
@@ -101,17 +101,13 @@ type RecoveryStatus struct {
 	Failures []string
 }
 
-// RuntimeStatus is what the observer last knew about the terminal runtime.
-// It is a DTO like the rest of Snapshot: nothing here is a live probe.
+// RuntimeStatus is a UI's status line. It is a DTO like the rest of
+// Snapshot: nothing here is a live probe.
 type RuntimeStatus struct {
-	// Notice is a one-line description of why the runtime could not be
-	// reached, empty when it could. It is the observer's own sentence
-	// (internal/watch writes it from the failure it saw), not one invented
-	// by a UI.
+	// Notice is one line, empty when there is nothing to say. It joins the
+	// sentences of whoever had one with "; "; none is invented by a UI, and
+	// the console adds what it knows of the core.
 	Notice string
-	// At is when the observer last failed to reach the runtime. Zero when
-	// Notice is empty.
-	At time.Time
 }
 
 // WorkspaceValue is where the open workspace lives. Name is the root
@@ -162,7 +158,7 @@ type ProjectNode struct {
 	// Crews are the Project's open Crews, oldest first. A Crew is open
 	// until the Mate or the captain closes it with `mate crew stop`
 	// (mvp.md section 4). Hand-back does not end a task: wait-mate crews
-	// stay in this snapshot for pane routing, actions and observations,
+	// stay in this snapshot for the stage, actions and observations,
 	// while the console collapses their rows under Handed back.
 	Crews []CrewNode
 	// ClosedCrews is how many of the Project's recorded Crews have been
@@ -189,7 +185,7 @@ type MateNode struct {
 	// the designation could not be resolved (the ListMates read failed, or
 	// more than one default row - needs_repair), Known otherwise.
 	Designated Field[MateIdentity]
-	// AgentName is the Herdr agent name recorded for this Mate, taken from
+	// AgentName is the agent name recorded for this Mate, taken from
 	// its most recent runtime_binding row - including a released one, which
 	// is why it can be Known while Binding is Absent: stopping an agent
 	// releases the binding but the name it ran under stays on the audit row.
@@ -292,8 +288,8 @@ func (n MateNode) OwedNews() []NewsItem {
 }
 
 // MateIdentity is the designated Mate row itself. Status is the durable
-// Mate lifecycle (MateStatus); it is not a live Herdr liveness check
-// - see CrewNode.
+// Mate lifecycle (MateStatus), stopped when its host was asked and did not
+// answer (Liveness.MateGone).
 type MateIdentity struct {
 	MateID      string
 	HarnessKind HarnessKind
@@ -301,12 +297,12 @@ type MateIdentity struct {
 	IsDefault   bool
 }
 
-// CrewNode is one Crew. Status is what the backend recorded, never a live
-// Herdr observation: mvp.md section 2 decision 8 keeps Herdr's
-// screen-scraped idle/blocked/done out of any conclusion about whether work
-// is finished. The store-backed loader fills it from the last line of
-// crews/<id>.status, which is why CrewStatus is a string type and an
-// unrecognised word renders as itself rather than as a blank cell.
+// CrewNode is one Crew. Status is what the backend recorded, never what its
+// agent is seen to do: mvp.md section 2 decision 8 keeps an observation out
+// of any conclusion about whether work is finished. The store-backed loader
+// fills it from the last line of crews/<id>.status, which is why CrewStatus is
+// a string type and an unrecognised word renders as itself rather than as a
+// blank cell.
 type CrewNode struct {
 	// Closed is `stopped_at` in the Crew's meta: the Mate or the captain
 	// ran `mate crew stop`. Load drops closed Crews from ProjectNode.Crews
@@ -330,7 +326,7 @@ type CrewNode struct {
 	CreatedAt time.Time
 	Repo      Field[RepoValue]
 	Worktree  Field[WorktreeValue]
-	// AgentName is the Herdr agent name recorded for this Crew, from its most
+	// AgentName is the agent name recorded for this Crew, from its most
 	// recent runtime_binding row (released rows included) - see
 	// MateNode.AgentName.
 	AgentName Field[string]
@@ -343,10 +339,10 @@ type CrewNode struct {
 	// sát, không phải trạng thái"). It is the one field in this package
 	// that is not recorded state, and it is deliberately not filled by
 	// Load: this package only reads `.mate/`, and an observation comes
-	// from Herdr. The Console's wiring (cmd/mate) asks internal/watch for
-	// its latest snapshot and fills this in after Load returns, so a Crew
-	// nobody is watching keeps the Absent field Load left - never a zero
-	// value that would render as "the agent is gone".
+	// from the Crew's host. The core asks internal/watch for its latest
+	// snapshot and fills this in after Load returns, so a Crew nobody is
+	// watching keeps the Absent field Load left - never a zero value that
+	// would render as "the agent is gone".
 	//
 	// It is a display column and never a state: whatever it says, the
 	// Crew's Status comes from the meta, the incidents and the status file,
@@ -381,38 +377,35 @@ type TokenValue struct {
 	ContextTokens *int64
 }
 
-// CrewHealth is one observation of a Crew's pane and of Herdr's inventory,
-// made by the observer (internal/watch) rather than read from a file.
+// CrewHealth is one answer of a Crew's host about its agent, had by the
+// observer (internal/watch) rather than read from a file.
 //
 // Composer is a string type here for the reason CrewStatus is: internal/ui/
-// console may not import internal/send (its boundary test), so the measured
-// composer states travel as their own words and an unrecognised one renders
+// console may not import internal/deliver (its boundary test), so what the
+// agent does travels as its own word and an unrecognised one renders
 // as itself.
 type CrewHealth struct {
-	// AgentPresent is whether Herdr still lists the agent the Crew's meta
-	// records. False is a positive answer from Herdr - the agent is gone -
+	// AgentPresent is whether the Crew's agent runs. False is a positive
+	// answer - no host, or one whose agent is gone -
 	// not a failed read: a lookup the observer could not complete leaves
 	// the whole Field Absent instead.
 	AgentPresent bool
-	// Composer is what the pane was showing: empty, pending, busy, unknown.
+	// Composer is what the agent does: empty (idle), busy or unknown.
 	Composer CrewComposer
-	// QuietFor is how long the pane's contents and the Crew's status file
-	// have both been unchanged, as of ObservedAt.
+	// QuietFor is how long the agent and the Crew's status file have both
+	// said nothing new, as of ObservedAt.
 	QuietFor time.Duration
-	// ComposerFor is how long the composer has read its current state; the
-	// duration the NOTE column shows for a busy pane, since a working
-	// harness redraws its spinner and is never quiet.
+	// ComposerFor is how long Composer has been what it is; the duration the
+	// NOTE column shows for a busy agent, which is never quiet.
 	ComposerFor time.Duration
 	// ObservedAt is when the observation was made. It is not the snapshot's
 	// AsOf: the observer polls on its own interval, so this can be older.
 	ObservedAt time.Time
-	// Source is the observer whose reading Composer is ("fixture", "jev"),
-	// empty when none was named.
+	// Source is who said Composer ("host"), empty when none was named.
 	Source string
 }
 
-// CrewComposer is the composer state of a Crew's pane, as internal/send
-// classified it.
+// CrewComposer is what a Crew's agent does, in internal/deliver's words.
 type CrewComposer string
 
 const (
@@ -482,8 +475,12 @@ const (
 	BindingStale    BindingStatus = "stale"
 )
 
+// PaneRuntime is the BindingValue.Runtime of a Crew that an older mate left in
+// a Herdr pane (store.CrewInPane). Every other agent's is "host".
+const PaneRuntime = "herdr"
+
 // BindingValue is the held runtime_binding row for a Mate or Crew - a
-// durable database fact, not a fresh Herdr call. Status carries the
+// durable database fact, not a fresh question. Status carries the
 // binding's own recorded status: a stale binding means mate could not
 // confirm the agent actually stopped (an unverified stop marks the binding
 // stale instead of releasing it), and
@@ -495,18 +492,13 @@ const (
 type BindingValue struct {
 	Status    BindingStatus
 	AgentName string
-	// Runtime is which runtime owns the session below. It is "herdr" because
-	// the schema records Herdr handles specifically (the columns are
-	// herdr_session/herdr_workspace/herdr_tab/herdr_pane) - a schema fact,
-	// not a probe of what is running. It is "host" for a headless Mate
-	// whose host runs as a process of its own (CON-225), which has no
-	// Herdr workspace, tab or pane.
+	// Runtime is what runs the agent: "host", a process of its own, for a
+	// Mate (CON-225) and a Crew, which have no workspace, tab or pane; or
+	// PaneRuntime.
 	Runtime string
 	Session string
-	// Workspace is the Herdr workspace id the binding recorded. It is the
-	// handle that goes stale first (a force pane-close of the last pane
-	// closes the workspace), so it is shown as recorded, never as the
-	// place to look now.
+	// Workspace, Tab and Pane are the handles an older mate recorded.
+	// They are shown as recorded, never as the place to look now.
 	Workspace string
 	Tab       string
 	Pane      string

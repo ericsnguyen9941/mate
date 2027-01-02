@@ -10,20 +10,20 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/autopilot"
 	"github.com/nguyenngocanh94/mate/internal/core"
 	"github.com/nguyenngocanh94/mate/internal/db"
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/outbox"
 	"github.com/nguyenngocanh94/mate/internal/query"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
+	"github.com/nguyenngocanh94/mate/internal/spawn/crewtest"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/watch"
 )
 
 // The console's auto-daemon wiring (mvp.md task 19): internal/autopilot over
-// the real spawn.MateHandle, and its state put into the snapshot the Console
-// draws. Nothing here stubs internal/autopilot - the point is that a Mate
-// started through the fake Herdr really is digested to, and that the row the
-// Console gets says so.
+// the real Mate's outbox, and its state put into the snapshot the Console
+// draws. Nothing here stubs internal/autopilot - the point is that a started
+// Mate really is digested to, in its host, and that the row the Console gets
+// says so.
 
 func TestConsolePilotDigestsToAStartedMate(t *testing.T) {
 	t.Parallel()
@@ -32,13 +32,6 @@ func TestConsolePilotDigestsToAStartedMate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartMate: %v", err)
 	}
-	rt := deps.Runtime.(*runtime.Fake)
-	handle, _, err := spawn.MateHandle(context.Background(), w, deps, "shop")
-	if err != nil {
-		t.Fatalf("MateHandle: %v", err)
-	}
-	rt.SetReadOutput(handle, claudeEmptyScreen)
-
 	if err := w.SetMode("shop", true); err != nil {
 		t.Fatalf("SetAuto: %v", err)
 	}
@@ -49,8 +42,6 @@ func TestConsolePilotDigestsToAStartedMate(t *testing.T) {
 	pilot := autopilot.New(w, autopilot.Deps{
 		Outbox: outbox.New(w, outbox.Deps{
 			Harnesses: harnesses,
-			Runtime:   deps.Runtime,
-			Handle:    spawn.MateOutboxDeps(w, deps).Handle,
 			Sleeper:   noSleep{},
 		}),
 		Sleeper: noSleep{},
@@ -59,8 +50,8 @@ func TestConsolePilotDigestsToAStartedMate(t *testing.T) {
 		t.Fatalf("Tick: %v", err)
 	}
 
-	if len(rt.SentText) != 1 || !strings.HasPrefix(rt.SentText[0].Text, send.Marker+"digest: 1 item(s)") {
-		t.Fatalf("typed %+v into %s, want one marked digest", rt.SentText, res.Agent)
+	if lines := playedMate(deps).Lines(); len(lines) != 1 || !strings.HasPrefix(lines[0], deliver.Marker+"digest: 1 item(s)") {
+		t.Fatalf("delivered %q to %s, want one marked digest", lines, res.Agent)
 	}
 
 	// And the snapshot the Console draws carries the daemon's own state.
@@ -91,15 +82,12 @@ type noSleep struct{}
 
 func (noSleep) Sleep(ctx context.Context, _ time.Duration) error { return ctx.Err() }
 
-// engineFixture is a workspace with one crew the fake Herdr shows at an
-// empty composer, and deps for an engine over it. The live deps set no
-// Sleep; the fixture's instant one would make the sender loop, which sleeps
-// its interval through it, spin.
+// engineFixture is directCrew for an engine. The live deps set no Sleep; the
+// fixture's short one would make the sender loop, which sleeps its interval
+// through it, spin.
 func engineFixture(t *testing.T) (*store.Workspace, spawn.Deps, watch.CrewRef) {
 	t.Helper()
-	w, deps := consoleFixture(t, "shop")
-	res := spawnFakeCrew(t, w, deps, "shop", "k3")
-	deps.Runtime.(*runtime.Fake).SetReadOutput(spawnedHandle(res), codexEmptyScreen)
+	w, deps, _ := directCrew(t)
 	deps.Sleep = nil
 	return w, deps, watch.CrewRef{Project: "shop", Crew: "k3"}
 }
@@ -121,7 +109,7 @@ func startEngine(t *testing.T, w *store.Workspace, deps spawn.Deps) (*core.Engin
 }
 
 // engineOptions hands the engine every part the console ran itself before
-// CON-207. Run over the fake Herdr, the observer reads the crew, recovery
+// CON-207. Run over a crew in a host, the observer reads it, recovery
 // finishes, and Stop closes the timeline: the next writer can open it.
 func TestEngineOptionsRunsTheConsoleLoops(t *testing.T) {
 	t.Parallel()
@@ -129,7 +117,7 @@ func TestEngineOptionsRunsTheConsoleLoops(t *testing.T) {
 	engine, opts := startEngine(t, w, deps)
 	if opts.Workspace != w || opts.Watcher == nil || opts.Timeline == nil || opts.Ingest == nil ||
 		opts.Sender == nil || opts.Pilot == nil || opts.Recover == nil ||
-		opts.Spawn.Runtime != deps.Runtime || len(opts.Harnesses.List) == 0 {
+		opts.Spawn.Hosts == nil || len(opts.Harnesses.List) == 0 {
 		t.Fatalf("engineOptions left a part out: %+v", opts)
 	}
 	// The console adds what serves the captain; engineOptions does not.
@@ -137,11 +125,11 @@ func TestEngineOptionsRunsTheConsoleLoops(t *testing.T) {
 		t.Fatalf("engineOptions serves a dashboard (%v) or notifies (%v); only the console does", opts.Dashboard, opts.Notifier)
 	}
 
-	waitFor(t, func() bool {
+	crewtest.Eventually(t, "the observer has the crew's health", func() bool {
 		h, ok := engine.CrewHealth().Snapshot()[ref]
 		return ok && h.AgentPresent
 	})
-	waitFor(t, func() bool { return engine.Recovery().Done })
+	crewtest.Eventually(t, "recovery is done", func() bool { return engine.Recovery().Done })
 	if engine.Ingest() != opts.Ingest {
 		t.Error("the engine reads another ingest than the one the observer runs")
 	}
@@ -171,7 +159,7 @@ func TestEngineObservesWithoutTheTimelineWhileAnotherProcessWritesIt(t *testing.
 	if opts.Timeline != nil || opts.Ingest != nil {
 		t.Fatalf("engineOptions with mate.db held elsewhere: timeline %v, ingest %v; want neither", opts.Timeline, opts.Ingest)
 	}
-	waitFor(t, func() bool {
+	crewtest.Eventually(t, "the observer has the crew's health", func() bool {
 		_, ok := engine.CrewHealth().Snapshot()[ref]
 		return ok
 	})
@@ -193,24 +181,4 @@ func TestEngineObservesWithoutTheTimelineWhileAnotherProcessWritesIt(t *testing.
 	if err := other.SQL().Ping(); err != nil {
 		t.Fatalf("the other writer's database after Stop: %v", err)
 	}
-}
-
-// A Jev setting that asks for what it cannot have leaves no observer
-// configured: runConsole puts the reason on the status line, and the engine
-// runs on with the fixture observer reading the panes.
-func TestEngineObservesWithTheFixtureWhenJevIsMisconfigured(t *testing.T) {
-	t.Parallel()
-	w, deps, ref := engineFixture(t)
-	writeEnv(t, w, "MATE_JEV=on\n")
-	observer, err := configuredObserver(w)
-	if err == nil || observer != nil {
-		t.Fatalf("configuredObserver = %v, %v; want no observer and the reason", observer, err)
-	}
-	deps.Observer = observer
-
-	engine, _ := startEngine(t, w, deps)
-	waitFor(t, func() bool {
-		h, ok := engine.CrewHealth().Snapshot()[ref]
-		return ok && h.AgentPresent && h.Composer == send.StateEmpty
-	})
 }

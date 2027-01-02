@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -51,9 +52,12 @@ func runsMate(k harness.Kind) bool {
 // pluginHarness is the dashboard's Deps.PluginHarness: nil when a Mate on
 // kind can be given its plugins' MCP servers, a verified MCPConfig
 // capability; otherwise that capability's Reason, or that the kind is not
-// one this binary has.
+// one this binary has, or no longer.
 func pluginHarness(kind string) error {
 	k, err := harnesses.Parse(kind)
+	if errors.Is(err, harness.ErrRetired) {
+		return err
+	}
 	if err != nil {
 		return fmt.Errorf("unknown harness %q: this binary has no such harness", kind)
 	}

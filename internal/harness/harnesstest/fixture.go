@@ -1,3 +1,5 @@
+// Package harnesstest holds what the tests of the harness packages share: the
+// live gate and the launch fixtures (fixture.go).
 package harnesstest
 
 import (

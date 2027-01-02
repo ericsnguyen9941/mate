@@ -233,7 +233,6 @@ func TestCoreStartStatusStop(t *testing.T) {
 		"  notice   observer: fake\n",
 		"Office  http://127.0.0.1:7777/office/\n",
 		"City    http://127.0.0.1:7777/city/\n",
-		"Herdr   " + w.Session() + "\n",
 		"Log     " + w.CoreLogFile() + "\n",
 	} {
 		if !strings.Contains(status, want) {
@@ -389,6 +388,33 @@ func TestCoreStaleAfterInstallUntilRestart(t *testing.T) {
 	}
 }
 
+// On a node nobody runs `mate core restart`: a start there replaces a core of
+// the build before, and leaves one of this build alone.
+func TestCoreStartCurrentReplacesACoreOfAnOlderBuild(t *testing.T) {
+	t.Parallel()
+	w := coreWorkspace(t)
+	f := newFakeCores(t, "serve")
+	f.binary = w.StateDir() + "/fake-mate"
+	if err := os.WriteFile(f.binary, []byte("build 1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		build string
+		cores int
+	}{{"build 1", 1}, {"build 1", 1}, {"build 2", 2}, {"build 2", 2}} {
+		if err := os.WriteFile(f.binary, []byte(step.build), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.startCurrent(w, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		started := f.started()
+		if h, held, err := w.CoreRunning(); err != nil || !held || len(started) != step.cores || h.PID != started[len(started)-1] {
+			t.Fatalf("%s: core %+v, %v, %v; started %v, want %d", step.build, h, held, err, started, step.cores)
+		}
+	}
+}
+
 // A core.log past 10 MB becomes core.log.1 at start, replacing the one
 // there, and the new core writes a fresh core.log.
 func TestCoreStartRotatesABigLog(t *testing.T) {
@@ -505,7 +531,7 @@ func TestBareMateBesideARunningEngine(t *testing.T) {
 		t.Fatalf("exit %d, stderr %q", code, stderr.String())
 	}
 	for _, want := range []string{"mate core: already running\n", "mate core · pid 4242 · ", "Office  http://127.0.0.1:7777/office/\n", "City    http://127.0.0.1:7777/city/\n",
-		"Herdr   " + w.Session() + "\n", "Log     " + w.CoreLogFile() + "\n"} {
+		"Log     " + w.CoreLogFile() + "\n"} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("stdout lacks %q:\n%s", want, stdout.String())
 		}
@@ -595,9 +621,6 @@ func TestOfficeCityLines(t *testing.T) {
 func TestForegroundCoreAlsoWritesCoreLog(t *testing.T) {
 	t.Parallel()
 	w := coreWorkspace(t)
-	if w.Session() == "" {
-		t.Fatal("the workspace names no Herdr session")
-	}
 	if err := os.WriteFile(w.CoreLogFile(), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}

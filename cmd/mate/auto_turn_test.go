@@ -3,11 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"os"
 	"strings"
 	"testing"
 
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/send"
+	"github.com/nguyenngocanh94/mate/internal/brief/brieftest"
+	"github.com/nguyenngocanh94/mate/internal/crewhost"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
@@ -23,26 +24,6 @@ const (
 	wantTurnSendLine  = "turn: end it now; a digest will tell you when k3 hands back."
 )
 
-// autoTurnFixture is one project with one fake-runtime crew, k3, whose pane
-// accepts a send.
-func autoTurnFixture(t *testing.T) (*store.Workspace, autoTurnCrew) {
-	t.Helper()
-	w := liveCrewWorkspace(t, "shop")
-	rt := runtime.NewFake()
-	deps := fakeSpawnDeps(t, rt)
-	res := spawnFakeCrew(t, w, deps, "shop", "k3")
-	handle := runtime.AgentHandle{Session: runtime.SessionHandle{Name: res.Session}, Name: res.Agent}
-	rt.SetReadOutput(handle, codexEmptyScreen)
-	rt.OnSendText = func(h runtime.AgentHandle, text string) { rt.SetReadOutput(h, codexPendingScreen(text)) }
-	rt.OnSendKeys = func(h runtime.AgentHandle, _ []string) { rt.SetReadOutput(h, codexBusyScreen) }
-	return w, autoTurnCrew{deps: deps, res: res}
-}
-
-type autoTurnCrew struct {
-	deps spawn.Deps
-	res  spawn.CrewResult
-}
-
 func lastLine(out string) string {
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
 	return lines[len(lines)-1]
@@ -57,11 +38,13 @@ func setAuto(t *testing.T, w *store.Workspace, on bool) {
 
 func TestCrewSpawnEndsWithTheTurnLineInEveryMode(t *testing.T) {
 	t.Parallel()
-	w, fx := autoTurnFixture(t)
+	w := liveCrewWorkspace(t, "shop")
+	res := spawn.CrewResult{Project: "shop", Crew: "k3", Agent: "crew-k3", PID: "4242", Harness: "claude",
+		BriefPath: w.CrewBrief("shop", "k3"), StatusPath: w.CrewStatus("shop", "k3")}
 	for _, auto := range []bool{false, true} {
 		setAuto(t, w, auto)
 		var stdout, stderr bytes.Buffer
-		writeCrewSpawnReport(&stdout, &stderr, w, fx.res)
+		writeCrewSpawnReport(&stdout, &stderr, w, res)
 		out := stdout.String()
 		if !strings.HasPrefix(out, "spawned shop/k3: ") {
 			t.Fatalf("auto=%v: spawn output does not start with the spawned line:\n%s", auto, out)
@@ -77,8 +60,9 @@ func TestCrewSpawnEndsWithTheTurnLineInEveryMode(t *testing.T) {
 
 func TestStateEndsWithTheTurnLineInEveryMode(t *testing.T) {
 	t.Parallel()
-	w, fx := autoTurnFixture(t)
-	result, err := stateOfCrew(context.Background(), w, fx.deps, "shop", "k3")
+	w := liveCrewWorkspace(t, "shop")
+	recordCrew(t, w, "shop", "k3", nil)
+	result, err := stateOfCrew(context.Background(), w, spawn.Deps{}, "shop", "k3")
 	if err != nil {
 		t.Fatalf("stateOfCrew: %v", err)
 	}
@@ -94,19 +78,20 @@ func TestStateEndsWithTheTurnLineInEveryMode(t *testing.T) {
 
 func TestMateSendEndsWithTheTurnLineInEveryMode(t *testing.T) {
 	t.Parallel()
-	w, fx := autoTurnFixture(t)
-	report, err := sendToCrew(context.Background(), w, fx.deps, "shop", "k3", "use blue", store.SourceMate, send.Options{})
-	if err != nil {
-		t.Fatalf("sendToCrew: %v", err)
+	w := liveCrewWorkspace(t, "shop")
+	recordCrew(t, w, "shop", "k3", nil)
+	if err := os.WriteFile(w.CrewBrief("shop", "k3"), []byte(brieftest.Ship("do the thing")), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	trace := sendSummaryLine(report) + "\n"
+	said := spawn.CrewSaid{Agent: "crew-k3", Delivery: crewhost.Took}
+	trace := sendSummaryLine(said) + "\n"
 	// k3 has its brief, so the Mate's send also carries the correction
 	// nudge (nudge.go); the turn line stays last.
 	mateTrace := trace + sendCorrectionNudge + "\n"
 	for _, auto := range []bool{false, true} {
 		setAuto(t, w, auto)
 		var out bytes.Buffer
-		writeSendReport(&out, w, "shop", "k3", store.SourceMate, report)
+		writeSendReport(&out, w, "shop", "k3", store.SourceMate, said)
 		if got, want := out.String(), mateTrace+wantTurnSendLine+"\n"; got != want {
 			t.Fatalf("auto=%v: send printed %q, want the trace then %q", auto, got, wantTurnSendLine)
 		}
@@ -114,7 +99,7 @@ func TestMateSendEndsWithTheTurnLineInEveryMode(t *testing.T) {
 
 	// The captain sending from a shell is not the Mate answering a Crew.
 	var captain bytes.Buffer
-	writeSendReport(&captain, w, "shop", "k3", store.SourceUser, report)
+	writeSendReport(&captain, w, "shop", "k3", store.SourceUser, said)
 	if got := captain.String(); got != trace {
 		t.Fatalf("captain's send: printed %q, want the trace alone %q", got, trace)
 	}

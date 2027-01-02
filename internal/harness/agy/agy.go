@@ -1,12 +1,11 @@
 // Package agy is the Antigravity CLI (agy 1.5.10) as a mate harness: its
-// Profile, launch, screens and sessions. Everything that knows agy lives
+// Profile, launch and sessions. Everything that knows agy lives
 // here; the contract it implements is internal/harness.
 //
 // agy runs Crews only. It loads hooks from plugins, but mate has not
 // measured a hook command against `mate hook`, and a Mate's memory and inbox
 // rest on hooks; a Mate runs on Claude Code anyway (CON-236). Every number
-// here was measured on agy 1.5.10 in a 120x40 Herdr 0.9.5 pane, read as
-// visible text, on 2026-11-18 (CON-278).
+// here was measured on agy 1.5.10 on 2026-11-18 (CON-278).
 package agy
 
 import (
@@ -24,7 +23,7 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/observability"
 )
 
-// KindAgy is agy's kind, and what Herdr is told at `agent start --kind`.
+// KindAgy is agy's kind.
 const KindAgy harness.Kind = "agy"
 
 // Agy is the Profile of agy 1.5.10.
@@ -42,8 +41,8 @@ func (Agy) Kind() harness.Kind { return KindAgy }
 // Info implements Profile.
 func (Agy) Info() harness.Info {
 	return harness.Info{
-		Name:        "Antigravity",
-		RuntimeKind: string(KindAgy),
+		Name:    "Antigravity",
+		Program: string(KindAgy),
 		// agy reads a workspace's rules, skills and workflows from `.agents/`
 		// at its root, and `GEMINI.md` beside `AGENTS.md`.
 		ConfigDir:       ".agents",
@@ -69,9 +68,6 @@ var adapterNotes string
 // Launcher implements Profile.
 func (a Agy) Launcher() harness.Launcher { return a }
 
-// Screen implements Profile.
-func (Agy) Screen() harness.ScreenProfile { return agyScreen{} }
-
 func measured(proof string) harness.Evidence {
 	return harness.Evidence{Version: "agy 1.5.10", Measured: "2026-11-18 (Herdr 0.9.5, visible 120x40)", Proof: proof}
 }
@@ -88,12 +84,6 @@ func measuredTranscript(proof string) harness.Evidence {
 // Capabilities implements Profile.
 func (a Agy) Capabilities() harness.Capabilities {
 	return harness.Capabilities{
-		GracefulStop: harness.Cap[harness.GracefulStopper]{
-			Status: harness.CapVerified,
-			Impl:   agyExit{},
-			Evidence: measured("ctrl+c does not clear a draft: the first press arms \"press ctrl+c again to exit\" and the second exits with the draft lost; ctrl+u clears the draft, and `/exit` (alias /quit) then Enter exits and prints `agy --conversation=<id>` " +
-				"(TestAgyStopsByClearingThenExiting)"),
-		},
 		Session: harness.Cap[harness.SessionIdentity]{
 			Status: harness.CapVerified,
 			Impl:   agySessions{home: a.Home},
@@ -113,33 +103,26 @@ func (a Agy) Capabilities() harness.Capabilities {
 			Reason: "quota-axi 0.1.69 has an agy row, but it bounds Gemini and Claude/GPT models in separate scopes and none provider-wide, and mate folds only provider-wide scopes (CON-279)",
 		},
 		MCPConfig: harness.Cap[harness.MCPConfigurer]{Status: harness.CapUnsupported, Reason: mcpUnsupported},
+		Direct: harness.Cap[harness.DirectAgent]{
+			Status: harness.CapVerified,
+			Impl:   agyDirect{home: a.Home},
+			Evidence: harness.Evidence{
+				Version:  "agy 1.6.6",
+				Measured: "2026-12-30, real sessions on gemini-4-hydrogen-low; the failures against a local mock of the model service",
+				Proof:    "internal/harness/agy/testdata/direct-1.6.6*.jsonl through TestDirect*, and TestLiveAgyDirect",
+			},
+		},
 	}
 }
-
-// agyExit is agy's GracefulStopper. ctrl+c would arm, and on a second press
-// take, the exit with the draft in it, so ctrl+u clears the composer first;
-// `/exit` opens the slash menu on that command, and Enter runs it.
-type agyExit struct{}
-
-// ClearKeys implements GracefulStopper.
-func (agyExit) ClearKeys() []string { return []string{"ctrl+u"} }
-
-// ExitPrompt implements GracefulStopper.
-func (agyExit) ExitPrompt() string { return "/exit" }
 
 // agySessions is agy's SessionIdentity. A launch cannot name its
 // conversation, so it is read at stop from the map agy keeps of the last
 // conversation each directory ran.
 type agySessions struct{ home string }
 
-// AtStop implements SessionIdentity. Herdr 0.9.5 records no agent_session
-// for agy, so runtimeRef is used only when it ever does. The map's entry
-// counts when its conversation's database was written at or after the
+// AtStop implements SessionIdentity. The map's entry counts when its conversation's database was written at or after the
 // launch: an entry from an earlier agent in the same directory does not.
-func (s agySessions) AtStop(cwd string, launched time.Time, runtimeRef string) string {
-	if ref := strings.TrimSpace(runtimeRef); ref != "" {
-		return ref
-	}
+func (s agySessions) AtStop(cwd string, launched time.Time) string {
 	home, err := dataHome(s.home)
 	if err != nil {
 		return ""
@@ -201,8 +184,8 @@ func ConversationPath(home, id string) string {
 
 // LastConversation is the conversation agy last ran in cwd, from
 // cache/last_conversations.json. agy keys it by its working directory as it
-// was handed it: /private/tmp/x after a shell's `cd`, /tmp/x when Herdr
-// started it there (both measured). So cwd is looked up as given and then
+// was handed it: /private/tmp/x after a shell's `cd`, /tmp/x when it was
+// started there (both measured). So cwd is looked up as given and then
 // with its symlinks resolved.
 func LastConversation(home, cwd string) (string, bool) {
 	raw, err := os.ReadFile(filepath.Join(home, "cache", "last_conversations.json"))
@@ -337,8 +320,7 @@ func (a Agy) Build(_ context.Context, spec harness.AgentSpec) (harness.LaunchSpe
 		args = append(args, "--effort", string(spec.Effort))
 	}
 	return harness.NewLaunchSpec(harness.LaunchPlan{
-		RuntimeKind:     a.Info().RuntimeKind,
-		Screen:          a.Screen(),
+		Program:         a.Info().Program,
 		Args:            args,
 		Cwd:             cwd,
 		Env:             spec.Env,

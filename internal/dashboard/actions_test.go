@@ -172,7 +172,7 @@ func TestAPressRunsTheConsolesActionAndAnswersItsLine(t *testing.T) {
 	if status != http.StatusOK || ok.Line != "did merge" {
 		t.Fatalf("merge = %d %q %+v", status, ok.Line, e)
 	}
-	want := coreapi.ActionRequest{Action: coreapi.ActionMerge, Target: fixtureProject, TargetKind: "crew", Crew: fixtureCrew, HeadlessOnly: true}
+	want := coreapi.ActionRequest{Action: coreapi.ActionMerge, Target: fixtureProject, TargetKind: "crew", Crew: fixtureCrew}
 	if len(rec.got) != 1 || rec.got[0] != want {
 		t.Fatalf("act got %+v, want %+v", rec.got, want)
 	}
@@ -321,8 +321,7 @@ func TestABusyTargetIsAConflict(t *testing.T) {
 // own words, with the text in Input and the news in News, and the work
 // board's tick is the work sheet's okay_work with the row in Input
 // (CON-206). A page's words go nowhere else: an assign hands over the
-// server's resolve line, and every other press drops the text. Every press
-// also says that a page cannot show a pane Mate (CON-205).
+// server's resolve line, and every other press drops the text.
 func TestAPressIsTheConsoleSheetsRequest(t *testing.T) {
 	cases := []struct {
 		in   ActionRequest
@@ -367,10 +366,6 @@ func TestAPressIsTheConsoleSheetsRequest(t *testing.T) {
 	for _, tc := range cases {
 		rows[tc.in.Action] = true
 		got := coreRequest(tc.in)
-		if !got.HeadlessOnly {
-			t.Errorf("%+v -> %+v, want HeadlessOnly: a page cannot show a pane Mate", tc.in, got)
-		}
-		got.HeadlessOnly = false
 		if got != tc.want {
 			t.Errorf("%+v -> %+v, want %+v", tc.in, got, tc.want)
 		}

@@ -47,12 +47,6 @@ func TestRegistryParseIsTheRegisteredKinds(t *testing.T) {
 	if p, err := r.Lookup("lab"); err != nil || p.Kind() != "lab" {
 		t.Errorf("Lookup(lab) = %v, %v", p, err)
 	}
-	if s, err := r.Screen("lab"); err != nil || s == nil || s.Kind() != claude.KindClaude {
-		t.Errorf("Screen(lab) = %v, %v; want the profile's own screen", s, err)
-	}
-	if _, err := r.Screen(claude.KindClaude); err == nil || !strings.Contains(err.Error(), "codex, lab") {
-		t.Errorf("Screen(claude) = %v, want Lookup's refusal", err)
-	}
 	if k, err := r.Default(harness.RoleCrew); err != nil || k != "lab" {
 		t.Errorf("Default(crew) = %q, %v; want lab", k, err)
 	}
@@ -72,6 +66,7 @@ func TestNewRegistryRefusals(t *testing.T) {
 		"upper-case kind":         {nil, []harness.Profile{namedProfile{kind: "Lab"}}},
 		"padded kind":             {nil, []harness.Profile{namedProfile{kind: " lab"}}},
 		"unregistered default":    {map[harness.AgentRole]harness.Kind{harness.RoleMate: claude.KindClaude}, []harness.Profile{codex.Codex{}}},
+		"retired kind":            {nil, []harness.Profile{namedProfile{kind: harness.RetiredKinds()[0]}}},
 		"default with no harness": {map[harness.AgentRole]harness.Kind{harness.RoleCrew: codex.KindCodex}, nil},
 	} {
 		if _, err := harness.NewRegistry(tc.defaults, tc.profiles...); err == nil {
@@ -96,5 +91,29 @@ func TestZeroRegistryRefusesEverything(t *testing.T) {
 	}
 	if len(r.Kinds()) != 0 {
 		t.Errorf("zero Registry Kinds() = %v", r.Kinds())
+	}
+}
+
+// A harness mate used to have is not a typo: every way of asking for one
+// says it was removed and names the ones there are, and Parse still returns
+// the name for a caller that only reads an old record.
+func TestRetiredKindsAreRefusedByName(t *testing.T) {
+	t.Parallel()
+	r := Default()
+	const want = "removed from mate; use one of: claude, codex, agy"
+	for _, k := range harness.RetiredKinds() {
+		if slices.Contains(r.Kinds(), k) {
+			t.Fatalf("%s is retired and registered", k)
+		}
+		got, err := r.Parse(" " + strings.ToUpper(string(k)))
+		if got != k || !errors.Is(err, harness.ErrRetired) || errors.Is(err, harness.ErrInvalidValue) || err.Error() != "harness "+string(k)+": "+want {
+			t.Errorf("Parse(%s) = %q, %v", k, got, err)
+		}
+		if _, err := r.Lookup(k); !errors.Is(err, harness.ErrRetired) || !strings.Contains(err.Error(), want) {
+			t.Errorf("Lookup(%s) = %v", k, err)
+		}
+	}
+	if got, err := r.Parse("gemini"); got != "" || errors.Is(err, harness.ErrRetired) || !errors.Is(err, harness.ErrInvalidValue) {
+		t.Errorf("Parse(gemini) = %q, %v; it was never a harness", got, err)
 	}
 }

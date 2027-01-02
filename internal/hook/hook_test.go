@@ -5,21 +5,9 @@ import (
 	"testing"
 
 	"github.com/nguyenngocanh94/mate/internal/hook"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
-
-// TestPromptMarkerMatchesSend keeps hook.PromptMarker (which cannot import
-// internal/send without pulling the runtime/harness stack into a package
-// that must stay a pure function of a JSON payload) in step with the one
-// place that spells the sentinel out for a reason: send.Marker's doc
-// comment records the live measurement that picked it.
-func TestPromptMarkerMatchesSend(t *testing.T) {
-	if hook.PromptMarker != send.Marker {
-		t.Fatalf("hook.PromptMarker = %q, want send.Marker %q", hook.PromptMarker, send.Marker)
-	}
-}
 
 func newWorkspace(t *testing.T) *store.Workspace {
 	t.Helper()

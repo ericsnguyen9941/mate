@@ -37,7 +37,7 @@ func TestPluginHelpPrintsSyntaxAndSetup(t *testing.T) {
 		"mate plugin doctor [<instance-id>] [--project <project>] [--workspace <dir>]",
 		"mate plugin list [--workspace <dir>]",
 		"  1. mate plugin add", "  2. mate plugin doctor", "  3. restart the Mate(s) that should receive it",
-		"  4. if the package has an MCP server, run /mcp",
+		"  4. if the package has an MCP server, open the Mate's TUI",
 		"most comments stay", "never logs in",
 	} {
 		if !strings.Contains(out, want) {

@@ -212,16 +212,16 @@ func (m Model) repairChoice(r row) actionChoice {
 }
 
 // restartCrewChoice is the Crew row's recovery entry (mvp.md M13): start the
-// crew's harness again in the worktree it already has, for a pane or agent
-// that a Herdr restart or a dead harness took away. `crew spawn` cannot do
+// crew's harness again in the worktree it already has, for an agent that a
+// restart of the machine or a dead host took away. `crew spawn` cannot do
 // it - the branch and worktree already exist and a spawn refuses both - so
 // the entry names the exact recovery the command performs.
 //
 // It is offered whenever an open crew records a worktree with a branch, because
 // the console cannot tell a dead agent from a live one through the
 // snapshot's recorded fields alone: the binding is a recorded fact, not a
-// liveness probe, and the health column is Absent exactly when Herdr is down
-// - the case this exists for. It is dangerous because a live crew is stopped
+// liveness probe, and the health is Absent for a crew the observer has not
+// seen - the case this exists for. It is dangerous because a live crew is stopped
 // first, and the confirmation says so.
 func (m Model) restartCrewChoice(r row) actionChoice {
 	c := actionChoice{action: coreapi.ActionRestartCrew, dangerous: true, desc: "unavailable · applies to a Crew"}
@@ -306,7 +306,7 @@ func (m Model) onboardChoice(r row) actionChoice {
 // trying to find out whether a crew has got anywhere.
 //
 // It is not dangerous and it takes no confirmation, because it writes
-// nothing: no ref, no file, no pane. A crew mid-turn is untouched by it.
+// nothing: no ref, no file, no agent. A crew mid-turn is untouched by it.
 //
 // The request names the Project in Target and the Crew in Crew, the shape
 // the box's own actions use: the bridge needs both to find crews/<id>.meta,
@@ -686,10 +686,8 @@ func boxAction(a coreapi.Action) bool {
 
 // boxOutcome is the one line a box action leaves on the outcome line. A
 // refusal and a failure share the tone because they share the consequence:
-// nothing was typed into anybody's composer. The reason is the error's own -
-// internal/send already says which composer state it observed and quotes the
-// screen it read that from, and rewording it here would drop exactly the
-// detail that tells a reader whether to retry or to go look at the pane.
+// nothing was said to anybody. The reason is the error's own: rewording it here
+// would drop exactly the detail that tells a reader whether to retry.
 func boxOutcome(msg actionDoneMsg, g glyphSet) footerMsg {
 	// ActionResolve is "Assign" here: the wire word stays `resolve` for the
 	// Mate's manual, and the word a reader is answered in is the one on the

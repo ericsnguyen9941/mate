@@ -4,8 +4,8 @@ import "fmt"
 
 // AttentionKind is why a row needs a human's attention now. It is derived
 // from recorded state only - a status the database holds, or a field this
-// snapshot failed to read - never from a live probe of an agent, a pane or
-// a worktree on disk: probing liveness is the observer's job, and what it
+// snapshot failed to read - never from a live probe of an agent or a
+// worktree on disk: probing liveness is the observer's job, and what it
 // finds reaches this package only as the incidents it recorded.
 //
 // This vocabulary is the one definition of "needs attention" in the
@@ -41,12 +41,9 @@ const (
 	// AttentionMateStale: the Project's Mate binding is recorded stale.
 	AttentionMateStale AttentionKind = "mate stale"
 	// AttentionMateUnknown: the Project's Mate is itself recorded unknown
-	// (MateUnknown) - `mate mate-agent stop` calls RecordMateUnknown when Herdr's
-	// stop fails or the re-listed inventory still shows the agent, and that
-	// path does not stale the binding, so the Mate can sit unknown with an
-	// active-looking binding. mateErrorRef already treats this as the one
-	// Mate error state; attention must agree rather than calling the
-	// Project healthy.
+	// (MateUnknown). That does not stale the binding, so the Mate can sit
+	// unknown with an active-looking one; attention must not call the
+	// Project healthy. The store-backed loader records no Mate so.
 	AttentionMateUnknown AttentionKind = "mate unknown"
 )
 

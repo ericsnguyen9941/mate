@@ -11,12 +11,11 @@ import (
 
 	"github.com/nguyenngocanh94/mate/internal/autopilot"
 	"github.com/nguyenngocanh94/mate/internal/box"
-	"github.com/nguyenngocanh94/mate/internal/harness"
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/harness/catalog"
-	"github.com/nguyenngocanh94/mate/internal/harness/claude"
+	"github.com/nguyenngocanh94/mate/internal/matehost"
+	"github.com/nguyenngocanh94/mate/internal/matehost/matehosttest"
 	"github.com/nguyenngocanh94/mate/internal/outbox"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
@@ -49,7 +48,7 @@ func (c *fakeClock) Advance(d time.Duration) {
 }
 
 // instant is a Sleeper that never waits, so a test drives real durations
-// through send.Send's settle and enter retries at memory speed. The hook, if
+// at memory speed. The hook, if
 // set, runs on every sleep - which is how a test driving the running daemon
 // knows a tick has finished without waiting ninety seconds for it.
 type instant struct{ hook func() }
@@ -62,27 +61,34 @@ func (i instant) Sleep(ctx context.Context, _ time.Duration) error {
 }
 
 type fixture struct {
-	t      *testing.T
-	ws     *store.Workspace
-	rt     *runtime.Fake
-	clock  *fakeClock
-	handle runtime.AgentHandle
-	pilot  *autopilot.Pilot
-	// handleErr, when set, is what the Mate handle resolver returns instead
-	// of a pane - the Mate is not running, or Herdr is not answering.
-	handleErr error
-	// onHandle, when set, runs while the handle is being resolved, which is
-	// the window between the daemon reading the flag and typing the line.
-	onHandle func()
+	t     *testing.T
+	ws    *store.Workspace
+	host  *matehosttest.Host
+	clock *fakeClock
+	pilot *autopilot.Pilot
+	// onMeta, when set, runs while the outbox reads mate.meta, which is the
+	// window between the daemon reading the flag and delivering the line.
+	onMeta func()
 }
 
-// newFixture builds a workspace with one registered project, a fake Herdr
-// holding one live Mate pane showing an empty Claude composer, and a daemon
-// over both.
+// outboxWorkspace is the workspace as the outbox sees it.
+type outboxWorkspace struct {
+	*store.Workspace
+	f *fixture
+}
+
+func (w outboxWorkspace) ReadMateMeta(project string) (map[string]string, error) {
+	if w.f.onMeta != nil {
+		w.f.onMeta()
+	}
+	return w.Workspace.ReadMateMeta(project)
+}
+
+// newFixture builds a workspace with one registered project, a fake host with
+// an idle Mate, and a daemon over both.
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	root := t.TempDir()
-	ws, err := store.Init(root, store.Defaults{})
+	ws, err := store.Init(matehosttest.Dir(t), store.Defaults{})
 	if err != nil {
 		t.Fatalf("store.Init: %v", err)
 	}
@@ -94,24 +100,31 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatalf("AddProject: %v", err)
 	}
 
-	rt := runtime.NewFake()
-	handle := runtime.AgentHandle{
-		Session: runtime.SessionHandle{Name: "fm-lab-test"},
-		Name:    "mate-" + project,
-		RawID:   project,
-		Kind:    claude.KindClaude,
-		Tab:     runtime.TabHandle{PaneID: "w1:p1"},
-	}
-	rt.PutAgent(handle, runtime.AgentIdle)
-	rt.SetReadOutput(handle, claudeScreen(""))
-
-	f := &fixture{t: t, ws: ws, rt: rt, clock: newClock(), handle: handle}
+	f := &fixture{t: t, ws: ws, clock: newClock()}
+	f.mate(true)
+	f.host = matehosttest.Start(t, ws.MateDir(project))
 	f.pilot = autopilot.New(ws, f.deps(nil))
 	return f
 }
 
+// mate records the project's Mate as running, or as stopped.
+func (f *fixture) mate(running bool) {
+	f.t.Helper()
+	meta := map[string]string{"harness": "claude", store.MetaMateMode: store.MateModeHeadless}
+	if running {
+		meta["agent"] = "mate-" + project
+	}
+	if err := f.ws.WriteMateMeta(project, meta); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// busy and idle are the Mate in a turn and between turns.
+func (f *fixture) busy() { f.host.Set(matehost.State{Busy: true}) }
+func (f *fixture) idle() { f.host.Set(matehost.State{}) }
+
 // deps builds the daemon's collaborators over this fixture: an outbox sender
-// over the fake Herdr, and the daemon over that. onSleep, when given, runs at
+// over the fake host, and the daemon over that. onSleep, when given, runs at
 // the end of every tick of a running daemon.
 func (f *fixture) deps(onSleep func()) autopilot.Deps {
 	return f.depsOver(f.ws, onSleep)
@@ -119,28 +132,14 @@ func (f *fixture) deps(onSleep func()) autopilot.Deps {
 
 func (f *fixture) depsOver(ws *store.Workspace, onSleep func()) autopilot.Deps {
 	return autopilot.Deps{
-		Outbox:  outbox.New(ws, f.outboxDeps()),
+		Outbox:  outbox.New(outboxWorkspace{ws, f}, f.outboxDeps()),
 		Clock:   f.clock,
 		Sleeper: instant{hook: onSleep},
 	}
 }
 
 func (f *fixture) outboxDeps() outbox.Deps {
-	return outbox.Deps{
-		Harnesses: catalog.Default(),
-		Runtime:   f.rt,
-		Handle: func(context.Context, string) (runtime.AgentHandle, harness.Kind, error) {
-			if f.onHandle != nil {
-				f.onHandle()
-			}
-			if f.handleErr != nil {
-				return runtime.AgentHandle{}, "", f.handleErr
-			}
-			return f.handle, claude.KindClaude, nil
-		},
-		Clock:   f.clock,
-		Sleeper: instant{},
-	}
+	return outbox.Deps{Harnesses: catalog.Default(), Clock: f.clock, Sleeper: instant{}}
 }
 
 // drain is one pass of the console's outbox loop over this workspace.
@@ -244,15 +243,8 @@ func (f *fixture) mustTick() {
 	}
 }
 
-// typed is every line the daemon put into the Mate's composer, in order.
-func (f *fixture) typed() []string {
-	f.t.Helper()
-	var out []string
-	for _, sent := range f.rt.SentText {
-		out = append(out, sent.Text)
-	}
-	return out
-}
+// delivered is every line the Mate's host took, in order.
+func (f *fixture) delivered() []string { return f.host.Lines() }
 
 // sent is what `sent.log` records, which is the daemon's own claim about what
 // the Mate received.
@@ -297,28 +289,15 @@ func (f *fixture) daemonStatus() autopilot.Status {
 	return f.pilot.Snapshot()[project]
 }
 
-// requireOneDigest asserts the daemon typed exactly one line and returns it.
+// requireOneDigest asserts the daemon delivered exactly one line and returns it.
 func (f *fixture) requireOneDigest() string {
 	f.t.Helper()
-	typed := f.typed()
-	if len(typed) != 1 {
-		f.t.Fatalf("typed %d line(s), want exactly one digest: %#v", len(typed), typed)
+	lines := f.delivered()
+	if len(lines) != 1 {
+		f.t.Fatalf("delivered %d line(s), want exactly one digest: %#v", len(lines), lines)
 	}
-	if !strings.HasPrefix(typed[0], send.Marker) {
-		f.t.Fatalf("the digest carries no from-app marker: %q", typed[0])
+	if !strings.HasPrefix(lines[0], deliver.Marker) {
+		f.t.Fatalf("the digest carries no from-app marker: %q", lines[0])
 	}
-	return typed[0]
-}
-
-const rule = "─────────────────────────────────────────"
-
-// claudeScreen renders Claude's composer box holding content, the way
-// internal/send's own fixtures and the captures under
-// internal/harness/testdata/screens draw it.
-func claudeScreen(content string) string {
-	return "some transcript\n" + rule + "\n❯ " + content + "\n" + rule + "\n  Sonnet 5 · medium\n"
-}
-
-func claudeBusyScreen() string {
-	return "some transcript\n✶ Pollinating…\n" + rule + "\n❯ \n" + rule + "\n"
+	return lines[0]
 }

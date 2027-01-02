@@ -14,12 +14,11 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/crewstate"
 	"github.com/nguyenngocanh94/mate/internal/github"
 	"github.com/nguyenngocanh94/mate/internal/gitx"
-	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/harness/catalog"
-	"github.com/nguyenngocanh94/mate/internal/harness/claude"
+	"github.com/nguyenngocanh94/mate/internal/matehost"
+	"github.com/nguyenngocanh94/mate/internal/matehost/matehosttest"
 	"github.com/nguyenngocanh94/mate/internal/outbox"
 	"github.com/nguyenngocanh94/mate/internal/prwatch"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
@@ -93,22 +92,15 @@ func run(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-const rule = "─────────────────────────────────────────"
-
-func claudeScreen(content string) string {
-	return "some transcript\n" + rule + "\n❯ " + content + "\n" + rule + "\n  Sonnet 5 · medium\n"
-}
-
 // env is a workspace with one project over a real git checkout whose origin
 // is a bare repository in a temp directory - no network - one crew, a fake
-// Herdr holding the Mate's idle pane, and a fake gh.
+// host with an idle Mate, and a fake gh.
 type env struct {
 	t      *testing.T
 	ws     *store.Workspace
 	repo   string
 	origin string
-	rt     *runtime.Fake
-	handle runtime.AgentHandle
+	host   *matehosttest.Host
 	clock  *clock
 	gh     *scriptedGH
 	log    bytes.Buffer
@@ -119,7 +111,7 @@ type env struct {
 
 func newEnv(t *testing.T, gh ...github.Result) *env {
 	t.Helper()
-	root := t.TempDir()
+	root := matehosttest.Dir(t)
 	ws, err := store.Init(root, store.Defaults{})
 	if err != nil {
 		t.Fatal(err)
@@ -150,31 +142,17 @@ func newEnv(t *testing.T, gh ...github.Result) *env {
 		t.Fatal(err)
 	}
 
-	e.rt = runtime.NewFake()
-	e.handle = runtime.AgentHandle{
-		Session: runtime.SessionHandle{Name: "fm-lab-test"},
-		Name:    "mate-" + project,
-		RawID:   project,
-		Kind:    claude.KindClaude,
-		Tab:     runtime.TabHandle{PaneID: "w1:p1"},
+	if err := ws.WriteMateMeta(project, map[string]string{"harness": "claude", "agent": "mate-" + project, store.MetaMateMode: store.MateModeHeadless}); err != nil {
+		t.Fatal(err)
 	}
-	e.rt.PutAgent(e.handle, runtime.AgentIdle)
-	e.rt.SetReadOutput(e.handle, claudeScreen(""))
+	e.host = matehosttest.Start(t, ws.MateDir(project))
 	e.clock = &clock{now: epoch}
 	e.gh = &scriptedGH{answers: gh}
 	return e
 }
 
 func (e *env) outbox() *outbox.Sender {
-	return outbox.New(e.ws, outbox.Deps{
-		Harnesses: catalog.Default(),
-		Runtime:   e.rt,
-		Handle: func(context.Context, string) (runtime.AgentHandle, harness.Kind, error) {
-			return e.handle, claude.KindClaude, nil
-		},
-		Clock:   e.clock,
-		Sleeper: e.clock,
-	})
+	return outbox.New(e.ws, outbox.Deps{Harnesses: catalog.Default(), Clock: e.clock, Sleeper: e.clock})
 }
 
 func (e *env) deps() prwatch.Deps {
@@ -216,13 +194,8 @@ func (e *env) statusLines() []string {
 	return out
 }
 
-func (e *env) typed() []string {
-	var out []string
-	for _, s := range e.rt.SentText {
-		out = append(out, s.Text)
-	}
-	return out
-}
+// delivered are the lines the Mate's host took.
+func (e *env) delivered() []string { return e.host.Lines() }
 
 func (e *env) prItems() []store.OutboxItem {
 	e.t.Helper()
@@ -276,9 +249,9 @@ func TestMergedPullRequestFastForwardsRecordsAndWakesTheMate(t *testing.T) {
 	if len(items) != 1 || items[0].State != store.OutboxSent {
 		t.Fatalf("pr outbox items = %+v, want exactly one, sent", items)
 	}
-	typed := e.typed()
-	if len(typed) != 1 || !strings.Contains(typed[0], "pr-merged: k3 "+prURL) || !strings.Contains(typed[0], "fast-forwarded main") || !strings.Contains(typed[0], "mate land shop k3") {
-		t.Fatalf("typed %q, want the one pr-merged line", typed)
+	told := e.delivered()
+	if len(told) != 1 || !strings.Contains(told[0], "pr-merged: k3 "+prURL) || !strings.Contains(told[0], "fast-forwarded main") || !strings.Contains(told[0], "mate land shop k3") {
+		t.Fatalf("delivered %q, want the one pr-merged line", told)
 	}
 
 	// Watching it again - recovery restarting a watcher that died after the
@@ -289,8 +262,8 @@ func TestMergedPullRequestFastForwardsRecordsAndWakesTheMate(t *testing.T) {
 	if n := len(e.statusLines()); n != len(lines) {
 		t.Fatalf("status lines %d -> %d on a repeat", len(lines), n)
 	}
-	if len(e.prItems()) != 1 || len(e.typed()) != 1 {
-		t.Fatalf("outbox items %d, typed %d on a repeat, want 1 and 1", len(e.prItems()), len(e.typed()))
+	if len(e.prItems()) != 1 || len(e.delivered()) != 1 {
+		t.Fatalf("outbox items %d, delivered %d on a repeat, want 1 and 1", len(e.prItems()), len(e.delivered()))
 	}
 }
 
@@ -311,9 +284,9 @@ func TestClosedPullRequestIsReportedAndNothingIsMoved(t *testing.T) {
 	if last := lines[len(lines)-1]; last != "pr-closed: "+prURL {
 		t.Fatalf("status = %q", lines)
 	}
-	typed := e.typed()
-	if len(typed) != 1 || !strings.Contains(typed[0], "pr-closed: k3 "+prURL) {
-		t.Fatalf("typed %q, want one pr-closed line", typed)
+	told := e.delivered()
+	if len(told) != 1 || !strings.Contains(told[0], "pr-closed: k3 "+prURL) {
+		t.Fatalf("delivered %q, want one pr-closed line", told)
 	}
 }
 
@@ -334,8 +307,8 @@ func TestDirtyCheckoutSkipsTheFastForwardAndSaysWhy(t *testing.T) {
 	if !strings.HasPrefix(m[crewstate.MetaPRSync], "skipped: the primary checkout has 1 uncommitted file") || m[crewstate.MetaPRState] != crewstate.PRStateMerged {
 		t.Fatalf("meta = %v", m)
 	}
-	if typed := e.typed(); len(typed) != 1 || !strings.Contains(typed[0], "skipped: the primary checkout has 1 uncommitted file") {
-		t.Fatalf("typed %q, want the reason in the line the Mate gets", typed)
+	if lines := e.delivered(); len(lines) != 1 || !strings.Contains(lines[0], "skipped: the primary checkout has 1 uncommitted file") {
+		t.Fatalf("delivered %q, want the reason in the line the Mate gets", lines)
 	}
 	if !strings.Contains(e.log.String(), "skipped") {
 		t.Fatalf("log = %q, want the reason", e.log.String())
@@ -379,8 +352,8 @@ func TestAClosedCrewEndsTheWatchWithoutTellingAnyone(t *testing.T) {
 	if err := e.watch(); err != nil {
 		t.Fatalf("Watch: %v", err)
 	}
-	if e.gh.calls != 0 || len(e.typed()) != 0 || len(e.prItems()) != 0 {
-		t.Fatalf("calls %d, typed %d, items %d for a closed crew", e.gh.calls, len(e.typed()), len(e.prItems()))
+	if e.gh.calls != 0 || len(e.delivered()) != 0 || len(e.prItems()) != 0 {
+		t.Fatalf("calls %d, delivered %d, items %d for a closed crew", e.gh.calls, len(e.delivered()), len(e.prItems()))
 	}
 }
 
@@ -401,7 +374,7 @@ func TestCancellingStopsAnOpenWatch(t *testing.T) {
 // the line queued; the console's sender (Drain) delivers it later, once.
 func TestABusyMateLeavesTheLineQueuedForTheConsole(t *testing.T) {
 	e := newEnv(t, prJSON("CLOSED", ""))
-	e.rt.SetReadOutput(e.handle, "some transcript\n✶ Pollinating…\n"+rule+"\n❯ \n"+rule+"\n")
+	e.host.Set(matehost.State{Busy: true})
 	d := e.deps()
 	d.DeliverFor = 30 * time.Second
 	if err := prwatch.Watch(context.Background(), d, project, crew, prURL); err != nil {
@@ -411,15 +384,15 @@ func TestABusyMateLeavesTheLineQueuedForTheConsole(t *testing.T) {
 	if len(items) != 1 || !items[0].Queued() || items[0].Attempts == 0 {
 		t.Fatalf("pr items = %+v, want one queued item that was tried", items)
 	}
-	if len(e.typed()) != 0 {
-		t.Fatalf("typed %q into a busy Mate", e.typed())
+	if len(e.delivered()) != 0 {
+		t.Fatalf("delivered %q to a busy Mate", e.delivered())
 	}
 
-	e.rt.SetReadOutput(e.handle, claudeScreen(""))
+	e.host.Set(matehost.State{})
 	if err := e.outbox().Drain(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if items := e.prItems(); len(items) != 1 || items[0].State != store.OutboxSent || len(e.typed()) != 1 {
-		t.Fatalf("after the console's pass: items %+v, typed %q", items, e.typed())
+	if items := e.prItems(); len(items) != 1 || items[0].State != store.OutboxSent || len(e.delivered()) != 1 {
+		t.Fatalf("after the console's pass: items %+v, delivered %q", items, e.delivered())
 	}
 }

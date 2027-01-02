@@ -13,8 +13,6 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/host"
 	"github.com/nguyenngocanh94/mate/internal/observability"
 	"github.com/nguyenngocanh94/mate/internal/panerun"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/ui/console"
 )
@@ -35,8 +33,8 @@ type consoleColumns struct {
 	tabs  map[string]commandTab
 	dir   string
 	stage string
-	herdr string
-	// mate is this binary, which the stage runs as a headless Mate's REPL.
+	// mate is this binary, which the stage runs as a Mate's REPL or as what
+	// follows a crew.
 	mate string
 	// findTool is a tool binary's absolute path, "" when it is not
 	// installed.
@@ -70,7 +68,7 @@ func newConsoleColumns(h host.Host, getenv func(string) string) (*consoleColumns
 		return nil, err
 	}
 	c := &consoleColumns{
-		h: h, dir: dir, stage: filepath.Join(dir, roleStage+".sock"), herdr: findTool(getenv, "herdr"), mate: exe,
+		h: h, dir: dir, stage: filepath.Join(dir, roleStage+".sock"), mate: exe,
 		tabs: map[string]commandTab{},
 		findTool: func(name string) string {
 			if p := findTool(getenv, name); filepath.IsAbs(p) {
@@ -91,8 +89,8 @@ func newConsoleColumns(h host.Host, getenv func(string) string) (*consoleColumns
 }
 
 // toolDirs are where installers put a CLI when a pane's PATH, which
-// starts from login's, may not reach it: herdr's installer uses
-// ~/.local/bin (or $XDG_BIN_HOME), Homebrew the other two.
+// starts from login's, may not reach it: ~/.local/bin (or $XDG_BIN_HOME),
+// and Homebrew's two.
 func toolDirs(getenv func(string) string) []string {
 	dirs := []string{getenv("XDG_BIN_HOME")}
 	if home := getenv("HOME"); home != "" {
@@ -197,73 +195,64 @@ func (c *consoleColumns) close() {
 // consoleStage is the Console's Enter seam: the stage shows the row's
 // agent and stays there. Configured commands have their own keys. A nil columns
 // yields a nil StageFunc, which the Console reads as "no next pane".
-//
-// A headless Mate is shown by its REPL, run in the stage as a client of
-// the Mate's host (CON-224): it has no TUI to attach to, and its host
-// leaves Herdr (CON-216), so neither its pane nor the Herdr session is
-// asked. Its news and work requests (open_news and open_work, which
-// internal/core runs) reach that REPL through the host. A Mate with a TUI - Codex, pi,
-// `mate.mode: pane` - and a crew are attached as before.
-func consoleStage(ws *store.Workspace, deps spawn.Deps, c *consoleColumns) console.StageFunc {
+func consoleStage(ws *store.Workspace, c *consoleColumns) console.StageFunc {
 	if c == nil {
 		return nil
 	}
 	return func(ctx context.Context, target console.StageTarget) error {
-		if target.Kind == console.StageMate && target.ProjectID != "" && ws.MateHeadless(target.ProjectID) {
-			return c.show(ctx, c.cols, c.stage, panerun.Command{Argv: host.REPLArgv(c.mate, ws.Root(), target.ProjectID), Env: c.env})
-		}
-		ref, _, err := stageRef(ws, target)
+		argv, err := stageArgv(ws, c.mate, target)
 		if err != nil {
 			return err
 		}
-		if err := herdrSession(ctx, ws, deps); err != nil {
-			return err
-		}
-		return c.show(ctx, c.cols, c.stage, panerun.Command{Argv: host.AttachArgv(c.herdr, ref.HerdrSession, ref.AgentName), Env: c.env})
+		return c.show(ctx, c.cols, c.stage, panerun.Command{Argv: argv, Env: c.env})
 	}
 }
 
-// herdrSession refuses to attach to an agent whose Herdr session is not up.
-// `herdr agent attach` against a dead server prints its own error and exits
-// nonzero: the stage column would keep that text on screen as a stray
-// terminal, and nothing on the Console would explain it (measured
-// 2026-09-30, after a Herdr server was lost to a machine restart). The
-// session is asked first - LookupSession never starts a server - so the
-// refusal lands on the Console's status line and no column is touched.
+// stageArgv is what the stage runs to show target, or why it has nothing to
+// show.
 //
-// It asks through the runtime adapter the Console already pointed at the
-// `herdr` binary the stage column runs (findTool's, which can reach
-// ~/.local/bin when the Console's PATH cannot). Asking by the bare name
-// instead made the check and the attach disagree about whether Herdr exists
-// at all, and refused an attach that would have worked.
+// A Mate is shown by its REPL, run in the stage as a client of the Mate's
+// host (CON-224): it has no TUI to attach to. Its news and work requests
+// (open_news and open_work, which internal/core runs) reach that REPL through
+// the host. A crew is shown by `mate peek --follow`, which reads its log.
 //
-// Only a session that is positively down is reworded to a stopped session.
-// A different runtime failure - the executable would not run, a transport
-// fault - is its own sentence: the attach is a separate subprocess and may
-// still be the path that works.
-func herdrSession(ctx context.Context, ws *store.Workspace, deps spawn.Deps) error {
-	spec, err := spawn.SessionSpec(deps, ws)
-	if err != nil {
-		return err
+// The meta is re-read on every open rather than captured from the Console's
+// snapshot, which can be a refresh old.
+func stageArgv(ws *store.Workspace, mate string, target console.StageTarget) ([]string, error) {
+	project, crew := target.ProjectID, target.ID
+	if project == "" {
+		return nil, observability.NewError(observability.CodeUsage, "the stage target names no Project")
 	}
-	_, running, err := deps.Runtime.LookupSession(ctx, spec)
-	if err != nil {
-		if runtime.IsServerNotRunning(err) {
-			return herdrDown(spec.Name)
+	switch target.Kind {
+	case console.StageMate:
+		meta, err := ws.ReadMateMeta(project)
+		if err != nil {
+			return nil, err
 		}
-		return err
+		if !store.MateHosted(meta) {
+			return nil, errMateStopped(project)
+		}
+		return host.REPLArgv(mate, ws.Root(), project), nil
+	case console.StageCrew:
+		if crew == "" {
+			return nil, observability.NewError(observability.CodeUsage, "the stage target names no crew")
+		}
+		meta, err := ws.ReadCrewMeta(project, crew)
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case meta[store.MetaNode] != "":
+			return nil, errCrewOnNode(project, crew, meta[store.MetaNode])
+		case store.CrewInPane(meta):
+			return nil, errCrewInPane(project, crew)
+		case !store.CrewDirect(meta) || !store.CrewRecorded(meta):
+			return nil, errCrewStopped(project, crew)
+		}
+		return host.FollowArgv(mate, ws.Root(), project, crew), nil
 	}
-	if !running {
-		return herdrDown(spec.Name)
-	}
-	return nil
-}
-
-// herdrDown is the one sentence both the stage refusal and the observer's
-// runtime notice use for a session that is positively not up.
-func herdrDown(session string) error {
-	return observability.NewError(observability.CodeRuntimeUnavailable,
-		fmt.Sprintf("herdr is not running; start or resume the Mate with s to bring it back (session %s)", session))
+	return nil, observability.NewError(observability.CodeUsage,
+		fmt.Sprintf("there is no stage target of kind %q", target.Kind))
 }
 
 // showRoleTab tells the tab of col's role what to run, leaving other tabs
@@ -312,58 +301,6 @@ func reviewReport(ws *store.Workspace, target console.StageTarget) (dir, file st
 	return dir, "", nil
 }
 
-// stageRef resolves the Herdr identity of the agent a target names out
-// of its `.meta` - `mate.meta` for a Mate, `crews/<id>.meta` for a crew -
-// which is the only record there is (internal/spawn/doc.go). The meta is
-// re-read on every open rather than captured from the Console's snapshot:
-// the snapshot can be a refresh old, and attaching a pane to an agent
-// nobody owns is exactly the failure that record is a hint about, not
-// proof of.
-func stageRef(ws *store.Workspace, target console.StageTarget) (runtime.AgentSessionRef, map[string]string, error) {
-	if target.ProjectID == "" {
-		return runtime.AgentSessionRef{}, nil, observability.NewError(observability.CodeUsage,
-			"the stage target names no Project")
-	}
-	var (
-		meta    map[string]string
-		err     error
-		stopped error
-	)
-	switch target.Kind {
-	case console.StageMate:
-		meta, err = ws.ReadMateMeta(target.ProjectID)
-		stopped = errMateStopped(target.ProjectID)
-	case console.StageCrew:
-		if target.ID == "" {
-			return runtime.AgentSessionRef{}, nil, observability.NewError(observability.CodeUsage,
-				"the stage target names no crew")
-		}
-		meta, err = ws.ReadCrewMeta(target.ProjectID, target.ID)
-		stopped = errCrewStopped(target.ProjectID, target.ID)
-		if on := meta[store.MetaNode]; on != "" && err == nil {
-			stopped = errCrewOnNode(ws, target.ProjectID, target.ID, on)
-		}
-	default:
-		return runtime.AgentSessionRef{}, nil, observability.NewError(observability.CodeUsage,
-			fmt.Sprintf("there is no stage target of kind %q", target.Kind))
-	}
-	if err != nil {
-		return runtime.AgentSessionRef{}, nil, err
-	}
-	if meta[spawn.MetaAgent] == "" || meta[spawn.MetaPane] == "" {
-		// An agent with no pane is the same stopped record seen from the
-		// other side: StopMate and StopCrew drop both keys together, so one
-		// without the other is a half-written meta, and neither is
-		// something to attach a pane to.
-		return runtime.AgentSessionRef{}, meta, stopped
-	}
-	session := meta[spawn.MetaSession]
-	if session == "" {
-		session = ws.Session()
-	}
-	return runtime.AgentSessionRef{HerdrSession: session, AgentName: meta[spawn.MetaAgent]}, meta, nil
-}
-
 // errMateStopped is the stopped state, not a failure: a Project whose Mate
 // has never been started (or has been stopped) has nothing to show, and
 // the reader's next move is the 's' key. It is coded CodeStateConflict
@@ -372,6 +309,13 @@ func stageRef(ws *store.Workspace, target console.StageTarget) (runtime.AgentSes
 func errMateStopped(project string) error {
 	return observability.NewError(observability.CodeStateConflict,
 		fmt.Sprintf("the Mate of %s is stopped; press s to start it", project))
+}
+
+// errCrewInPane is a crew an older mate left in a Herdr pane: there is no log
+// to follow.
+func errCrewInPane(project, crew string) error {
+	return observability.NewError(observability.CodeStateConflict,
+		fmt.Sprintf("crew %s of %s was started in a Herdr pane by an older mate, and nothing here can show it; `mate crew relaunch %s %s` goes on without a terminal", crew, project, project, crew))
 }
 
 // errCrewStopped is the crew counterpart. A stopped crew is not restarted

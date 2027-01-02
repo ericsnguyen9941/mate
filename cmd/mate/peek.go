@@ -8,30 +8,31 @@ import (
 	"strconv"
 
 	"github.com/nguyenngocanh94/mate/internal/node"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
 // defaultPeekLines and maxPeekLines bound `mate peek --lines`
-// (docs/mvp.md task 13: "40 dong cuoi pane").
+// (docs/mvp.md task 13).
 const (
 	defaultPeekLines = 40
 	maxPeekLines     = 200
 )
 
-// cmdPeek implements `mate peek <project> <crew> [--lines 40]`
-// (docs/mvp.md task 13, section 4 "Doc crew"): a read-only snapshot of the
-// crew's pane. It never types anything and never waits for the agent to do
-// anything, so it is always safe to run on a crew that might be busy.
+// cmdPeek implements `mate peek <project> <crew> [--lines 40] [--follow]`
+// (docs/mvp.md task 13, section 4 "Doc crew"): the last lines of what the
+// crew's agent was told, said and ran, read only. It tells the agent nothing
+// and waits for nothing, so it is always safe to run on a crew that might be
+// busy.
 func cmdPeek(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("peek", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: mate peek <project> <crew> [--lines 40] [--workspace <dir>]")
+		fmt.Fprintln(stderr, "usage: mate peek <project> <crew> [--lines 40] [--follow] [--workspace <dir>]")
 	}
 	workspaceFlag := fs.String("workspace", "", "workspace directory")
-	linesFlag := fs.Int("lines", defaultPeekLines, "how many trailing pane lines to read (max 200)")
+	linesFlag := fs.Int("lines", defaultPeekLines, "how many of the last lines to show (max 200)")
+	followFlag := fs.Bool("follow", false, "keep showing what the crew does, until ^C; for a person's terminal")
 	if err := fs.Parse(reorderArgs(fs, args)); err != nil {
 		return &usageError{err}
 	}
@@ -44,12 +45,15 @@ func cmdPeek(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if *followFlag {
+		return cmdPeekFollow(w, fs.Arg(0), fs.Arg(1), lines, stdout)
+	}
 	if ran, err := onNode(w, fs.Arg(0), fs.Arg(1), node.CLIRequest{
 		Args: []string{"peek", "--lines", strconv.Itoa(lines), "--", fs.Arg(0), fs.Arg(1)},
 	}, stdout, stderr); ran || err != nil {
 		return err
 	}
-	return peekCrew(context.Background(), w, liveDeps(w, stderr), fs.Arg(0), fs.Arg(1), lines, stdout)
+	return peekCrew(context.Background(), w, baseDeps(), fs.Arg(0), fs.Arg(1), lines, stdout)
 }
 
 // clampPeekLines applies the 1..200 bound on --lines: zero or negative
@@ -66,28 +70,35 @@ func clampPeekLines(lines int) int {
 }
 
 // peekCrew is peek's core, kept separate from flag parsing so a test can
-// drive it with a fake runtime instead of spawn.LiveDeps(). When the crew is
-// stopped, or Herdr no longer knows its agent, it falls back to the tail of
-// crews/<id>.status instead of failing: a peek is a diagnostic, and "the
-// agent is gone" is itself the answer worth printing.
+// drive it. What the agent was told, said and ran outlives its host, so a
+// crew whose agent is gone shows it too, with the tail of
+// crews/<id>.status; a stopped crew has the status alone. Neither fails: a
+// peek is a diagnostic, and "the agent is gone" is itself the answer worth
+// printing. A crew an older mate left in a Herdr pane says so first
+// (spawn.PeekPaneCrew).
 func peekCrew(ctx context.Context, w *store.Workspace, deps spawn.Deps, project, crew string, lines int, stdout io.Writer) error {
-	resolved, err := resolveCrewHandle(ctx, w, deps, project, crew)
+	meta, err := w.ReadCrewMeta(project, crew)
 	if err != nil {
 		return err
 	}
-	if resolved.AgentRecorded && resolved.SessionRunning {
-		screen, err := deps.Runtime.ReadAgent(ctx, resolved.Handle, resolved.Screen.ReadSource(), lines)
-		switch {
-		case err == nil:
-			fmt.Fprint(stdout, screen)
-			return nil
-		case runtime.IsAgentNotFound(err):
-			// fall through to the status fallback below
-		default:
+	switch {
+	case store.CrewInPane(meta):
+		text, err := spawn.PeekPaneCrew(ctx, w, deps, project, crew, meta, lines)
+		fmt.Fprint(stdout, text)
+		return err
+	case store.CrewDirect(meta):
+		text, running, err := spawn.PeekDirectCrew(ctx, w, project, crew, lines)
+		if err == nil && !running {
+			fmt.Fprintln(stdout, "agent absent; its last lines:")
+		}
+		fmt.Fprint(stdout, text)
+		if err != nil || running {
 			return err
 		}
+		fmt.Fprintln(stdout, "last status:")
+	default:
+		fmt.Fprintln(stdout, "agent absent; last status:")
 	}
-	fmt.Fprintln(stdout, "agent absent; last status:")
 	return printStatusTail(w, project, crew, lines, stdout)
 }
 

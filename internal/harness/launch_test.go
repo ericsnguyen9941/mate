@@ -7,10 +7,6 @@ import (
 	"testing"
 )
 
-// stubScreen is a ScreenProfile no test reads: NewLaunchSpec only needs a
-// launch to name one.
-type stubScreen struct{ ScreenProfile }
-
 func writeAbs(t *testing.T, dir, name, body string) string {
 	t.Helper()
 	path := filepath.Join(dir, name)
@@ -28,7 +24,7 @@ func TestNewLaunchSpecRunsTheHarnessCheckEachTime(t *testing.T) {
 	path := writeAbs(t, cwd, "context.md", "you are a crew")
 	refuse := false
 	plan := LaunchPlan{
-		RuntimeKind: "fake", Screen: stubScreen{}, Cwd: cwd, Delivery: DeliveryAppendSystemPromptFile, ContextFlag: "--append-system-prompt-file",
+		Program: "fake", Cwd: cwd, Delivery: DeliveryAppendSystemPromptFile, ContextFlag: "--append-system-prompt-file",
 		Args: []string{"--append-system-prompt-file", path}, ContextPath: path, ContextRequired: true,
 		CheckContext: func(LaunchSpec) error {
 			if refuse {
@@ -58,7 +54,7 @@ func TestNewLaunchSpecRunsTheHarnessCheckEachTime(t *testing.T) {
 // The cwd is absolute on every launch, not only one whose context is
 // required: a relative one would resolve against the Mate process cwd.
 func TestNewLaunchSpecRefusesARelativeCwdWithoutRequiredContext(t *testing.T) {
-	plan := LaunchPlan{RuntimeKind: "claude", Screen: stubScreen{}, Cwd: "rel/dir", Delivery: DeliveryCwdManual, Args: []string{"--x"}}
+	plan := LaunchPlan{Program: "claude", Cwd: "rel/dir", Delivery: DeliveryCwdManual, Args: []string{"--x"}}
 	if spec, err := NewLaunchSpec(plan); err == nil {
 		t.Fatalf("NewLaunchSpec accepted cwd %q: %+v", plan.Cwd, spec)
 	}
@@ -68,29 +64,12 @@ func TestNewLaunchSpecRefusesARelativeCwdWithoutRequiredContext(t *testing.T) {
 	}
 }
 
-// A launch names the screen profile its pane is read with; a plan without
-// one is refused rather than started into a pane nobody can classify.
-func TestNewLaunchSpecRefusesAPlanWithoutAScreen(t *testing.T) {
-	plan := LaunchPlan{RuntimeKind: "claude", Cwd: t.TempDir(), Delivery: DeliveryCwdManual, Args: []string{"--x"}}
-	if spec, err := NewLaunchSpec(plan); err == nil {
-		t.Fatalf("NewLaunchSpec accepted a plan with no screen profile: %+v", spec)
-	}
-	plan.Screen = stubScreen{}
-	spec, err := NewLaunchSpec(plan)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if spec.Screen() != (stubScreen{}) {
-		t.Fatalf("spec screen = %#v, want the plan's", spec.Screen())
-	}
-}
-
 func TestHandAssembledSpecRejectsDuplicateAndTerminator(t *testing.T) {
 	t.Parallel()
 	cwd := t.TempDir()
 	path := writeAbs(t, cwd, "context.md", "you are mate")
 	spec, err := NewLaunchSpec(LaunchPlan{
-		RuntimeKind: "fake", Screen: stubScreen{}, Cwd: cwd, Delivery: DeliveryAppendSystemPromptFile, ContextFlag: "--append-system-prompt-file",
+		Program: "fake", Cwd: cwd, Delivery: DeliveryAppendSystemPromptFile, ContextFlag: "--append-system-prompt-file",
 		Args: []string{"--append-system-prompt-file", path}, ContextPath: path, ContextRequired: true,
 	})
 	if err != nil {
@@ -120,7 +99,7 @@ func TestAppendedFileDeliveryNamesItsFlag(t *testing.T) {
 	cwd := t.TempDir()
 	path := writeAbs(t, cwd, "context.md", "you are a crew")
 	plan := LaunchPlan{
-		RuntimeKind: "fake", Screen: stubScreen{}, Cwd: cwd, Delivery: DeliveryAppendSystemPromptFile,
+		Program: "fake", Cwd: cwd, Delivery: DeliveryAppendSystemPromptFile,
 		Args: []string{"--append-system-prompt", path}, ContextPath: path, ContextRequired: true,
 	}
 	if _, err := NewLaunchSpec(plan); !errors.Is(err, ErrContextRequired) {

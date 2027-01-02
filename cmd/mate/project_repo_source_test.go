@@ -119,33 +119,6 @@ func TestRepoAddRefusesToCloneOverSomething(t *testing.T) {
 	}
 }
 
-func TestGitURLRecognisesRemotesNotPaths(t *testing.T) {
-	t.Parallel()
-	for in, want := range map[string]bool{
-		"git@github.com:nguyenngocanh94/hellovietnambackend.git": true,
-		"https://github.com/org/repo.git":                        true,
-		"ssh://git@host/org/repo":                                true,
-		"file:///tmp/repo.git":                                   true,
-		"./services/api":                                         false,
-		"/Users/anh/newWorkspace/api":                            false,
-		"api":                                                    false,
-		"C:dir":                                                  false,
-	} {
-		if got := isGitURL(in); got != want {
-			t.Errorf("isGitURL(%q) = %v, want %v", in, got, want)
-		}
-	}
-	for in, want := range map[string]string{
-		"git@github.com:nguyenngocanh94/hellovietnambackend.git": "hellovietnambackend",
-		"https://github.com/org/repo":                            "repo",
-		"file:///tmp/backend.git/":                               "backend",
-	} {
-		if got := repoNameFromURL(in); got != want {
-			t.Errorf("repoNameFromURL(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 // TestProjectAddMakesTheDirectoryAndRepoAddFillsIt is plan test 7 and the
 // tree of docs/mvp.md section 3: `project add` makes `<root>/<project>/`,
 // with or without a repo, a URL is cloned into it, and nothing else appears

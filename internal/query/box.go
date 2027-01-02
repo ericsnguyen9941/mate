@@ -49,12 +49,12 @@ type BoxEntry struct {
 	// Kind selects how the other fields are read.
 	Kind BoxEntryKind
 	// Source is who produced the line ("crew", "user", "mate", "app",
-	// "observer"), and Target is the pane a message went to ("mate",
+	// "observer"), and Target is who a message went to ("mate",
 	// "crew:<id>"). Both are empty only when the merge produced neither.
 	Source string
 	Target string
 	// Crew is the crew this entry belongs to, empty for a message addressed
-	// to the Mate's own pane.
+	// to the Mate itself.
 	Crew string
 	// Verb is the status state ("needs-decision", "done", ...) for a status
 	// entry, the incident kind ("stale", "wedged", ...) for an incident, and
@@ -229,7 +229,7 @@ func boxView(ws BoxWorkspace, project string, v box.View) BoxView {
 	}
 	digested, err := ws.ReadAutoCursor(project)
 	out := flattenBox(ws, project, v, assignedByKey(ws, project), digested)
-	if key.gen != 0 && err == nil {
+	if key.gen != 0 && err == nil && !key.outbox.fresh && !key.cursor.fresh {
 		boxViews.put(dir, key, out)
 	}
 	return out
@@ -444,7 +444,7 @@ func (e BoxEntry) BudgetHalf() bool {
 }
 
 // BoxResolveLine and BoxIncidentResolveLine are the two lines `[resolve]`
-// sends into the Mate's pane. They are spelled once, here, so the console,
+// sends to the Mate. They are spelled once, here, so the console,
 // the action that sends them, the manual the Mate reads (assets/mate,
 // section 10) and any test asserting on `sent.log` all agree.
 //
@@ -471,8 +471,7 @@ func BoxIncidentResolveLine(kind, crew, text string) string {
 
 // resolveQuestionRunes bounds the quoted question. A status line is one line
 // by protocol (mvp.md section 4), but nothing enforces its length, and a
-// composer handed a thousand-rune line is one that wraps and re-flows, which
-// is exactly what internal/send's verification then cannot read back. The
+// chat handed a thousand-rune line wraps over the whole of it. The
 // file the line points at holds the whole of it.
 const resolveQuestionRunes = 200
 

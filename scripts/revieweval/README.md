@@ -8,7 +8,7 @@ A is the exact full/scoped `reviewBrief` output from mate main
 paths, SHAs and the prior finding are substituted in `testdata/baseline-*.md`.
 B calls `mateassets.RenderReviewBrief`, the same renderer as `mate review`.
 Both get the same small standalone harness wrapper; this measures the review
-brief through `codex exec`, not Herdr lifecycle, budget stopping or handoff.
+brief through `codex exec`, not Crew lifecycle, budget stopping or handoff.
 
 ```sh
 # Check fixtures and their private, discriminating probes without a model.

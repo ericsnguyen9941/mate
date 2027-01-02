@@ -59,6 +59,20 @@ func applyDispatch(w *store.Workspace, req spawn.SpawnCrewRequest) (spawn.SpawnC
 	return req, fmt.Sprintf("no --harness; used the %s default: %s", tableName(t), p.Flags()), nil
 }
 
+// notePassedOver is the spawn's and the review's word on the table's entries
+// that name a harness mate no longer has. It is said whatever profile was
+// used, because only the captain can delete them.
+func notePassedOver(stderr io.Writer, w *store.Workspace) error {
+	t, err := dispatch.Resolve(w.StateDir(), harnesses)
+	if err != nil {
+		return err
+	}
+	if line := t.PassedOverLine(); line != "" {
+		fmt.Fprintf(stderr, "note: crew dispatch %s\n", line)
+	}
+	return nil
+}
+
 // defaultCrewHarness is the harness a Crew runs on when nobody picks one:
 // the workspace's `crew_harness`, else the registry's default for the role.
 func defaultCrewHarness(w *store.Workspace) (harness.Kind, error) {
@@ -68,9 +82,10 @@ func defaultCrewHarness(w *store.Workspace) (harness.Kind, error) {
 	return harnesses.Default(harness.RoleCrew)
 }
 
-// kindList is a repeatable harness flag (`--skip codex --skip pi`). Each
+// kindList is a repeatable harness flag (`--skip codex --skip agy`). Each
 // value must be a registered harness, so a typo is a usage error rather
-// than a skip that never matches.
+// than a skip that never matches. A retired one is taken and has nothing to
+// do: no rotation holds it any more, and a lesson may still say to skip it.
 type kindList []harness.Kind
 
 func (l *kindList) String() string {
@@ -83,6 +98,9 @@ func (l *kindList) String() string {
 
 func (l *kindList) Set(s string) error {
 	k, err := harnesses.Parse(s)
+	if errors.Is(err, harness.ErrRetired) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -312,6 +330,9 @@ func writeDispatchTable(out io.Writer, t dispatch.Table, v rotationView) {
 	} else {
 		fmt.Fprintf(out, "crew dispatch: %s\n", t.Path)
 	}
+	if line := t.PassedOverLine(); line != "" {
+		fmt.Fprintln(out, line)
+	}
 	for i, r := range t.Rules {
 		fmt.Fprintf(out, "\nrule %d: %s\n", i+1, r.When)
 		writeProfiles(out, r.Use, r.Budget)
@@ -456,7 +477,18 @@ func applyReviewDispatch(w *store.Workspace, req spawn.SpawnCrewRequest, stat *r
 	return req, note, nil
 }
 
+// writeProfiles prints a rule's profiles. A rule whose every profile was
+// passed over (dispatch.Rule.Use) sends its tasks to the default, still on
+// the rule's budget.
 func writeProfiles(out io.Writer, ps []dispatch.Profile, budget int64) {
+	if len(ps) == 0 {
+		flags := "no --harness"
+		if budget > 0 {
+			flags += ", and --budget " + strconv.FormatInt(budget, 10)
+		}
+		fmt.Fprintf(out, "  no profile left (every one was passed over): spawn with %s, and the default applies\n", flags)
+		return
+	}
 	for i, p := range ps {
 		lead := "  use "
 		if i > 0 {

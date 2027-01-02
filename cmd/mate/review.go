@@ -113,6 +113,9 @@ func cmdReview(args []string, stdout, stderr io.Writer) error {
 	if note != "" {
 		fmt.Fprintf(stderr, "note: %s\n", note)
 	}
+	if err := notePassedOver(stderr, w); err != nil {
+		return err
+	}
 	path, err := reviewRecordPath(w, project, *id)
 	if err != nil {
 		return err
@@ -126,7 +129,7 @@ func cmdReview(args []string, stdout, stderr io.Writer) error {
 		task += " since " + scope.Since
 	}
 	req := spawn.SpawnCrewRequest{Project: project, Crew: *id, Repo: fp["repo"], Harness: h, Model: m, Effort: e, Budget: profile.Budget, Scout: true, Task: task, BriefText: reviewBrief(w, project, crew, fp, scope, stat)}
-	result, err := spawn.SpawnCrew(ctx, w, liveDeps(w, stderr), req)
+	result, err := spawn.SpawnCrew(ctx, w, baseDeps(), req)
 	if err != nil {
 		return err
 	}

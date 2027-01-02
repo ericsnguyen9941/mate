@@ -2,6 +2,7 @@ package matehost
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -195,5 +196,33 @@ func TestWatchNewsPassesTheWorkFocus(t *testing.T) {
 	case <-focus:
 		t.Fatal("one request showed the page twice")
 	case <-time.After(60 * time.Millisecond):
+	}
+}
+
+// A board read between its making and its first line is read again, also when
+// both carry one modification time (a Linux clock tick).
+func TestABoardReadEmptyIsReadAgain(t *testing.T) {
+	dir := t.TempDir()
+	at := time.Now().Truncate(time.Second)
+	stamp := func(path string) {
+		t.Helper()
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := WorkPath(dir)
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stamp(path)
+	h := New(&Runner{}, Options{News: filepath.Join(dir, NewsName)})
+	h.RefreshWork()
+	if _, err := AddWork(path, WorkAssigned, "Epic 1", "", at); err != nil {
+		t.Fatal(err)
+	}
+	stamp(path)
+	h.refreshChanged()
+	if len(h.work) != 1 {
+		t.Fatal("the row written in the same tick was never read")
 	}
 }

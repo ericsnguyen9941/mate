@@ -72,8 +72,8 @@ type TUIRun struct {
 	// TurnLock)), held while the TUI runs.
 	TurnLock LockFunc
 	// Session is the Mate's session id as mate.meta records it now: the
-	// Mate's hooks record the session the TUI runs in, as they do a pane
-	// Mate's. Empty when it records none.
+	// Mate's hooks record the session the TUI runs in. Empty when it
+	// records none.
 	Session func() (string, error)
 	// SaveLaunch records the launch the host runs from now on
 	// (WriteLaunch).

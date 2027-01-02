@@ -17,9 +17,12 @@ import (
 // takes a crew on a node for a dead or free one, so prefer the two above to a
 // new line here.
 var nodeSites = map[string]string{
+	"cmd/mate/app.go":                  "this machine's files and compaction threshold are not that crew's",
 	"cmd/mate/console_stage.go":        "the stage has no pane to show",
 	"cmd/mate/node.go":                 "the commands about nodes",
+	"cmd/mate/peek_follow.go":          "the log it follows is on the node",
 	"internal/autopilot/budget.go":     "the node's core enforces the budget",
+	"internal/core/act_force.go":       "a crew there is on even with no agent of its own here",
 	"internal/core/assemble.go":        "tokens are in the node's database",
 	"internal/dashboard/read.go":       "tokens are in the node's database",
 	"internal/node/loop.go":            "the hub's streams",
@@ -29,9 +32,8 @@ var nodeSites = map[string]string{
 	"internal/spawn/crew_node.go":      "the node's crewPlace",
 	"internal/spawn/crew_relaunch.go":  "picks the crewPlace",
 	"internal/spawn/crew_stop.go":      "picks the crewPlace; keeps the key at close; ListCrews",
-	"internal/spawn/handle.go":         "picks the crewPlace",
 	"internal/spawn/merge.go":          "picks the crewPlace",
-	"internal/spawn/project_remove.go": "Herdr here cannot say the crew is gone",
+	"internal/spawn/project_remove.go": "nothing here can say the crew is gone",
 	"internal/store/node.go":           "declares the key",
 	"internal/timeline/noturn.go":      "the transcript is on the node",
 	"internal/usage/why/why.go":        "tokens are in the node's database",

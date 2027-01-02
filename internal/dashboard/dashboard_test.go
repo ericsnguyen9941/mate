@@ -686,13 +686,13 @@ func TestTaskSaysWhyASpawnFailed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	meta["state"], meta["failed_reason"] = "failed", "herdr refused the launch"
+	meta["state"], meta["failed_reason"] = "failed", "the harness is not installed"
 	if err := f.ws.WriteCrewMeta(fixtureProject, fixtureCrew, meta); err != nil {
 		t.Fatal(err)
 	}
 	var got ProjectResponse
 	f.get(t, "/api/projects/"+fixtureProject, http.StatusOK, &got)
-	if got.Tasks[0].FailedReason != "herdr refused the launch" {
+	if got.Tasks[0].FailedReason != "the harness is not installed" {
 		t.Fatalf("failed_reason = %q", got.Tasks[0].FailedReason)
 	}
 }

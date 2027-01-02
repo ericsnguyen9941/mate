@@ -186,17 +186,14 @@ func TestReadIsReadOnlyAndNamesBothHarnesses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snap.Version != "0.1.34" || len(snap.Readings) != 5 || !snap.Read.Equal(now) {
+	if snap.Version != "0.1.34" || len(snap.Readings) != 3 || !snap.Read.Equal(now) {
 		t.Fatalf("snapshot = %+v", snap)
 	}
-	// pi, grok and agy name no quota-axi row (their Quota is not verified),
-	// so each is read as assumed, and quota-axi is not asked about them.
-	// Order is the Crew default, then registration: codex, claude, pi, grok,
-	// agy.
-	for i, kind := range []string{"pi", "grok", "agy"} {
-		if r := snap.Readings[2+i]; string(r.Harness) != kind || r.Status != "unmeasured" || r.Assumed == "" {
-			t.Fatalf("%s reading = %+v, want an assumed one", kind, r)
-		}
+	// agy names no quota-axi row (its Quota is not verified), so it is read
+	// as assumed, and quota-axi is not asked about it. Order is the Crew
+	// default, then registration: codex, claude, agy.
+	if r := snap.Readings[2]; string(r.Harness) != "agy" || r.Status != "unmeasured" || r.Assumed == "" {
+		t.Fatalf("agy reading = %+v, want an assumed one", r)
 	}
 	got := process.CommandKey(fr.Calls[1])
 	if got != "quota-axi --json --no-credential-refresh --provider codex,claude" {

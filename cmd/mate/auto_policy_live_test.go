@@ -9,19 +9,15 @@ import (
 	"time"
 
 	"github.com/nguyenngocanh94/mate/internal/brief/brieftest"
-	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/harness/claude"
 	"github.com/nguyenngocanh94/mate/internal/harness/codex"
-	"github.com/nguyenngocanh94/mate/internal/process"
 	"github.com/nguyenngocanh94/mate/internal/query"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/runtime/herdr"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
 
 // TestLiveAutoPolicyMateAnswersADigest is the mvp.md task 20 acceptance
-// scenario: not that a digest reaches the Mate's pane (task 19's
+// scenario: not that a digest reaches the Mate (task 19's
 // TestLiveAutoDigestReachesTheMate already proves that), but that a real
 // Mate, taught the policy in AGENTS.md section 10, acts on a digest the way
 // the manual says to.
@@ -40,19 +36,19 @@ import (
 //     section 9's "Closing a Crew" - so the crew's own meta state is still
 //     `spawned`, never `finished`
 //
-// Everything runs through the seams cmdConsole wires (consolePilot's daemon
-// over the real Herdr adapter), the same way task 19's live test does.
-// Not parallel: a live test drives this machine's Herdr and harness CLIs.
+// Everything runs through the seams cmdConsole wires (consolePilot's daemon),
+// the same way task 19's live test does.
+// Not parallel: a live test drives this machine's harness CLIs.
 func TestLiveAutoPolicyMateAnswersADigest(t *testing.T) {
 	requireConsoleLive(t)
-	session, configHome := consoleLiveLab(t)
+	consoleLiveLab(t)
 
-	root := t.TempDir()
+	root := liveWorkspaceRoot(t)
 	w, err := store.Init(root, workspaceDefaults())
 	if err != nil {
 		t.Fatalf("store.Init: %v", err)
 	}
-	consoleUseLabSession(t, w, session)
+	crewsInHosts(t, w)
 	if w, err = store.Open(root); err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -66,26 +62,7 @@ func TestLiveAutoPolicyMateAnswersADigest(t *testing.T) {
 		t.Fatalf("AddProject: %v", err)
 	}
 
-	names := runtime.NewMemoryNameRegistry()
-	rt := herdr.NewHerdr(process.ExecRunner{})
-	rt.Names = names
-	rt.StartServer = func(context.Context, string) error {
-		t.Fatal("the lab session is provisioned by the runner; this test must not start a Herdr server")
-		return nil
-	}
-	deps := spawn.Deps{
-		Harnesses:            harnesses,
-		Runtime:              rt,
-		Names:                names,
-		ConfigHome:           configHome,
-		Binary:               consoleBinaryPath(t),
-		ReadinessTimeout:     90 * time.Second,
-		StartupPromptTimeout: 60 * time.Second,
-		StartTimeout:         60 * time.Second,
-	}
-	marker := filepath.Join(configHome, "mate", "session-owners", session)
-	_ = os.Remove(marker)
-	t.Cleanup(func() { _ = os.Remove(marker) })
+	deps := labDeps(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 	defer cancel()
@@ -102,7 +79,7 @@ func TestLiveAutoPolicyMateAnswersADigest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartMate: %v", err)
 	}
-	t.Logf("Mate %s is running on %s in pane %s", mateRes.Agent, mateRes.Harness, mateRes.Pane)
+	t.Logf("Mate %s is running on %s %s", mateRes.Agent, mateRes.Harness, mateRes.Place())
 	if err := w.SetMode("shop", true); err != nil {
 		t.Fatalf("SetAuto: %v", err)
 	}
@@ -119,23 +96,10 @@ func TestLiveAutoPolicyMateAnswersADigest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SpawnCrew: %v", err)
 	}
-	t.Logf("spawned crew %s in pane %s (branch %s)", crewRes.Agent, crewRes.Pane, crewRes.Branch)
-	if crewRes.DeliveryWarning != "" {
-		t.Logf("brief delivery warning: %s\n%s", crewRes.DeliveryWarning, crewRes.PaneTail)
-	}
+	t.Logf("spawned crew %s (branch %s)", crewRes.Agent, crewRes.Branch)
 
-	crewHandle := runtime.AgentHandle{
-		Session: runtime.SessionHandle{Name: session, ConfigHome: configHome},
-		Name:    crewRes.Agent, RawID: "k3", Kind: codex.KindCodex,
-	}
-	paneTail := func() string {
-		screen, readErr := rt.ReadAgent(ctx, crewHandle, harness.ReadRecentUnwrapped, 40)
-		if readErr != nil {
-			return "(pane not readable: " + readErr.Error() + ")"
-		}
-		return harness.StartupScreenTail(screen, 20)
-	}
-	ask := waitForInboxItem(t, ctx, w, "shop", 120*time.Second, paneTail)
+	crewTail := crewTail(ctx, w, "shop", "k3")
+	ask := waitForInboxItem(t, ctx, w, "shop", 120*time.Second, crewTail)
 	t.Logf("inbox item: %s %s %s", ask.Crew, ask.Verb, ask.Text)
 	if ask.Verb != "needs-decision" {
 		t.Fatalf("inbox item = %+v, want the needs-decision question", ask)
@@ -155,15 +119,15 @@ func TestLiveAutoPolicyMateAnswersADigest(t *testing.T) {
 
 	// 4. The Mate reads the status file itself and answers the crew - not
 	// the test, not the console. Source: mate is written because the
-	// Mate's own pane carries MATE_AGENT_ROLE=mate (internal/spawn), so
-	// only `mate send` run from inside that pane produces it.
+	// Mate's turns carry MATE_AGENT_ROLE=mate (internal/spawn), so only
+	// `mate send` run in one of them produces it.
 	mate := waitForSent(t, ctx, w, "shop", 180*time.Second, func(e store.SentEntry) bool {
 		return e.Source == store.SourceMate && e.Target == store.CrewTarget("k3")
 	})
 	t.Logf("mate -> crew:k3 %q", mate.Text)
 
 	// 5. The crew takes it as a new prompt and hands back.
-	done := waitForBoxEntry(t, ctx, w, "shop", 180*time.Second, paneTail, func(e query.BoxEntry) bool {
+	done := waitForBoxEntry(t, ctx, w, "shop", 180*time.Second, crewTail, func(e query.BoxEntry) bool {
 		return e.Kind == query.BoxStatus && e.Verb == "wait-mate" && strings.Contains(strings.ToLower(e.Text), "chose")
 	})
 	t.Logf("crew finished: %s: %s", done.Verb, done.Text)

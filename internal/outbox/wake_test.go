@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nguyenngocanh94/mate/internal/matehost/matehosttest"
 	"github.com/nguyenngocanh94/mate/internal/outbox"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
@@ -31,7 +32,7 @@ func newStepSleeper() *stepSleeper {
 
 func (s *stepSleeper) Sleep(ctx context.Context, d time.Duration) error {
 	if d != outbox.DefaultInterval && d != outbox.DefaultIdleInterval {
-		// A delivery's own settle and retries (send.Send), at memory speed.
+		// A delivery's own waits, at memory speed.
 		return ctx.Err()
 	}
 	s.asked <- d
@@ -82,7 +83,7 @@ func (f *fixture) loop(sleeper outbox.Sleeper) *outbox.Sender {
 }
 
 // Nothing queued: the first pass compacts a quiet outbox (CON-258), then
-// the loop waits a minute, and a Nudge - a composer that may have emptied -
+// the loop waits a minute, and a Nudge - a turn that may have ended -
 // does not wake it, for there is nothing to deliver. An Enqueue by another
 // Sender of this process over the same workspace wakes it at once, and it
 // delivers.
@@ -112,8 +113,8 @@ func TestAQuietLoopSleepsUntilAnEnqueueInThisProcess(t *testing.T) {
 	if d := sleeper.pause(t); d != outbox.DefaultInterval {
 		t.Fatalf("pause after the pass that delivered = %s, want %s: the queue is looked at once more", d, outbox.DefaultInterval)
 	}
-	if typed := f.typed(); len(typed) != 1 {
-		t.Fatalf("typed %#v, want the line delivered on the wake", typed)
+	if lines := f.delivered(); len(lines) != 1 {
+		t.Fatalf("delivered %#v, want the line delivered on the wake", lines)
 	}
 	sleeper.release <- struct{}{}
 	if d := sleeper.pause(t); d != outbox.DefaultIdleInterval {
@@ -137,8 +138,8 @@ func TestWakeRunsAPassAtOnce(t *testing.T) {
 	sleeper.still(t)
 	s.Wake()
 	sleeper.pause(t)
-	if typed := f.typed(); len(typed) != 1 {
-		t.Fatalf("typed %#v, want the line delivered on the wake", typed)
+	if lines := f.delivered(); len(lines) != 1 {
+		t.Fatalf("delivered %#v, want the line delivered on the wake", lines)
 	}
 }
 
@@ -146,7 +147,7 @@ func TestWakeRunsAPassAtOnce(t *testing.T) {
 // and a Nudge then tries it at once.
 func TestAQueuedLineRetriesOnTheOldCadence(t *testing.T) {
 	f := newFixture(t)
-	f.rt.SetReadOutput(f.handle, claudeBusyScreen())
+	f.busy()
 	f.assign(f.sender(), "crews/k3.status@0", resolveLine)
 	sleeper := newStepSleeper()
 	s := f.loop(sleeper)
@@ -157,11 +158,11 @@ func TestAQueuedLineRetriesOnTheOldCadence(t *testing.T) {
 		sleeper.release <- struct{}{}
 	}
 	sleeper.pause(t)
-	f.rt.SetReadOutput(f.handle, claudeScreen(""))
+	f.idle()
 	s.Nudge()
 	sleeper.pause(t)
-	if typed := f.typed(); len(typed) != 1 {
-		t.Fatalf("typed %#v, want the line delivered on the nudge", typed)
+	if lines := f.delivered(); len(lines) != 1 {
+		t.Fatalf("delivered %#v, want the line delivered on the nudge", lines)
 	}
 	if items := f.items(); items[0].Attempts != 5 {
 		t.Fatalf("attempts = %d, want 4 refused and the one that went", items[0].Attempts)
@@ -205,7 +206,7 @@ func TestPassesPerMinute(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			if tc.queued {
-				f.rt.SetReadOutput(f.handle, claudeBusyScreen())
+				f.busy()
 				f.assign(f.sender(), "crews/k3.status@0", resolveLine)
 			}
 			sleeper := &clockSleeper{until: 10 * time.Minute, done: make(chan struct{})}
@@ -240,14 +241,18 @@ func TestASharedConfigLoopLeavesTheFileToItsOwner(t *testing.T) {
 	if err := f.ws.AddProject(other, store.ProjectConfig{}); err != nil {
 		t.Fatal(err)
 	}
+	if err := f.ws.WriteMateMeta(other, map[string]string{"harness": "claude", "agent": "mate-lab", store.MetaMateMode: store.MateModeHeadless}); err != nil {
+		t.Fatal(err)
+	}
+	lab := matehosttest.Start(t, f.ws.MateDir(other))
 	if _, err := s.Enqueue(other, outbox.Request{Source: store.OutboxSourceAssign, Key: "k", Text: "hello"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Drain(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if typed := f.typed(); len(typed) != 0 {
-		t.Fatalf("typed %#v: the pass read workspace.yaml itself", typed)
+	if lines := lab.Lines(); len(lines) != 0 {
+		t.Fatalf("delivered %#v: the pass read workspace.yaml itself", lines)
 	}
 	if err := ws.LoadConfig(); err != nil {
 		t.Fatal(err)
@@ -255,7 +260,7 @@ func TestASharedConfigLoopLeavesTheFileToItsOwner(t *testing.T) {
 	if err := s.Drain(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if typed := f.typed(); len(typed) != 1 {
-		t.Fatalf("typed %#v after the owner reloaded, want the line", typed)
+	if lines := lab.Lines(); len(lines) != 1 {
+		t.Fatalf("delivered %#v after the owner reloaded, want the line", lines)
 	}
 }

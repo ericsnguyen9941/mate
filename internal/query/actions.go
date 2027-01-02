@@ -69,7 +69,7 @@ func mateActions(m MateNode) []ActionAvailability {
 	out = append(out, action("stop", stop, stopReason))
 	out = append(out, action("resume", status == MateStopped, "Mate is recorded "+string(status)))
 	out = append(out, action("onboard", false, "this Project already has a Mate"))
-	// restart_mate and clear_composer act on a live Mate's pane: the one
+	// restart_mate and clear_composer act on a live Mate: the one
 	// stops and starts it, the other clears what is typed in its composer.
 	// A Mate recorded anything but running has neither to act on.
 	running := status == MateRunning
@@ -118,7 +118,7 @@ func crewActions(c CrewNode) []ActionAvailability {
 	// over and a relaunch would resurrect a decision nobody made - and so is
 	// one with no branch to relaunch into. It is not tied to the binding: a
 	// recorded binding does not prove the agent is alive, and the case this
-	// exists for is the one where Herdr no longer answers at all.
+	// exists for is the one where it is not.
 	restart, restartReason := c.Worktree.IsKnown() && c.Worktree.Value.Branch != "",
 		"this Crew records no branch to relaunch into; spawn a new crew"
 	switch {

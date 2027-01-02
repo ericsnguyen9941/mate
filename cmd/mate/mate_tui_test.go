@@ -29,12 +29,12 @@ func tuiWorkspace(t *testing.T) *store.Workspace {
 }
 
 // `mate mate-agent tui` takes the workspace's flag, refuses a second one with
-// who holds it, and runs only over a headless Mate's launch, with the
+// who holds it, and runs only over the launch a start wrote, with the
 // harness's TUI argv (CON-227). The flag pauses only that Mate's host.
-func TestMateTUIRunsOverAHeadlessMatesLaunch(t *testing.T) {
+func TestMateTUIRunsOverTheMatesLaunch(t *testing.T) {
 	t.Parallel()
 	w := tuiWorkspace(t)
-	if _, err := tuiRun(w, "shop"); err == nil || !strings.Contains(err.Error(), "not headless") {
+	if _, err := tuiRun(w, "shop"); err == nil || !strings.Contains(err.Error(), "no headless session to open") {
 		t.Fatalf("a Mate with no headless record = %v, want a refusal", err)
 	}
 	if err := w.WriteMateMeta("shop", map[string]string{spawn.MetaMode: spawn.ModeHeadless, spawn.MetaHarness: "claude", spawn.MetaSessionID: "s-meta"}); err != nil {

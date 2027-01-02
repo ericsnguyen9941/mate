@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nguyenngocanh94/mate/internal/db"
+	"github.com/nguyenngocanh94/mate/internal/harness"
 	"github.com/nguyenngocanh94/mate/internal/store"
 	"github.com/nguyenngocanh94/mate/internal/timeline"
 )
@@ -210,6 +211,42 @@ func TestUsageShowsModelAndEffortFromTheTurnOrTheLaunchProfile(t *testing.T) {
 	turns := writePage(t, w, Request{Project: "shop", Crew: "k3"})
 	if !strings.Contains(strings.Split(turns, "\n")[0], "EFFORT") {
 		t.Fatalf("per-turn header lacks EFFORT:\n%s", turns)
+	}
+}
+
+// A closed crew of a retired harness keeps its row, its price and its turns
+// in the ledger, and is measured against no autocompact threshold.
+func TestUsageShowsACrewOfARetiredHarness(t *testing.T) {
+	w := usageWorkspace(t)
+	if err := w.WriteCrewMeta("shop", "old", map[string]string{"harness": string(harness.RetiredKinds()[0]), "task": "old",
+		"model": "deepseek/deepseek-flash", "effort": "high", "state": "finished", "teardown": "clean", "stopped_at": "2026-10-18T10:00:00Z"}); err != nil {
+		t.Fatal(err)
+	}
+	handle, err := db.Open(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedActorTurnAndPricing(t, handle, timeline.CrewActorID("shop", "old"), "shop", "crew", "deepseek/deepseek-flash", 1_000, 250_000, 0, 500, 1_000_000)
+	if _, err := handle.SQL().Exec(`UPDATE pricing SET input_per_m = 1, output_per_m = 2, cache_read_per_m = 0.1, cache_write_per_m = 1 WHERE model = 'deepseek/deepseek-flash'`); err != nil {
+		t.Fatal(err)
+	}
+	handle.Close()
+
+	out := writePage(t, w, Request{Project: "shop"})
+	var row string
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "old ") {
+			row = line
+		}
+	}
+	if !strings.Contains(row, "deepseek/deepseek-flash") || !strings.Contains(row, "high") || !strings.Contains(row, "$") {
+		t.Errorf("row = %q, want its model, its effort and a price:\n%s", row, out)
+	}
+	if strings.Contains(out, "old 251k") {
+		t.Errorf("a crew of a retired harness was warned about a threshold:\n%s", out)
+	}
+	if turns := writePage(t, w, Request{Project: "shop", Crew: "old"}); !strings.Contains(turns, "deepseek/deepseek-flash") {
+		t.Errorf("its turns:\n%s", turns)
 	}
 }
 

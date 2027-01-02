@@ -201,6 +201,8 @@ func TestConsoleSaysACoreThatDoesNotAnswer(t *testing.T) {
 		f := newFakeCores(t, "mute")
 		f.startWait = 300 * time.Millisecond
 		_ = f.start(w, io.Discard) // a core that holds core.lock and serves nothing
+		// On a busy machine it takes the lock later than start waits for it.
+		waitFor(t, func() bool { _, held, _ := w.CoreRunning(); return held })
 		var out bytes.Buffer
 		link := consoleLink(f.coreControl, "", "", &out)
 		link.wait = 300 * time.Millisecond

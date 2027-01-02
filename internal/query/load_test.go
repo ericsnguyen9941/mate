@@ -96,13 +96,13 @@ func TestLoadReportsNoMateAsAbsentNotUnknown(t *testing.T) {
 }
 
 // TestLoadReadsMateMetaAndCrewStatus is the shape mvp.md section 3
-// describes: a Mate row exists because mate.meta exists, its recorded pane
+// describes: a Mate row exists because mate.meta exists, its recorded host
 // is what makes it running, and a Crew's status is the last line of its
 // own .status file.
 func TestLoadReadsMateMetaAndCrewStatus(t *testing.T) {
 	ws := newWorkspace(t, "shop")
 	if err := ws.WriteMateMeta("shop", map[string]string{
-		"harness": "claude", "session": "fm-x", "pane": "p-1", "agent": "mate-shop",
+		"harness": "claude", "session": "fm-x", "mode": "headless", "pid": "4242", "agent": "mate-shop",
 	}); err != nil {
 		t.Fatalf("write mate.meta: %v", err)
 	}
@@ -127,7 +127,7 @@ func TestLoadReadsMateMetaAndCrewStatus(t *testing.T) {
 		t.Fatalf("designation = %+v, want Known once mate.meta exists", p.Mate.Designated)
 	}
 	if got := p.Mate.Designated.Value.Status; got != MateRunning {
-		t.Fatalf("mate status = %q, want running for a recorded pane", got)
+		t.Fatalf("mate status = %q, want running for a recorded host", got)
 	}
 	if got := p.Mate.Designated.Value.HarnessKind; got != HarnessKind("claude") {
 		t.Fatalf("mate harness = %q, want claude", got)
@@ -506,6 +506,7 @@ func TestLoadCarriesTheWorkspaceDefaultMateHarness(t *testing.T) {
 		{"codex", "mate_harness: codex", HarnessKind("codex")},
 		{"missing key", "", testHarnesses.MateDefault},
 		{"unknown kind", "mate_harness: gemini", ""},
+		{"retired kind", "mate_harness: pi", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ws := newWorkspace(t, "shop")
@@ -529,6 +530,38 @@ func TestLoadCarriesTheWorkspaceDefaultMateHarness(t *testing.T) {
 			}
 		})
 
+	}
+}
+
+// Metas that name a harness mate has retired are read as they stand: the
+// kind reaches the Office and the City by its recorded name, a closed crew
+// is counted, and nothing warns.
+func TestLoadReadsMetasOfARetiredHarness(t *testing.T) {
+	ws := newWorkspace(t, "shop")
+	if err := ws.WriteMateMeta("shop", map[string]string{"harness": "pi"}); err != nil {
+		t.Fatal(err)
+	}
+	for crew, meta := range map[string]map[string]string{
+		"open": {"task": "t", "harness": "pi", "model": "deepseek/deepseek-flash", "effort": "high", "branch": "mate/open"},
+		"old":  {"task": "t", "harness": "pi", "branch": "mate/old", "state": "finished", "teardown": "clean", "stopped_at": "2026-10-18T10:00:00Z"},
+	} {
+		if err := ws.WriteCrewMeta("shop", crew, meta); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snap, err := Load(context.Background(), ws, testHarnesses, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := snap.Projects[0]
+	if len(p.Crews) != 1 || p.Crews[0].CrewID != "open" || p.Crews[0].HarnessKind != "pi" || p.Crews[0].Model != "deepseek/deepseek-flash" || p.ClosedCrews != 1 {
+		t.Errorf("crews = %+v, %d closed; want the open one on pi and one closed", p.Crews, p.ClosedCrews)
+	}
+	if p.Mate.Designated.State != Known || p.Mate.Designated.Value.HarnessKind != "pi" {
+		t.Errorf("mate = %+v, want it known, on pi", p.Mate.Designated)
+	}
+	if len(snap.Warnings) != 0 {
+		t.Errorf("warnings = %+v", snap.Warnings)
 	}
 }
 

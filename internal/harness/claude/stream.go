@@ -76,17 +76,32 @@ type streamLine struct {
 		} `json:"delta"`
 	} `json:"event"`
 	Message struct {
-		Usage   *streamUsage `json:"usage"`
-		Content []struct {
-			Type      string          `json:"type"`
-			Text      string          `json:"text"`
-			ID        string          `json:"id"`
-			Name      string          `json:"name"`
-			Input     json.RawMessage `json:"input"`
-			ToolUseID string          `json:"tool_use_id"`
-			IsError   bool            `json:"is_error"`
-		} `json:"content"`
+		Usage   *streamUsage  `json:"usage"`
+		Content streamContent `json:"content"`
 	} `json:"message"`
+}
+
+// streamContent is a message's content blocks. A replayed user message
+// (--replay-user-messages) has a string instead, which holds none.
+type streamContent []streamBlock
+
+type streamBlock struct {
+	Type      string          `json:"type"`
+	Text      string          `json:"text"`
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	Input     json.RawMessage `json:"input"`
+	ToolUseID string          `json:"tool_use_id"`
+	IsError   bool            `json:"is_error"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (c *streamContent) UnmarshalJSON(data []byte) error {
+	if len(data) > 0 && data[0] == '"' {
+		*c = nil
+		return nil
+	}
+	return json.Unmarshal(data, (*[]streamBlock)(c))
 }
 
 // ParseStreamLine reads one stream-json line. A blank line, or one that is

@@ -20,12 +20,12 @@ import (
 // package that touches the filesystem, and it is the one implementation of
 // the Console's LoadFunc.
 //
-// Everything it reports is recorded state. It never calls Herdr: a Mate
-// whose `mate.meta` records a pane is reported as running because that is
-// what the file says, not because anything checked the pane is alive - the
-// caveat travels on the field's own Reason, the way every other
-// unverifiable fact in this package does (mvp.md section 2, decision 8).
-// LoadLive is the same read with Herdr's answer in hand.
+// Everything it reports is recorded state. It asks no host: a Mate whose
+// `mate.meta` records one is reported as running because that is what the
+// file says, not because anything checked the host is alive - the caveat
+// travels on the field's own Reason, the way every other unverifiable fact in
+// this package does (mvp.md section 2, decision 8). LoadLive is the same read
+// with the hosts' answers in hand.
 //
 // Reads that fail degrade to an Unknown field rather than failing the whole
 // snapshot: one unreadable project.yaml must not blank the workspace. Only
@@ -40,10 +40,10 @@ func Load(ctx context.Context, ws Workspace, harnesses Harnesses, commands []Com
 	return load(ctx, ws, harnesses, commands, Liveness{}, time.Now)
 }
 
-// LoadLive is Load with Herdr's answer about which agents are up (M17). A
-// Mate or Crew whose meta records a pane but whom Herdr does not list is
-// stopped, not running: after a machine restart the file still names a pane
-// that no longer exists, and `s` must be able to bring the agent back.
+// LoadLive is Load with the hosts' answers about which agents are up (M17). A
+// Mate or Crew whose meta records a host that does not run is stopped, not
+// running: after a machine restart the file still names a process that no
+// longer exists, and `s` must be able to bring the agent back.
 func LoadLive(ctx context.Context, ws Workspace, harnesses Harnesses, commands []CommandBinding, live Liveness) (Snapshot, error) {
 	return load(ctx, ws, harnesses, commands, live, time.Now)
 }
@@ -67,8 +67,7 @@ func load(ctx context.Context, ws Workspace, harnesses Harnesses, commands []Com
 	snap := Snapshot{
 		// The workspace has no id of its own (mvp.md section 3): the
 		// directory is the only name there is, so the breadcrumb shows
-		// that rather than the derived Herdr session name, which names a
-		// runtime handle and not this workspace.
+		// that rather than the derived `session` of workspace.yaml.
 		WorkspaceID: filepath.Base(root),
 		Workspace: KnownField(WorkspaceValue{
 			Name:        filepath.Base(root),
@@ -141,12 +140,11 @@ func loadProject(ws Workspace, ref store.ProjectRef, live Liveness, w *warnings)
 	view, viewOK, boxField := loadBox(ws, ref.Name)
 	p.Box = boxField
 	if viewOK {
-		// The Mate's own activity is every line typed into its pane
-		// (target `mate`, by the captain or the app) and every line it
-		// sent to a crew.
+		// The Mate's own activity is every line given to it (target `mate`,
+		// by the captain or the app) and every line it sent to a crew.
 		p.Mate.LastEvent = lastActivityOf(view.Entries, func(e box.Entry) bool {
 			return e.Kind == box.KindMessage && (e.Crew == "" || e.Source == box.SourceMate)
-		}, "nothing has been typed into the Mate's pane yet")
+		}, "nothing has been said to the Mate yet")
 	}
 	p.Crews, p.ClosedCrews = loadCrews(ws, ref.Name, p.Repos, view, viewOK, live, w)
 	for i := range p.Crews {
@@ -160,11 +158,10 @@ func loadProject(ws Workspace, ref store.ProjectRef, live Liveness, w *warnings)
 // does: mvp.md has no separate designation record, so the file's presence is
 // the designation.
 //
-// The status is derived from the keys the file carries, and from Herdr's
-// answer when LoadLive has one. A recorded pane means the Mate was started;
-// without an answer the caveat that this does not prove the agent is alive
-// rides on the Binding field, which is where the Console already renders
-// it. With one, a pane Herdr does not list reads as stopped.
+// The status is derived from the keys the file carries, and from what the
+// Mate's host answered when LoadLive asked it. Without an answer the caveat
+// that a record does not prove the Mate alive rides on the Binding field,
+// which is where the Console already renders it.
 func loadMate(ws Workspace, project string, live Liveness, w *warnings) MateNode {
 	row := RowRef{Kind: RowMate, ID: project, Label: project}
 	path := ws.MateMeta(project)
@@ -181,12 +178,10 @@ func loadMate(ws Workspace, project string, live Liveness, w *warnings) MateNode
 	}
 
 	kind := HarnessKind(meta["harness"])
-	pane := meta["pane"]
 	status := MateCreated
-	// A recorded pane Herdr does not list is a Mate the machine lost, not
-	// one that is running; it is stopped, and `s` resumes it. So is a
-	// headless Mate's host of its own (CON-225) that does not answer on
-	// its socket: Herdr does not answer for that one.
+	// A recorded host that does not answer on its socket is a Mate the
+	// machine lost, not one that is running; it is stopped, and `s` resumes
+	// it.
 	gone := live.MateGone(project, meta)
 	switch {
 	case gone:
@@ -211,38 +206,20 @@ func loadMate(ws Workspace, project string, live Liveness, w *warnings) MateNode
 	} else {
 		out.AgentName = AbsentField[string]("mate.meta records no agent name")
 	}
-	if store.MateHostDetached(meta) {
-		out.Binding = detachedBinding(project, meta, out.AgentName.Value, live, gone)
-		return out
+	switch {
+	case store.MateHosted(meta):
+		out.Binding = hostBinding(project, meta, out.AgentName.Value, live, gone)
+	case store.MateInPane(meta):
+		out.Binding = AbsentField[BindingValue]("mate.meta records a Mate that an older mate ran in a Herdr pane (" + meta["pane"] + "); a Mate runs headless only: end that agent if it still runs, then start the Mate")
+	default:
+		out.Binding = AbsentField[BindingValue]("mate.meta records no host; the Mate is not started")
 	}
-	if pane == "" {
-		out.Binding = AbsentField[BindingValue]("mate.meta records no pane; the Mate has not been started")
-		return out
-	}
-	if gone {
-		out.Binding = AbsentField[BindingValue]("mate.meta records pane " + pane + " but Herdr lists no agent " + meta["agent"] + "; the Mate is stopped")
-		return out
-	}
-	note := "recorded in mate.meta; this does not prove the agent is alive"
-	if live.Asked {
-		note = "recorded in mate.meta; Herdr lists the agent"
-	}
-	out.Binding = KnownNote(BindingValue{
-		Status:    BindingActive,
-		AgentName: out.AgentName.Value,
-		Runtime:   "herdr",
-		Session:   meta["session"],
-		Workspace: meta["workspace"],
-		Tab:       meta["tab"],
-		Pane:      pane,
-	}, note)
 	return out
 }
 
-// detachedBinding is loadMate's binding for a headless Mate whose host runs
-// as a process of its own (CON-225): no Herdr handle, and the host's
-// answer on its socket in the note.
-func detachedBinding(project string, meta map[string]string, agent string, live Liveness, gone bool) Field[BindingValue] {
+// hostBinding is loadMate's binding for a Mate whose host is recorded
+// (CON-225): the host's answer on its socket is in the note.
+func hostBinding(project string, meta map[string]string, agent string, live Liveness, gone bool) Field[BindingValue] {
 	if gone {
 		return AbsentField[BindingValue]("mate.meta records the headless host (pid " + meta[store.MetaMatePID] + ") but it does not answer on its socket; the Mate is stopped")
 	}
@@ -463,8 +440,8 @@ func loadCrew(ws Workspace, project, id string, repos Field[[]RepoValue], view b
 		Repo:      UnknownField[RepoValue]("crews/" + id + ".meta could not be read"),
 		LastEvent: AbsentField[EventValue]("mate records no event log yet"),
 		Error:     AbsentField[ErrorReason](notAnErrorState),
-		// This package reads files; an observation comes from Herdr. A
-		// snapshot loaded without an observer running therefore carries no
+		// This package reads files; an observation comes from the Crew's
+		// host. A snapshot loaded without an observer running therefore carries no
 		// health, and says so - the Console's wiring fills this in from
 		// internal/watch when one is running (CrewNode.Health).
 		Health: AbsentField[CrewHealth](noObserver),
@@ -503,7 +480,6 @@ func loadCrew(ws Workspace, project, id string, repos Field[[]RepoValue], view b
 		c.Worktree = AbsentField[WorktreeValue]("crews/" + id + ".meta records no worktree")
 	}
 
-	pane := meta["pane"]
 	if agent := meta["agent"]; agent != "" {
 		c.AgentName = KnownField(agent)
 	} else {
@@ -512,24 +488,20 @@ func loadCrew(ws Workspace, project, id string, repos Field[[]RepoValue], view b
 	switch {
 	case meta[store.MetaNode] != "":
 		c.Binding = AbsentField[BindingValue](nodeBinding(ws, project, id, meta[store.MetaNode]))
-	case pane == "":
-		c.Binding = AbsentField[BindingValue]("crews/" + id + ".meta records no pane")
-	case live.Asked && !live.Alive(meta["agent"]):
-		c.Binding = AbsentField[BindingValue]("crews/" + id + ".meta records pane " + pane + " but Herdr lists no agent " + meta["agent"] + "; restart brings it back")
-	default:
-		note := "recorded in crews/" + id + ".meta; this does not prove the agent is alive"
-		if live.Asked {
-			note = "recorded in crews/" + id + ".meta; Herdr lists the agent"
-		}
+	case store.CrewDirect(meta):
+		c.Binding = directBinding(project, id, meta, live)
+	case store.CrewInPane(meta):
 		c.Binding = KnownNote(BindingValue{
 			Status:    BindingActive,
 			AgentName: c.AgentName.Value,
-			Runtime:   "herdr",
+			Runtime:   PaneRuntime,
 			Session:   meta["session"],
 			Workspace: meta["workspace"],
 			Tab:       meta["tab"],
-			Pane:      pane,
-		}, note)
+			Pane:      meta["pane"],
+		}, "recorded in crews/"+id+".meta by an older mate, which ran the crew in a Herdr pane; this does not prove the agent is alive, and mate reads no pane: restart ends it there and goes on without a terminal")
+	default:
+		c.Binding = AbsentField[BindingValue]("crews/" + id + ".meta records no agent; the crew is not running")
 	}
 
 	// A terminal meta outranks the other two inputs (mvp.md section 4b), so
@@ -548,6 +520,26 @@ func loadCrew(ws Workspace, project, id string, repos Field[[]RepoValue], view b
 		Answered:     viewOK && box.Answered(view, id),
 	}))
 	return c
+}
+
+// directBinding is the binding of a Crew whose agent runs in a host of its
+// own, with what the host's liveness is known to be in the note.
+func directBinding(project, id string, meta map[string]string, live Liveness) Field[BindingValue] {
+	record, host := "crews/"+id+".meta", "the crew's host"
+	if pid := meta[store.MetaCrewPID]; pid != "" {
+		host += " (pid " + pid + ")"
+	}
+	if !store.CrewRecorded(meta) {
+		return AbsentField[BindingValue](record + " records no agent; the crew runs without a terminal and is stopped")
+	}
+	if live.CrewGone(project, id, meta) {
+		return AbsentField[BindingValue](record + " records " + host + " but it does not run; restart brings it back")
+	}
+	note := "recorded in " + record + "; this does not prove " + host + " is alive"
+	if _, asked := live.CrewHosts[CrewKey{project, id}]; asked {
+		note = "recorded in " + record + "; " + host + " is alive"
+	}
+	return KnownNote(BindingValue{Status: BindingActive, AgentName: meta["agent"], Runtime: "host"}, note)
 }
 
 // lastStatusVerb is the verb of the crew's most recent recognised status

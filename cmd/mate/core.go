@@ -130,18 +130,7 @@ func runCoreForeground(ws *store.Workspace, stdout, stderr io.Writer) error {
 		}
 	}
 
-	// The live dependencies the console builds (runConsole): the `herdr`
-	// findTool resolves, and the observer `.mate/.env` asks for.
-	deps := baseDeps(spawn.WithHerdrBinary(findTool(os.Getenv, "herdr")))
-	var (
-		observerErr error
-		notices     []string
-	)
-	deps.Observer, observerErr = configuredObserver(ws)
-	if observerErr != nil {
-		fmt.Fprintf(stderr, "mate core: %v; the fixture observer reads the panes\n", observerErr)
-		notices = append(notices, observerErr.Error())
-	}
+	deps := baseDeps()
 
 	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stopSignals()
@@ -152,15 +141,15 @@ func runCoreForeground(ws *store.Workspace, stdout, stderr io.Writer) error {
 		<-ctx.Done()
 		stopSignals()
 	}()
-	return runCore(ctx, ws, deps, core.NativeNotifier(), notices, stdout, stderr)
+	return runCore(ctx, ws, deps, core.NativeNotifier(), nil, stdout, stderr)
 }
 
 // runCore runs the engine of ws over deps until ctx ends, then stops it
 // within its bound (core.StopWait) and returns. It serves Office/City on
 // `.mate/core.sock` and on console.yaml's dashboard address; a busy or
 // refused TCP address is said and the core runs on the socket alone.
-// notices are what the caller found wrong already (the observer's
-// configuration), which GET /api/core reports after the core's own.
+// notices are what the caller found wrong already, which GET /api/core
+// reports after the core's own.
 //
 // A console is open while one reaches the socket (core.ConsoleSeen,
 // CON-212): with none in the last ten seconds the outbox loop types nothing
@@ -222,7 +211,7 @@ func runCore(ctx context.Context, ws *store.Workspace, deps spawn.Deps, notifier
 		tcpErr = serving.Err.Error()
 	}
 	fmt.Fprint(stdout, officeCityLines(serving.URL, serving.LANURL, tcpErr))
-	fmt.Fprint(stdout, herdrLogLines(ws))
+	fmt.Fprint(stdout, coreLogLine(ws))
 	if line, err := engine.Notifications(); err != nil {
 		fmt.Fprintf(stderr, "mate core: notifications: %v\n", err)
 	} else if line != "" {
@@ -238,7 +227,7 @@ func runCore(ctx context.Context, ws *store.Workspace, deps spawn.Deps, notifier
 }
 
 // jevNoticeFirst puts Jev's configuration error before the notices the
-// caller had (the observer's), as the console's status line says them; an
+// caller had, as the console's status line says them; an
 // error both report is said once.
 func jevNoticeFirst(jevErr error, notices []string) []string {
 	if jevErr == nil {

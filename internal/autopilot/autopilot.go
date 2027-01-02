@@ -194,7 +194,7 @@ func (p *Pilot) Stop() {
 func (p *Pilot) run(ctx context.Context, done chan struct{}) {
 	defer close(done)
 	for {
-		// A failed tick is not fatal: Herdr may be restarting, a project
+		// A failed tick is not fatal: a host may be restarting, a project
 		// directory may be half-written. Nothing was sent, no cursor moved,
 		// and the next tick asks again.
 		start := p.deps.Pass.Begin()

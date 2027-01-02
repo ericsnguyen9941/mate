@@ -19,9 +19,8 @@ import (
 	"github.com/nguyenngocanh94/mate/internal/coreapi"
 	"github.com/nguyenngocanh94/mate/internal/coreclient"
 	"github.com/nguyenngocanh94/mate/internal/db"
+	"github.com/nguyenngocanh94/mate/internal/deliver"
 	"github.com/nguyenngocanh94/mate/internal/notice"
-	"github.com/nguyenngocanh94/mate/internal/runtime"
-	"github.com/nguyenngocanh94/mate/internal/send"
 	"github.com/nguyenngocanh94/mate/internal/spawn"
 	"github.com/nguyenngocanh94/mate/internal/store"
 )
@@ -52,11 +51,10 @@ func coreWorkspace(t *testing.T) *store.Workspace {
 	return w
 }
 
-// fakeCoreDeps are deps over the fake Herdr, with no Sleep: the sender loop
+// fakeCoreDeps are deps that start nothing, with no Sleep: the sender loop
 // sleeps its interval through it.
 func fakeCoreDeps(t *testing.T) spawn.Deps {
-	rt := runtime.NewFake()
-	return spawn.Deps{Harnesses: harnesses, Runtime: rt, Names: rt.Names, ConfigHome: t.TempDir()}
+	return spawn.Deps{Harnesses: harnesses}
 }
 
 func unixGet(t *testing.T, sock, path string) int {
@@ -95,7 +93,7 @@ func TestCoreRunServesSocketAndTCPThenStopsCleanly(t *testing.T) {
 	}
 	// The block a dev server prints (decided 2026-11-06): who, where, and
 	// the two pages, before Ctrl+C.
-	if want := "mate core · pid " + strconv.Itoa(os.Getpid()) + " · " + homeShort(w.Root()) + "\nOffice  " + h.URL + "office/\nCity    " + h.URL + "city/\nHerdr   " + w.Session() + "\nLog     " + w.CoreLogFile() + "\nCtrl+C to stop\n"; !strings.HasPrefix(stdout.String(), want) {
+	if want := "mate core · pid " + strconv.Itoa(os.Getpid()) + " · " + homeShort(w.Root()) + "\nOffice  " + h.URL + "office/\nCity    " + h.URL + "city/\nLog     " + w.CoreLogFile() + "\nCtrl+C to stop\n"; !strings.HasPrefix(stdout.String(), want) {
 		t.Errorf("stdout = %q, want it to start with %q", stdout.String(), want)
 	}
 	if status := unixGet(t, w.CoreSocket(), "/api/workspace"); status != http.StatusOK {
@@ -238,8 +236,7 @@ func TestCoreWiresJevOnlyWhenItIsOn(t *testing.T) {
 }
 
 // The refusals of `mate core run`, through the command as typed: exit 1 and
-// the sentence. Each one stops before the engine starts, so nothing here
-// reaches the live Herdr the command builds its deps over.
+// the sentence. Each one stops before the engine starts.
 func TestCoreRunRefusesBesideAnotherEngine(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -349,12 +346,6 @@ func TestEngineWithNoConsoleRearmsAndDigests(t *testing.T) {
 	if _, err := spawn.StartMate(context.Background(), w, deps, spawn.StartRequest{Project: "shop"}); err != nil {
 		t.Fatalf("StartMate: %v", err)
 	}
-	rt := deps.Runtime.(*runtime.Fake)
-	handle, _, err := spawn.MateHandle(context.Background(), w, deps, "shop")
-	if err != nil {
-		t.Fatalf("MateHandle: %v", err)
-	}
-	rt.SetReadOutput(handle, claudeEmptyScreen)
 	if err := w.SetMode("shop", false); err != nil {
 		t.Fatal(err)
 	}
@@ -370,11 +361,11 @@ func TestEngineWithNoConsoleRearmsAndDigests(t *testing.T) {
 	deps.Sleep = nil
 	digested := make(chan struct{})
 	var once sync.Once
-	rt.OnSendText = func(_ runtime.AgentHandle, text string) {
-		if strings.HasPrefix(text, send.Marker+"digest: 1 item(s)") {
+	playedMate(deps).OnDeliver(func(text string) {
+		if strings.HasPrefix(text, deliver.Marker+"digest: 1 item(s)") {
 			once.Do(func() { close(digested) })
 		}
-	}
+	})
 
 	opts, err := engineOptions(w, deps, func() bool { return false })
 	if err != nil {
@@ -393,7 +384,7 @@ func TestEngineWithNoConsoleRearmsAndDigests(t *testing.T) {
 	select {
 	case <-digested:
 	case <-time.After(10 * time.Second):
-		t.Fatal("no digest typed into the Mate")
+		t.Fatal("no digest delivered to the Mate")
 	}
 	if !w.Auto("shop") {
 		t.Error("the Manual project the captain left was not turned back to Auto")

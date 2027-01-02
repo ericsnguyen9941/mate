@@ -3,6 +3,7 @@
 package platform
 
 import (
+	"os"
 	"os/exec"
 	"syscall"
 )
@@ -28,3 +29,5 @@ func StartNewGroup(*exec.Cmd) error { return errNoGroup }
 func StartNewSession(*exec.Cmd) error { return errNoSession }
 
 func StartOnTerminal(*exec.Cmd) error { return errNoSession }
+
+func StartOnNewTerminal(*exec.Cmd) (*os.File, error) { return nil, errNoSession }

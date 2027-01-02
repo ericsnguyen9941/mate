@@ -193,7 +193,7 @@ func writeNotProven(w io.Writer, expected int) {
 	}
 	fmt.Fprintf(w, "\n=== NOT PROVEN: %d expected skip(s) ===\n", expected)
 	fmt.Fprintln(w, "These tests did not run. A green result is not evidence that skipped behaviour works.")
-	fmt.Fprintln(w, "Live Herdr/Claude/Codex proofs skip unless their env is set; this machine does not set it.")
+	fmt.Fprintln(w, "Live harness proofs skip unless their env is set; this machine does not set it.")
 }
 
 func writeSkipReport(path string, expected int, skips []skipEvent, rules []skipRule, goos string) error {
@@ -203,7 +203,7 @@ func writeSkipReport(path string, expected int, skips []skipEvent, rules []skipR
 	var b strings.Builder
 	fmt.Fprintf(&b, "## NOT PROVEN: %d expected skip(s)\n\n", expected)
 	b.WriteString("These tests did not run. A green result is not evidence that skipped behaviour works.\n")
-	b.WriteString("Live Herdr, Claude, and Codex proofs skip unless their env is set. This machine does not set it.\n\n")
+	b.WriteString("Live harness proofs skip unless their env is set. This machine does not set it.\n\n")
 	for _, s := range skips {
 		if !skipExpected(s.Test, goos, rules) {
 			continue
